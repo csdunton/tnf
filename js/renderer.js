@@ -5,6 +5,70 @@
     const ctx = canvas.getContext("2d");
     const cam = { x: 0, y: 0, initialized: false };
 
+    function createSidewalkPattern() {
+      const tile = document.createElement("canvas");
+      tile.width = 64;
+      tile.height = 64;
+      const tctx = tile.getContext("2d");
+
+      // Base concrete with four subtly varied poured-slab quadrants
+      const slabColors = ["#212834", "#1d232e", "#1f2631", "#222936"];
+      tctx.fillStyle = slabColors[0];
+      tctx.fillRect(0, 0, 32, 32);
+      tctx.fillStyle = slabColors[1];
+      tctx.fillRect(32, 0, 32, 32);
+      tctx.fillStyle = slabColors[2];
+      tctx.fillRect(0, 32, 32, 32);
+      tctx.fillStyle = slabColors[3];
+      tctx.fillRect(32, 32, 32, 32);
+
+      // Deterministic pseudo-random concrete aggregate speckles
+      let s = 1337;
+      const nextRand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+      for (let i = 0; i < 110; i++) {
+        const sx = Math.floor(nextRand() * 64);
+        const sy = Math.floor(nextRand() * 64);
+        const sz = nextRand() < 0.25 ? 2 : 1;
+        tctx.fillStyle = nextRand() < 0.5 ? "#2f394a" : "#131820";
+        tctx.globalAlpha = 0.22 + nextRand() * 0.22;
+        tctx.fillRect(sx, sy, sz, sz);
+      }
+      tctx.globalAlpha = 1;
+
+      // Crisp 32px concrete slab expansion joints: dark groove + 1px highlight edge
+      tctx.fillStyle = "rgba(5, 8, 14, 0.48)";
+      tctx.fillRect(0, 0, 64, 1);
+      tctx.fillRect(0, 32, 64, 1);
+      tctx.fillRect(0, 0, 1, 64);
+      tctx.fillRect(32, 0, 1, 64);
+
+      tctx.fillStyle = "rgba(203, 213, 225, 0.045)";
+      tctx.fillRect(0, 1, 64, 1);
+      tctx.fillRect(0, 33, 64, 1);
+      tctx.fillRect(1, 0, 1, 64);
+      tctx.fillRect(33, 0, 1, 64);
+
+      return ctx.createPattern(tile, "repeat");
+    }
+
+    const sidewalkPattern = createSidewalkPattern();
+
+    function strokeWhiteGlow(drawPathFn, t, seedX, isHotDemand) {
+      const pulse = Math.sin(t * 4 + seedX * 0.04);
+      const alpha = (isHotDemand ? 0.72 : 0.52) + pulse * 0.16;
+      const blur = (isHotDemand ? 8 : 6) + pulse * 2;
+      ctx.save();
+      ctx.shadowColor = "rgba(255, 255, 255, 0.78)";
+      ctx.shadowBlur = blur;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      drawPathFn();
+      ctx.restore();
+    }
+
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.clientWidth || window.innerWidth;
@@ -39,94 +103,136 @@
 
     function drawRoadMarkings(bp) {
       ctx.save();
-      ctx.strokeStyle = "rgba(245, 185, 66, 0.28)";
+      const rw = bp.world.roadWidth;
+
+      // Dashed yellow centerlines ONLY along active road segments (never through merged buildings!)
+      ctx.strokeStyle = "rgba(245, 185, 66, 0.22)";
       ctx.lineWidth = 2.5;
       ctx.setLineDash([16, 18]);
 
-      for (const rx of bp.roadCentersX) {
+      for (const [a, b] of bp.patrolEdges || []) {
+        const na = bp.patrolNodes[a];
+        const nb = bp.patrolNodes[b];
+        if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
         ctx.beginPath();
-        ctx.moveTo(rx, 0);
-        ctx.lineTo(rx, bp.world.height);
-        ctx.stroke();
-      }
-      for (const ry of bp.roadCentersY) {
-        ctx.beginPath();
-        ctx.moveTo(0, ry);
-        ctx.lineTo(bp.world.width, ry);
+        ctx.moveTo(na.x, na.y);
+        ctx.lineTo(nb.x, nb.y);
         ctx.stroke();
       }
       ctx.setLineDash([]);
 
-      // Subtle crosswalk bars around intersections
-      ctx.fillStyle = "rgba(226, 232, 240, 0.12)";
-      const rw = bp.world.roadWidth;
-      for (const rx of bp.roadCentersX) {
-        for (const ry of bp.roadCentersY) {
+      // Crosswalk bars ONLY at the ends of active road segments
+      ctx.fillStyle = "rgba(226, 232, 240, 0.10)";
+      const inset = rw / 2 + 4;
+      for (const [a, b] of bp.patrolEdges || []) {
+        const na = bp.patrolNodes[a];
+        const nb = bp.patrolNodes[b];
+        if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+        const dx = nb.x - na.x;
+        const dy = nb.y - na.y;
+        const len = Math.hypot(dx, dy);
+        if (len < inset * 2 + 12) continue;
+
+        if (Math.abs(dx) > Math.abs(dy)) {
+          // Horizontal road segment
+          const dir = dx > 0 ? 1 : -1;
+          const x1 = na.x + dir * inset;
+          const x2 = nb.x - dir * inset;
           for (let s = -2; s <= 2; s++) {
             const off = s * 14;
-            if (ry - rw / 2 - 14 > 0) ctx.fillRect(rx + off - 3, ry - rw / 2 - 2, 6, 12);
-            if (ry + rw / 2 + 2 < bp.world.height) ctx.fillRect(rx + off - 3, ry + rw / 2 - 10, 6, 12);
+            ctx.fillRect(x1 - 6, na.y + off - 3, 12, 6);
+            ctx.fillRect(x2 - 6, nb.y + off - 3, 12, 6);
+          }
+        } else {
+          // Vertical road segment
+          const dir = dy > 0 ? 1 : -1;
+          const y1 = na.y + dir * inset;
+          const y2 = nb.y - dir * inset;
+          for (let s = -2; s <= 2; s++) {
+            const off = s * 14;
+            ctx.fillRect(na.x + off - 3, y1 - 6, 6, 12);
+            ctx.fillRect(nb.x + off - 3, y2 - 6, 6, 12);
           }
         }
       }
       ctx.restore();
     }
 
-    function drawZones(bp, time) {
-      const floorThemes = {
-        store: "#2c313b",
-        plaza: "#2e3542",
-        tech: "#1f2e3e",
-        jewelry: "#33293d",
-        bank: "#2b303a"
-      };
-
+    function drawExteriorZones(bp, time) {
       for (const z of bp.zones) {
+        if (z.kind === "floor" || z.kind === "extra_room" || z.kind === "vault") continue;
         if (z.kind === "road") {
-          ctx.fillStyle = "#171c26";
+          ctx.fillStyle = "#0c1017";
           ctx.fillRect(z.x, z.y, z.w, z.h);
           drawRoadMarkings(bp);
         } else if (z.kind === "sidewalk") {
-          ctx.fillStyle = "#2b3341";
+          const isFullBlock = z.w >= 200 && z.h >= 200;
+          if (isFullBlock) {
+            // Soft outer curb drop shadow onto asphalt road
+            ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+            ctx.fillRect(z.x + 3, z.y + 3, z.w, z.h);
+          }
+
+          ctx.fillStyle = sidewalkPattern || "#1f2631";
           ctx.fillRect(z.x, z.y, z.w, z.h);
-          ctx.strokeStyle = "rgba(255,255,255,0.06)";
+
+          // Beveled curb perimeter: dark outer gutter + raised concrete curb lip
+          ctx.strokeStyle = "rgba(5, 8, 14, 0.72)";
           ctx.lineWidth = 2;
           ctx.strokeRect(z.x + 1, z.y + 1, z.w - 2, z.h - 2);
+
+          ctx.strokeStyle = "rgba(203, 213, 225, 0.09)";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(z.x + 3.5, z.y + 3.5, z.w - 7, z.h - 7);
+
+          if (isFullBlock) {
+            // Subtle curb expansion seam ticks every 32px
+            ctx.fillStyle = "rgba(5, 8, 14, 0.55)";
+            for (let cx = z.x + 32; cx < z.x + z.w; cx += 32) {
+              ctx.fillRect(cx, z.y, 1, 6);
+              ctx.fillRect(cx, z.y + z.h - 6, 1, 6);
+            }
+            for (let cy = z.y + 32; cy < z.y + z.h; cy += 32) {
+              ctx.fillRect(z.x, cy, 6, 1);
+              ctx.fillRect(z.x + z.w - 6, cy, 6, 1);
+            }
+          }
+        } else if (z.kind === "walkway") {
+          // Warm paved stone promenade replacing the road between twin wings
+          ctx.fillStyle = "#232b38";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
+          ctx.lineWidth = 1;
+          for (let px = z.x + 28; px < z.x + z.w; px += 28) {
+            ctx.beginPath();
+            ctx.moveTo(px, z.y);
+            ctx.lineTo(px, z.y + z.h);
+            ctx.stroke();
+          }
+          for (let py = z.y + 28; py < z.y + z.h; py += 28) {
+            ctx.beginPath();
+            ctx.moveTo(z.x, py);
+            ctx.lineTo(z.x + z.w, py);
+            ctx.stroke();
+          }
+          // Subtle amber curb trim stripes on the road-facing sides
+          ctx.fillStyle = "rgba(245, 185, 66, 0.20)";
+          if (z.orientation === "h") {
+            ctx.fillRect(z.x, z.y + 2, 6, z.h - 4);
+            ctx.fillRect(z.x + z.w - 6, z.y + 2, 6, z.h - 4);
+          } else {
+            ctx.fillRect(z.x + 2, z.y, z.w - 4, 6);
+            ctx.fillRect(z.x + 2, z.y + z.h - 6, z.w - 4, 6);
+          }
         } else if (z.kind === "alley") {
-          ctx.fillStyle = "#131720";
+          ctx.fillStyle = "#0a0d13";
           ctx.fillRect(z.x, z.y, z.w, z.h);
         } else if (z.kind === "park") {
-          ctx.fillStyle = "#1f3a2e";
+          ctx.fillStyle = "#152920";
           ctx.fillRect(z.x, z.y, z.w, z.h);
-          ctx.strokeStyle = "rgba(74, 222, 128, 0.14)";
+          ctx.strokeStyle = "rgba(74, 222, 128, 0.11)";
           ctx.lineWidth = 2;
           ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
-        } else if (z.kind === "floor") {
-          ctx.fillStyle = floorThemes[z.theme] || "#282e38";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
-          // Subtle interior floor tile grid
-          ctx.strokeStyle = "rgba(255,255,255,0.035)";
-          ctx.lineWidth = 1;
-          for (let tx = z.x + 32; tx < z.x + z.w; tx += 32) {
-            ctx.beginPath();
-            ctx.moveTo(tx, z.y);
-            ctx.lineTo(tx, z.y + z.h);
-            ctx.stroke();
-          }
-          for (let ty = z.y + 32; ty < z.y + z.h; ty += 32) {
-            ctx.beginPath();
-            ctx.moveTo(z.x, ty);
-            ctx.lineTo(z.x + z.w, ty);
-            ctx.stroke();
-          }
-        } else if (z.kind === "vault") {
-          ctx.fillStyle = "#2f291c";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
-          ctx.strokeStyle = "rgba(245, 185, 66, 0.45)";
-          ctx.lineWidth = 2;
-          ctx.setLineDash([8, 6]);
-          ctx.strokeRect(z.x + 3, z.y + 3, z.w - 6, z.h - 6);
-          ctx.setLineDash([]);
         } else if (z.kind === "fence") {
           const pulse = 0.22 + Math.sin(time * 3.5) * 0.08;
           ctx.fillStyle = `rgba(16, 185, 129, ${pulse})`;
@@ -157,6 +263,280 @@
           ctx.fillText("EXTRACT", z.x + z.w / 2, z.y + z.h - 22);
           ctx.font = "600 9px Segoe UI, sans-serif";
           ctx.fillText("GETAWAY VAN", z.x + z.w / 2, z.y + z.h - 10);
+        }
+      }
+    }
+
+    function drawDoorwaySpills(state) {
+      const bp = state.blueprint;
+      const lockedDoors = state.lockedDoors || [];
+      for (const l of bp.lots) {
+        if (!l.isIndoor || !l.doors) continue;
+        for (const d of l.doors) {
+          let isLocked = false;
+          for (const ld of lockedDoors) {
+            if (!ld.locked) continue;
+            if (Math.hypot(ld.x + ld.w / 2 - d.x, ld.y + ld.h / 2 - d.y) < 16) {
+              isLocked = true;
+              break;
+            }
+          }
+          if (isLocked) continue;
+          let ox = d.x;
+          let oy = d.y;
+          if (d.side === "N") oy -= 6;
+          else if (d.side === "S") oy += 6;
+          else if (d.side === "W") ox -= 6;
+          else if (d.side === "E") ox += 6;
+
+          const grad = ctx.createRadialGradient(ox, oy, 2, ox, oy, 38);
+          grad.addColorStop(0, "rgba(254, 243, 199, 0.15)");
+          grad.addColorStop(0.5, "rgba(254, 243, 199, 0.045)");
+          grad.addColorStop(1, "rgba(254, 243, 199, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(ox, oy, 38, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawCeilingLightPool(rect, lights, innerColor, midColor, edgeShadowAlpha) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.x, rect.y, rect.w, rect.h);
+      ctx.clip();
+
+      // Soft wall-edge ambient shadow falloff on all 4 sides
+      const depth = Math.min(42, rect.w * 0.25, rect.h * 0.25);
+      const dark = `rgba(5, 8, 14, ${edgeShadowAlpha})`;
+      const clear = "rgba(5, 8, 14, 0)";
+
+      const gTop = ctx.createLinearGradient(0, rect.y, 0, rect.y + depth);
+      gTop.addColorStop(0, dark);
+      gTop.addColorStop(1, clear);
+      ctx.fillStyle = gTop;
+      ctx.fillRect(rect.x, rect.y, rect.w, depth);
+
+      const gBot = ctx.createLinearGradient(0, rect.y + rect.h, 0, rect.y + rect.h - depth);
+      gBot.addColorStop(0, dark);
+      gBot.addColorStop(1, clear);
+      ctx.fillStyle = gBot;
+      ctx.fillRect(rect.x, rect.y + rect.h - depth, rect.w, depth);
+
+      const gLeft = ctx.createLinearGradient(rect.x, 0, rect.x + depth, 0);
+      gLeft.addColorStop(0, dark);
+      gLeft.addColorStop(1, clear);
+      ctx.fillStyle = gLeft;
+      ctx.fillRect(rect.x, rect.y, depth, rect.h);
+
+      const gRight = ctx.createLinearGradient(rect.x + rect.w, 0, rect.x + rect.w - depth, 0);
+      gRight.addColorStop(0, dark);
+      gRight.addColorStop(1, clear);
+      ctx.fillStyle = gRight;
+      ctx.fillRect(rect.x + rect.w - depth, rect.y, depth, rect.h);
+
+      // Overhead ceiling downlight pools
+      for (const l of lights) {
+        const gWide = ctx.createRadialGradient(l.cx, l.cy, 4, l.cx, l.cy, l.r);
+        gWide.addColorStop(0, innerColor);
+        gWide.addColorStop(0.52, midColor);
+        gWide.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = gWide;
+        ctx.beginPath();
+        ctx.arc(l.cx, l.cy, l.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rHot = l.r * 0.34;
+        const gHot = ctx.createRadialGradient(l.cx, l.cy, 2, l.cx, l.cy, rHot);
+        gHot.addColorStop(0, "rgba(255, 255, 255, 0.11)");
+        gHot.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = gHot;
+        ctx.beginPath();
+        ctx.arc(l.cx, l.cy, rHot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function drawInteriorZones(bp) {
+      const floorThemes = {
+        store: {
+          base: "#333944",
+          inner: "rgba(255, 248, 225, 0.24)",
+          mid: "rgba(255, 244, 210, 0.08)"
+        },
+        plaza: {
+          base: "#333d4c",
+          inner: "rgba(224, 242, 254, 0.22)",
+          mid: "rgba(186, 230, 253, 0.07)"
+        },
+        tech: {
+          base: "#25374a",
+          inner: "rgba(207, 245, 255, 0.24)",
+          mid: "rgba(56, 189, 248, 0.08)"
+        },
+        jewelry: {
+          base: "#3b2f47",
+          inner: "rgba(255, 240, 248, 0.24)",
+          mid: "rgba(244, 114, 182, 0.08)"
+        },
+        bank: {
+          base: "#343944",
+          inner: "rgba(254, 249, 231, 0.24)",
+          mid: "rgba(245, 185, 66, 0.08)"
+        }
+      };
+      const defaultTheme = {
+        base: "#303744",
+        inner: "rgba(255, 248, 225, 0.22)",
+        mid: "rgba(255, 244, 210, 0.07)"
+      };
+      const vaults = bp.zones.filter((z) => z.kind === "vault");
+
+      for (const z of bp.zones) {
+        if (z.kind === "floor") {
+          const theme = floorThemes[z.theme] || defaultTheme;
+          ctx.fillStyle = theme.base;
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          // Subtle interior floor tile grid
+          ctx.strokeStyle = "rgba(255,255,255,0.035)";
+          ctx.lineWidth = 1;
+          for (let tx = z.x + 32; tx < z.x + z.w; tx += 32) {
+            ctx.beginPath();
+            ctx.moveTo(tx, z.y);
+            ctx.lineTo(tx, z.y + z.h);
+            ctx.stroke();
+          }
+          for (let ty = z.y + 32; ty < z.y + z.h; ty += 32) {
+            ctx.beginPath();
+            ctx.moveTo(z.x, ty);
+            ctx.lineTo(z.x + z.w, ty);
+            ctx.stroke();
+          }
+
+          if (z.w > 600) {
+            // 2x1 merged: West Wing + East Wing public floor
+            drawCeilingLightPool(
+              { x: z.x, y: z.y, w: 384, h: z.h },
+              [{ cx: z.x + 192, cy: z.y + z.h * 0.52, r: 225 }],
+              theme.inner,
+              theme.mid,
+              0.28
+            );
+            const ex = z.x + 568;
+            const ey = z.y + 118;
+            const ew = z.w - 568;
+            const eh = z.h - 118;
+            drawCeilingLightPool(
+              { x: ex, y: ey, w: ew, h: eh },
+              [{ cx: ex + ew / 2, cy: ey + eh * 0.52, r: 205 }],
+              theme.inner,
+              theme.mid,
+              0.28
+            );
+          } else if (z.h > 600) {
+            // 1x2 merged: North Hall + South Showroom
+            drawCeilingLightPool(
+              { x: z.x, y: z.y + 118, w: z.w, h: 266 },
+              [{ cx: z.x + z.w / 2, cy: z.y + 251, r: 210 }],
+              theme.inner,
+              theme.mid,
+              0.28
+            );
+            const sy = z.y + 564;
+            const sh = z.h - 564;
+            drawCeilingLightPool(
+              { x: z.x, y: sy, w: z.w, h: sh },
+              [{ cx: z.x + z.w / 2, cy: sy + sh * 0.5, r: 225 }],
+              theme.inner,
+              theme.mid,
+              0.28
+            );
+          } else {
+            // 1x1 or Walkway wing
+            const innerVault = vaults.find(
+              (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= z.y && v.y < z.y + z.h
+            );
+            if (innerVault) {
+              const ry = innerVault.y + innerVault.h + 16;
+              const rh = z.y + z.h - ry;
+              drawCeilingLightPool(
+                { x: z.x, y: ry, w: z.w, h: rh },
+                [{ cx: z.x + z.w / 2, cy: ry + rh * 0.5, r: Math.max(z.w, rh) * 0.64 }],
+                theme.inner,
+                theme.mid,
+                0.28
+              );
+            } else {
+              drawCeilingLightPool(
+                z,
+                [{ cx: z.x + z.w / 2, cy: z.y + z.h * 0.5, r: Math.max(z.w, z.h) * 0.64 }],
+                theme.inner,
+                theme.mid,
+                0.28
+              );
+            }
+          }
+        } else if (z.kind === "extra_room") {
+          // Distinct interior room spanning the former road gap
+          ctx.fillStyle = "#2c384d";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.fillStyle = "rgba(56, 189, 248, 0.06)";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+          ctx.lineWidth = 1;
+          for (let tx = z.x + 28; tx < z.x + z.w; tx += 28) {
+            ctx.beginPath();
+            ctx.moveTo(tx, z.y);
+            ctx.lineTo(tx, z.y + z.h);
+            ctx.stroke();
+          }
+          for (let ty = z.y + 28; ty < z.y + z.h; ty += 28) {
+            ctx.beginPath();
+            ctx.moveTo(z.x, ty);
+            ctx.lineTo(z.x + z.w, ty);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([7, 5]);
+          ctx.strokeRect(z.x + 8, z.y + 8, z.w - 16, z.h - 16);
+          ctx.setLineDash([]);
+
+          let lights;
+          if (z.h > z.w * 1.4) {
+            lights = [
+              { cx: z.x + z.w / 2, cy: z.y + z.h * 0.3, r: 145 },
+              { cx: z.x + z.w / 2, cy: z.y + z.h * 0.7, r: 145 }
+            ];
+          } else if (z.w > z.h * 1.4) {
+            lights = [
+              { cx: z.x + z.w * 0.3, cy: z.y + z.h / 2, r: 145 },
+              { cx: z.x + z.w * 0.7, cy: z.y + z.h / 2, r: 145 }
+            ];
+          } else {
+            lights = [{ cx: z.x + z.w / 2, cy: z.y + z.h / 2, r: Math.max(z.w, z.h) * 0.65 }];
+          }
+          drawCeilingLightPool(z, lights, "rgba(236, 248, 255, 0.22)", "rgba(148, 163, 184, 0.06)", 0.28);
+        } else if (z.kind === "vault") {
+          ctx.fillStyle = "#383020";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.strokeStyle = "rgba(245, 185, 66, 0.45)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(z.x + 3, z.y + 3, z.w - 6, z.h - 6);
+          ctx.setLineDash([]);
+
+          const lights =
+            z.w > 220
+              ? [
+                  { cx: z.x + z.w * 0.32, cy: z.y + z.h / 2, r: 120 },
+                  { cx: z.x + z.w * 0.68, cy: z.y + z.h / 2, r: 120 }
+                ]
+              : [{ cx: z.x + z.w / 2, cy: z.y + z.h / 2, r: Math.max(z.w, z.h) * 0.65 }];
+          drawCeilingLightPool(z, lights, "rgba(254, 243, 199, 0.22)", "rgba(245, 158, 11, 0.07)", 0.26);
         }
       }
     }
@@ -225,6 +605,98 @@
           ctx.beginPath();
           ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (pr.kind === "bollard") {
+          // Pedestrian stone/steel bollard with warm amber cap
+          ctx.fillStyle = "rgba(0,0,0,0.36)";
+          ctx.beginPath();
+          ctx.arc(pr.x + 2, pr.y + 2.5, pr.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#334155";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#f5b942";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = "#fde68a";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, pr.r * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pr.kind === "desk") {
+          // Detailed reception / teller / checkout desk top surface
+          const isH = pr.orientation !== "v";
+          const cx = pr.x + pr.w / 2;
+          const cy = pr.y + pr.h / 2;
+          const styleColors = {
+            bank: { top: "#5b5563", trim: "#f5b942", mat: "#1e293b" },
+            jewelry: { top: "#4c2c42", trim: "#f472b6", mat: "#701a4e" },
+            tech: { top: "#1e293b", trim: "#38bdf8", mat: "#0f172a" },
+            register: { top: "#5c4033", trim: "#a1887f", mat: "#3e2723" },
+            reception: { top: "#3b475a", trim: "#94a3b8", mat: "#1e293b" }
+          };
+          const sc = styleColors[pr.style] || styleColors.reception;
+          ctx.fillStyle = sc.top;
+          ctx.fillRect(pr.x + 1, pr.y + 1, pr.w - 2, pr.h - 2);
+          ctx.strokeStyle = sc.trim;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(pr.x + 1, pr.y + 1, pr.w - 2, pr.h - 2);
+
+          if (isH) {
+            if (pr.style === "bank") {
+              // Brass teller divider bar & dual side terminals
+              ctx.fillStyle = "#f5b942";
+              ctx.fillRect(pr.x + 8, pr.y + pr.h - 5, pr.w - 16, 2);
+              ctx.fillStyle = "#0f172a";
+              ctx.fillRect(pr.x + 12, pr.y + 4, 16, 9);
+              ctx.fillRect(pr.x + pr.w - 28, pr.y + 4, 16, 9);
+              ctx.fillStyle = "#38bdf8";
+              ctx.fillRect(pr.x + 14, pr.y + 6, 12, 4);
+              ctx.fillRect(pr.x + pr.w - 26, pr.y + 6, 12, 4);
+            } else if (pr.style === "jewelry") {
+              // Velvet mat & brass tray on sides
+              ctx.fillStyle = sc.mat;
+              ctx.fillRect(cx - 26, pr.y + 4, 52, pr.h - 8);
+              ctx.strokeStyle = "#f472b6";
+              ctx.lineWidth = 0.9;
+              ctx.strokeRect(cx - 26, pr.y + 4, 52, pr.h - 8);
+              ctx.fillStyle = "#e2e8f0";
+              ctx.fillRect(pr.x + 12, pr.y + 6, 12, 8);
+            } else if (pr.style === "tech") {
+              // Glowing cyan tech terminal & keyboard pad
+              ctx.fillStyle = "#0f172a";
+              ctx.fillRect(cx - 22, pr.y + 3, 20, 10);
+              ctx.fillStyle = "#38bdf8";
+              ctx.fillRect(cx - 20, pr.y + 5, 16, 5);
+              ctx.fillStyle = "#334155";
+              ctx.fillRect(cx + 6, pr.y + 6, 18, 8);
+            } else if (pr.hasRegister) {
+              // Leave center clear for the cash register icon; place scanner & notepad on sides
+              ctx.fillStyle = "#cbd5e1";
+              ctx.fillRect(pr.x + 10, pr.y + 6, 14, 10);
+              ctx.fillStyle = "#1e293b";
+              ctx.fillRect(pr.x + pr.w - 26, pr.y + 5, 16, 12);
+              ctx.fillStyle = "#22c55e";
+              ctx.fillRect(pr.x + pr.w - 23, pr.y + 8, 10, 2.5);
+            } else {
+              // Standard reception mat & small monitor
+              ctx.fillStyle = sc.mat;
+              ctx.fillRect(pr.x + 12, pr.y + 5, 18, 10);
+              ctx.fillStyle = "#38bdf8";
+              ctx.fillRect(pr.x + 14, pr.y + 7, 14, 3);
+              ctx.fillStyle = "#e2e8f0";
+              ctx.fillRect(pr.x + pr.w - 26, pr.y + 6, 14, 9);
+            }
+          } else {
+            // Vertical attendant desk (e.g. ATM Depot east reception)
+            ctx.fillStyle = sc.mat;
+            ctx.fillRect(pr.x + 4, pr.y + 12, pr.w - 8, 18);
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillRect(pr.x + 6, pr.y + 14, 4, 14);
+            ctx.fillStyle = "#e2e8f0";
+            ctx.fillRect(pr.x + 5, pr.y + pr.h - 28, pr.w - 10, 14);
+            ctx.fillStyle = "#475569";
+            ctx.fillRect(pr.x + 6, cy - 8, pr.w - 12, 16);
+          }
         } else if (pr.kind === "van") {
           ctx.fillStyle = "rgba(0,0,0,0.45)";
           ctx.fillRect(pr.x + 4, pr.y + 6, pr.w, pr.h);
@@ -263,7 +735,116 @@
       }
     }
 
-    function drawLootIcon(id, x, y, t) {
+    function drawStreetlightGlows(bp) {
+      for (const pr of bp.props) {
+        if (pr.kind !== "streetlight") continue;
+        // Wide warm sodium pool across asphalt and curb
+        const grad = ctx.createRadialGradient(pr.lampX, pr.lampY, 4, pr.lampX, pr.lampY, 98);
+        grad.addColorStop(0, "rgba(254, 240, 138, 0.24)");
+        grad.addColorStop(0.38, "rgba(251, 191, 36, 0.11)");
+        grad.addColorStop(0.72, "rgba(245, 158, 11, 0.035)");
+        grad.addColorStop(1, "rgba(245, 158, 11, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(pr.lampX, pr.lampY, 98, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tighter under-lamp hotspot
+        const hot = ctx.createRadialGradient(pr.lampX, pr.lampY, 2, pr.lampX, pr.lampY, 36);
+        hot.addColorStop(0, "rgba(254, 249, 195, 0.16)");
+        hot.addColorStop(0.55, "rgba(253, 224, 71, 0.05)");
+        hot.addColorStop(1, "rgba(253, 224, 71, 0)");
+        ctx.fillStyle = hot;
+        ctx.beginPath();
+        ctx.arc(pr.lampX, pr.lampY, 36, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawStreetlights(bp) {
+      for (const pr of bp.props) {
+        if (pr.kind !== "streetlight") continue;
+        // Pole shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.beginPath();
+        ctx.arc(pr.x + 2, pr.y + 2, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Slim metallic mast arm overhanging the road
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(pr.x, pr.y);
+        ctx.lineTo(pr.lampX, pr.lampY);
+        ctx.stroke();
+
+        // Dark steel pole base
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.arc(pr.x, pr.y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Top-down shrouded cobra-head fixture (bulb hidden underneath hood)
+        const ang = Math.atan2(pr.lampY - pr.y, pr.lampX - pr.x);
+        ctx.save();
+        ctx.translate(pr.lampX, pr.lampY);
+        ctx.rotate(ang);
+
+        // Subtle warm under-shroud spill halo peeking around the hood edges
+        const spill = ctx.createRadialGradient(2, 0, 2, 2, 0, 12);
+        spill.addColorStop(0, "rgba(254, 240, 138, 0.26)");
+        spill.addColorStop(1, "rgba(254, 240, 138, 0)");
+        ctx.fillStyle = spill;
+        ctx.beginPath();
+        ctx.arc(2, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Opaque cobra-head metal shroud/hood completely concealing the bulb
+        const hoodGrad = ctx.createLinearGradient(-6, 0, 9.2, 0);
+        hoodGrad.addColorStop(0, "#1e293b");
+        hoodGrad.addColorStop(0.55, "#293548");
+        hoodGrad.addColorStop(1, "#475569");
+        ctx.fillStyle = hoodGrad;
+        ctx.beginPath();
+        ctx.moveTo(-6, -2.4);
+        ctx.lineTo(3, -4.8);
+        ctx.quadraticCurveTo(8, -4.8, 9.2, 0);
+        ctx.quadraticCurveTo(8, 4.8, 3, 4.8);
+        ctx.lineTo(-6, 2.4);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Subtle top metallic center spine highlight
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.26)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(-4.5, 0);
+        ctx.lineTo(6.8, 0);
+        ctx.stroke();
+
+        // Two tiny dark cooling-fin ticks near the mast collar
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(-3.5, -2.2);
+        ctx.lineTo(-3.5, 2.2);
+        ctx.moveTo(-1.5, -2.8);
+        ctx.lineTo(-1.5, 2.8);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.lineCap = "butt";
+    }
+
+    function drawLootIcon(id, x, y, t, isHotDemand) {
       ctx.save();
       ctx.translate(x, y);
 
@@ -337,6 +918,11 @@
         ctx.fillRect(-2.2, -10.4, 4.4, 1.4);
         ctx.fillStyle = "#cbd5e1";
         ctx.fillRect(-2.5, 9.2, 5, 1.2);
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-7, -12, 14, 24, 3);
+          ctx.stroke();
+        }, t, x, isHotDemand);
         ctx.restore();
       } else if (id === "gpu_crate") {
         // Dual-fan graphics card / tech hardware
@@ -371,10 +957,22 @@
         // Gold PCIe edge connector tab
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(-9, 8, 14, 2.5);
+        strokeWhiteGlow(() => {
+          ctx.strokeRect(-14, -8, 28, 16);
+        }, t, x, isHotDemand);
       } else if (id === "watch_tray") {
         // Luxury wristwatch with strap, dial, and hands
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(-3.5, -13, 9, 28);
+        // Subtle white glowing outline around strap + dial silhouette
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.rect(-4, -14, 8, 28);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(0, 0, 7.6, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
         // Strap
         ctx.fillStyle = "#7c2d12";
         ctx.fillRect(-4, -14, 8, 28);
@@ -440,6 +1038,11 @@
         ctx.moveTo(7.5, -9);
         ctx.lineTo(7.5, -5);
         ctx.stroke();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-12, -12, 24, 24, 4);
+          ctx.stroke();
+        }, t, x, isHotDemand);
       } else if (id === "gold_bar") {
         // Beveled trapezoidal gold bullion ingot
         ctx.fillStyle = "rgba(0,0,0,0.4)";
@@ -477,6 +1080,15 @@
         ctx.lineTo(-1.5, -5);
         ctx.closePath();
         ctx.fill();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.moveTo(-13, 6);
+          ctx.lineTo(13, 6);
+          ctx.lineTo(9.5, -6);
+          ctx.lineTo(-9.5, -6);
+          ctx.closePath();
+          ctx.stroke();
+        }, t, x, isHotDemand);
       } else if (id === "bearer_bonds") {
         // Cream bond certificate folded with red wax seal
         ctx.save();
@@ -507,6 +1119,9 @@
         ctx.strokeStyle = "#fca5a5";
         ctx.lineWidth = 0.8;
         ctx.stroke();
+        strokeWhiteGlow(() => {
+          ctx.strokeRect(-11, -8, 22, 16);
+        }, t, x, isHotDemand);
         ctx.restore();
       } else {
         // Fallback crisp diamond badge
@@ -713,28 +1328,260 @@
       ctx.restore();
     }
 
+    function drawCashMachineLoot(id, x, y, taken, isHotDemand, t) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      if (id === "register_cash") {
+        if (!taken) {
+          // Drop shadow
+          ctx.fillStyle = "rgba(0,0,0,0.38)";
+          ctx.fillRect(-13, -9, 28, 20);
+
+          // Intact cash register body (28x20)
+          ctx.fillStyle = "#0f172a";
+          ctx.beginPath();
+          ctx.roundRect(-14, -10, 28, 20, 3);
+          ctx.fill();
+          ctx.strokeStyle = "#4ade80";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          // White paper receipt tab sticking out top-left
+          ctx.fillStyle = "#f1f5f9";
+          ctx.fillRect(-11, -14, 7, 5);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(-9.5, -12.5, 4, 1);
+
+          // Bright green LCD screen showing $
+          ctx.fillStyle = "#166534";
+          ctx.fillRect(-10, -7, 16, 7);
+          ctx.fillStyle = "#86efac";
+          ctx.font = "900 7px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("$", -2, -3.5);
+
+          // Crisp keypad button dots
+          ctx.fillStyle = "#cbd5e1";
+          for (let row = 0; row < 2; row++) {
+            for (let col = 0; col < 3; col++) {
+              ctx.fillRect(7.5 + col * 2, -6.5 + row * 3, 1.4, 1.8);
+            }
+          }
+
+          // Closed steel cash drawer strip + green ready LED
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(-11, 3, 22, 5);
+          ctx.fillStyle = "#4ade80";
+          ctx.beginPath();
+          ctx.arc(8, 5.5, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle white glowing outline hugging the register silhouette
+          strokeWhiteGlow(() => {
+            ctx.beginPath();
+            ctx.roundRect(-14, -10, 28, 20, 3);
+            ctx.stroke();
+          }, t, x, isHotDemand);
+        } else {
+          // Broken/robbed cash register — ZERO glow
+          ctx.fillStyle = "rgba(0,0,0,0.34)";
+          ctx.fillRect(-13, -9, 28, 20);
+
+          // Crooked pried-open empty cash drawer jutting out front
+          ctx.save();
+          ctx.rotate(0.08);
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(-11, 5, 22, 9);
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(-11, 5, 22, 9);
+          // Empty bill compartments
+          ctx.strokeStyle = "#334155";
+          ctx.beginPath();
+          ctx.moveTo(-4, 5);
+          ctx.lineTo(-4, 14);
+          ctx.moveTo(4, 5);
+          ctx.lineTo(4, 14);
+          ctx.stroke();
+          ctx.restore();
+
+          // Muted dull charcoal housing
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.roundRect(-14, -10, 28, 18, 3);
+          ctx.fill();
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+
+          // Torn/bent receipt stub
+          ctx.save();
+          ctx.translate(-8, -11);
+          ctx.rotate(-0.35);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(-3, -3, 6, 4);
+          ctx.restore();
+
+          // Dead dark LCD screen with jagged crack
+          ctx.fillStyle = "#090d14";
+          ctx.fillRect(-10, -7, 16, 7);
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(-8, -6);
+          ctx.lineTo(-3, -3);
+          ctx.lineTo(0, -5);
+          ctx.lineTo(4, -1);
+          ctx.stroke();
+
+          // Missing/dimmed keypad dots
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(8, -6, 1.4, 1.8);
+          ctx.fillRect(10, -3, 1.4, 1.8);
+        }
+      } else if (id === "atm_cash") {
+        if (!taken) {
+          // Shadow
+          ctx.fillStyle = "rgba(0,0,0,0.42)";
+          ctx.fillRect(-16, -14, 34, 32);
+
+          // Intact steel ATM body (34x32)
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.roundRect(-17, -16, 34, 32, 4);
+          ctx.fill();
+          ctx.strokeStyle = "#4ade80";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Cyan/green screen with $
+          ctx.fillStyle = "#0ea5e9";
+          ctx.fillRect(-12, -12, 24, 11);
+          ctx.fillStyle = "#dcfce7";
+          ctx.font = "900 8px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("$", -6, -6.5);
+          // UI bars on screen
+          ctx.fillStyle = "#bae6fd";
+          ctx.fillRect(1, -9, 9, 2);
+          ctx.fillRect(1, -5.5, 6, 2);
+
+          // Illuminated keypad grid
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(-12, 2, 12, 10);
+          ctx.fillStyle = "#cbd5e1";
+          for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+              ctx.fillRect(-10.2 + c * 3.2, 3.6 + r * 2.8, 1.8, 1.6);
+            }
+          }
+
+          // Green card reader & cash dispenser slot
+          ctx.fillStyle = "#090d14";
+          ctx.fillRect(3, 2, 9, 3.5);
+          ctx.strokeStyle = "#22c55e";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(3, 2, 9, 3.5);
+
+          ctx.fillStyle = "#090d14";
+          ctx.fillRect(3, 8, 9, 4.5);
+          ctx.strokeStyle = "#4ade80";
+          ctx.strokeRect(3, 8, 9, 4.5);
+
+          // Subtle white glowing outline hugging the ATM silhouette
+          strokeWhiteGlow(() => {
+            ctx.beginPath();
+            ctx.roundRect(-17, -16, 34, 32, 4);
+            ctx.stroke();
+          }, t, x, isHotDemand);
+        } else {
+          // Broken/robbed ATM — ZERO glow
+          ctx.fillStyle = "rgba(0,0,0,0.38)";
+          ctx.fillRect(-16, -14, 34, 32);
+
+          // Muted dull steel body
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.roundRect(-17, -16, 34, 32, 4);
+          ctx.fill();
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          // Shattered black screen with jagged crack lines
+          ctx.fillStyle = "#090d14";
+          ctx.fillRect(-12, -12, 24, 11);
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-9, -11);
+          ctx.lineTo(-2, -6);
+          ctx.lineTo(3, -9);
+          ctx.lineTo(10, -2);
+          ctx.moveTo(-2, -6);
+          ctx.lineTo(-6, -1.5);
+          ctx.stroke();
+
+          // Pried-open crooked lower safe hatch showing dark empty cavity
+          ctx.fillStyle = "#090d14";
+          ctx.fillRect(-12, 2, 24, 11);
+          ctx.save();
+          ctx.translate(-12, 13);
+          ctx.rotate(0.28);
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(0, -1, 18, 4.5);
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(0, -1, 18, 4.5);
+          ctx.restore();
+
+          // Loose severed red/yellow spark wire
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(4, 3);
+          ctx.quadraticCurveTo(8, 7, 11, 11);
+          ctx.stroke();
+          ctx.fillStyle = "#facc15";
+          ctx.beginPath();
+          ctx.arc(11, 11, 1.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (!taken && isHotDemand) {
+        ctx.fillStyle = "#fde68a";
+        ctx.font = "800 10px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("★", 17, -14);
+      }
+
+      ctx.restore();
+    }
+
     function drawLoot(state) {
       const bp = state.blueprint;
       const t = state.time;
 
       for (const item of state.loot) {
-        // Always draw the shop fixture (ATM, shelf, display case, vault rack, safe)
-        // so robbed spots visually remain empty/open after you loot them.
+        const isHotDemand = item.def.category === bp.hotCategory;
+
+        // Registers and ATMs render as dedicated glowing -> broken machine icons
+        // (no separate floating cash stack icon on top).
+        if (item.def.id === "register_cash" || item.def.id === "atm_cash") {
+          drawCashMachineLoot(item.def.id, item.x, item.y, item.taken, isHotDemand, t);
+          continue;
+        }
+
+        // Other loot types sit on their matching shop fixture
         drawLootFixture(item.def.id, item.x, item.y, item.taken, t);
 
         if (item.taken) continue;
-        const isHotDemand = item.def.category === bp.hotCategory;
-        const pulse = 1 + Math.sin(t * 4.5 + item.x * 0.05) * 0.14;
 
-        // Soft pulsing aura underneath item
-        ctx.fillStyle = item.def.color;
-        ctx.globalAlpha = isHotDemand ? 0.34 : 0.18;
-        ctx.beginPath();
-        ctx.arc(item.x, item.y, 17 * pulse, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-
-        drawLootIcon(item.def.id, item.x, item.y, t);
+        drawLootIcon(item.def.id, item.x, item.y, t, isHotDemand);
 
         if (isHotDemand) {
           ctx.fillStyle = "#fde68a";
@@ -1223,6 +2070,15 @@
         else if (l.type === "extract_lot") color = "#3b3520";
         ctx.fillStyle = color;
         ctx.fillRect(l.rect.x * scale, l.rect.y * scale, l.rect.w * scale, l.rect.h * scale);
+        if (l.walkwayRect) {
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(
+            l.walkwayRect.x * scale,
+            l.walkwayRect.y * scale,
+            Math.max(2, l.walkwayRect.w * scale),
+            Math.max(2, l.walkwayRect.h * scale)
+          );
+        }
       }
 
       // Fence marker
@@ -1317,21 +2173,25 @@
         cam.y = bp.world.height / 2;
       }
 
-      ctx.fillStyle = "#0b0e14";
+      ctx.fillStyle = "#070a0f";
       ctx.fillRect(0, 0, w, h);
 
       ctx.save();
       ctx.translate(Math.round(w / 2 - cam.x), Math.round(h / 2 - cam.y));
 
-      drawZones(bp, state.time);
-      drawLoot(state);
-      drawCameras(state);
+      drawExteriorZones(bp, state.time);
+      drawStreetlightGlows(bp);
+      drawDoorwaySpills(state);
+      drawInteriorZones(bp);
       drawWalls(bp);
       drawLockedDoors(state);
       drawProps(bp, state.time);
+      drawLoot(state);
+      drawCameras(state);
       drawCivilians(state);
       drawCops(state);
       if (!isTitleBackdrop) drawPlayer(state);
+      drawStreetlights(bp);
       drawFx(state);
 
       ctx.restore();

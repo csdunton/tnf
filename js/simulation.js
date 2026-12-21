@@ -122,7 +122,9 @@
       for (let i = 0; i < lockedDoors.length; i++) {
         const d = lockedDoors[i];
         if (!d.locked) continue;
-        const t = rayRectIntersect(ox, oy, dx, dy, best, d);
+        // Pad by 1px so vision rays never leak through sub-pixel seams beside locked doors
+        const padRect = { x: d.x - 1, y: d.y - 1, w: d.w + 2, h: d.h + 2 };
+        const t = rayRectIntersect(ox, oy, dx, dy, best, padRect);
         if (t !== null && t < best) best = t;
       }
     }
@@ -154,7 +156,9 @@
       for (let i = 0; i < lockedDoors.length; i++) {
         const door = lockedDoors[i];
         if (!door.locked) continue;
-        if (rayRectIntersect(ax, ay, dx, dy, d, door) !== null) return false;
+        // Pad by 1px so LOS checks never leak through sub-pixel seams beside locked doors
+        const padRect = { x: door.x - 1, y: door.y - 1, w: door.w + 2, h: door.h + 2 };
+        if (rayRectIntersect(ax, ay, dx, dy, d, padRect) !== null) return false;
       }
     }
 
@@ -411,7 +415,7 @@
   }
 
   function calcBagTotals(player, blueprint) {
-    let cash = 0;
+    let cash = player.cashCollected || 0;
     let hotRaw = 0;
     let hotAtFence = 0;
     let hotCount = 0;
@@ -518,12 +522,13 @@
 
   function alertCiviliansOnTheft(state, lotId, thiefX, thiefY) {
     for (const civ of state.civilians) {
-      if (civ.lotId !== lotId) continue;
       if (civ.scaredTimer > 0) continue; // Intimidated -> stays quiet for 10s cooldown
       if (civ.callCooldown > 0 || civ.calling) continue;
-      const inSameShop = dist(civ.x, civ.y, thiefX, thiefY) <= 210;
-      const seesTheft = hasLineOfSight(civ.x, civ.y, thiefX, thiefY, state.blueprint.walls, state.smokeClouds, state.lockedDoors);
-      if (!inSameShop && !seesTheft) continue;
+      const d = dist(civ.x, civ.y, thiefX, thiefY);
+      if (d > 340) continue;
+      // Must have unobstructed line of sight (blocked by walls, smoke, and locked doors)
+      if (!hasLineOfSight(civ.x, civ.y, thiefX, thiefY, state.blueprint.walls, state.smokeClouds, state.lockedDoors)) continue;
+      if (civ.lotId !== lotId && d > 220) continue;
       civ.calling = true;
       civ.angle = Math.atan2(thiefY - civ.y, thiefX - civ.x);
       addPopup(state, civ.x, civ.y - 20, "CALLING COPS!", "#fb923c");
@@ -726,14 +731,15 @@
 
     // Priority: Loot -> Locked Back Door -> Fence -> Extract
     if (bestLoot) {
-      const full = p.bag.length >= p.stats.bagSlots;
+      const isCash = bestLoot.def.kind === "cash";
+      const full = !isCash && p.bag.length >= p.stats.bagSlots;
       if (full) {
         state.prompt = { key: "!", text: "Bag full! Sell at Fence or Extract" };
         p.activeAction = null;
       } else {
         state.prompt = {
           key: "E",
-          text: `${bestLoot.def.name} ($${bestLoot.def.value}${bestLoot.def.kind === "hot" ? " · HOT" : ""})`
+          text: `${bestLoot.def.name} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})`
         };
         if (input.interact) {
           const duration = bestLoot.def.lootTime / p.stats.lootSpeedMult;
@@ -745,7 +751,11 @@
           alertCiviliansOnTheft(state, bestLoot.lotId, p.x, p.y);
           if (p.activeAction.progress >= 1) {
             bestLoot.taken = true;
-            p.bag.push({ ...bestLoot.def });
+            if (isCash) {
+              p.cashCollected += bestLoot.def.value;
+            } else {
+              p.bag.push({ ...bestLoot.def });
+            }
             state.committedCrime = true;
             addHeat(state, bestLoot.def.heatGain * (p.sneaking ? 0.72 : 1), bestLoot.x, bestLoot.y);
             alertCiviliansOnTheft(state, bestLoot.lotId, bestLoot.x, bestLoot.y);
@@ -753,7 +763,13 @@
               emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
               addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
             }
-            addPopup(state, bestLoot.x, bestLoot.y - 8, `+${bestLoot.def.name}`, bestLoot.def.color);
+            addPopup(
+              state,
+              bestLoot.x,
+              bestLoot.y - 8,
+              isCash ? `+$${bestLoot.def.value}` : `+${bestLoot.def.name}`,
+              bestLoot.def.color
+            );
             state.events.push({ type: "loot" });
             p.activeAction = null;
           }

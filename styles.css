@@ -56,6 +56,7 @@ html, body {
   top: 14px;
   left: 16px;
   display: flex;
+  align-items: flex-start;
   gap: 10px;
 }
 
@@ -100,6 +101,118 @@ html, body {
 .hud-sub {
   margin-top: 2px;
   font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bag-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 26px);
+  gap: 4px;
+  margin-top: 8px;
+  pointer-events: auto;
+}
+
+.bag-slot {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.bag-slot.filled {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(226, 232, 240, 0.3);
+  cursor: default;
+}
+
+.bag-slot.filled:hover {
+  border-color: rgba(255, 255, 255, 0.85);
+  background: rgba(51, 65, 85, 0.95);
+  transform: translateY(-1px);
+  z-index: 30;
+}
+
+.bag-slot.hot-demand {
+  border-color: rgba(245, 185, 66, 0.65);
+}
+
+.bag-slot svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.bag-slot-star {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  font-size: 9px;
+  color: #fde68a;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.bag-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 148px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(9, 13, 21, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  white-space: nowrap;
+  z-index: 40;
+}
+
+.bag-slot.filled:hover .bag-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.bag-tooltip-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bag-tooltip-badge {
+  font-size: 9px;
+  font-weight: 800;
+  color: #111827;
+  background: var(--gold);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.bag-tooltip-val {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+
+.bag-tooltip-sub {
+  margin-top: 1px;
+  font-size: 10px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -451,6 +564,12 @@ h3 {
   gap: 10px;
   justify-content: center;
   flex-wrap: wrap;
+}
+
+.title-secondary-row {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
 }
 
 .btn {

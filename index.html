@@ -14,13 +14,12 @@
     <div id="hud" class="hidden">
       <div class="hud-top-left">
         <div class="hud-card hud-cash-card">
-          <div class="hud-label">BANKED / RUN</div>
+          <div class="hud-label" id="hudBank">BANK: $0.00</div>
           <div class="hud-row">
-            <span id="hudBank">$0</span>
-            <span class="hud-sep">·</span>
             <span id="hudRunLoot" class="accent-gold">$0</span>
           </div>
-          <div class="hud-sub" id="hudBagInfo">Bag 0/6 · Hot $0</div>
+          <div class="hud-sub" id="hudBagInfo">Hot $0 · Fenced $0</div>
+          <div class="bag-grid" id="hudBagGrid"></div>
         </div>
         <div class="hud-card hud-heat-card">
           <div class="hud-label">HEAT <span id="hudHeatLabel">CLEAN</span></div>
@@ -80,6 +79,10 @@
         <div class="action-row">
           <button id="btnStartRun" class="btn primary large">Start Heist Run</button>
           <button id="btnOpenHideoutFromTitle" class="btn secondary large">Hideout Shop</button>
+        </div>
+
+        <div class="title-secondary-row">
+          <button id="btnResetSaveTitle" class="btn ghost small">Reset Save</button>
         </div>
 
         <div class="controls-mini">

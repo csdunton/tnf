@@ -88,6 +88,8 @@
       save = config.defaultSave();
       activeSeed = save.lastSeed;
       config.persistSave(save);
+      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      renderer.resetCamera();
       ui.refreshHideout(save);
       ui.refreshTitle(save);
     },
