@@ -113,7 +113,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter") continue; // counters block movement, not sight
+      if (w.kind === "counter" || w.kind === "window") continue; // counters & windows don't block sight
       const t = rayRectIntersect(ox, oy, dx, dy, best, w);
       if (t !== null && t < best) best = t;
     }
@@ -148,7 +148,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter") continue;
+      if (w.kind === "counter" || w.kind === "window") continue;
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
@@ -201,6 +201,12 @@
     };
   }
 
+  const HEAT_THRESHOLDS = [0, 10, 30, 55, 80];
+
+  function minHeatForStars(stars) {
+    return HEAT_THRESHOLDS[clamp(Math.floor(stars || 0), 0, 4)] || 0;
+  }
+
   function heatLevelFromValue(heat) {
     if (heat >= 80) return 4;
     if (heat >= 55) return 3;
@@ -237,9 +243,38 @@
     return best;
   }
 
+  function createSidewalkAdjacency(bp) {
+    const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
+    const edges = bp.sidewalkEdges && bp.sidewalkEdges.length ? bp.sidewalkEdges : bp.patrolEdges;
+    const adj = nodes.map(() => []);
+    for (const [a, b] of edges) {
+      adj[a].push(b);
+      adj[b].push(a);
+    }
+    return adj;
+  }
+
+  function nearestSidewalkNode(bp, x, y) {
+    const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n) continue;
+      if (nodes === bp.patrolNodes && n.kind !== "road") continue;
+      const d = dist(x, y, n.x, n.y);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
   function spawnCop(state, id, nodeIdx, isReinforcement) {
     const bp = state.blueprint;
-    const node = bp.patrolNodes[nodeIdx % bp.patrolNodes.length];
+    const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
+    const node = nodes[nodeIdx % nodes.length];
     return {
       id,
       x: node.x,
@@ -260,7 +295,10 @@
       stuckTimer: 0,
       prevX: node.x,
       prevY: node.y,
-      sirenPhase: Math.random() * Math.PI * 2
+      sirenPhase: Math.random() * Math.PI * 2,
+      scanPhase: Math.random() * Math.PI * 2,
+      scanSpeed: 1.55 + Math.random() * 0.45,
+      scanAmp: 0.48
     };
   }
 
@@ -309,7 +347,8 @@
         x: s.x,
         y: s.y,
         def,
-        taken: false
+        taken: false,
+        onDesk: !!s.onDesk
       };
     });
 
@@ -326,6 +365,7 @@
       ...civ,
       angle: civ.facing != null ? civ.facing : Math.PI / 2,
       radius: 12,
+      dead: false,
       scaredTimer: 0,
       calling: false,
       callProgress: 0,
@@ -337,27 +377,32 @@
       locked: true
     }));
 
-    // Choose well-distributed patrol starting nodes far from player spawn
-    const farNodes = blueprint.patrolNodes
-      .filter((n) => n.kind === "road")
+    // Choose well-distributed sidewalk patrol starting nodes far from player spawn
+    const swList =
+      blueprint.sidewalkNodes && blueprint.sidewalkNodes.length
+        ? blueprint.sidewalkNodes
+        : blueprint.patrolNodes.filter((n) => n.kind === "road");
+    const farNodes = swList
       .map((n) => ({ id: n.id, d: dist(n.x, n.y, blueprint.spawn.x, blueprint.spawn.y) }))
       .sort((a, b) => b.d - a.d);
 
     const cops = [];
     const startingCount = TUNING.startingCops;
     for (let i = 0; i < startingCount; i++) {
-      const pick = farNodes[i * 2] || farNodes[i] || { id: i };
+      const pick = farNodes[i * 8] || farNodes[i * 2] || farNodes[i] || { id: i };
       cops.push(spawnCop({ blueprint }, `cop_${i}`, pick.id, false));
     }
 
-    return {
+    const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
       adj: createAdjacency(blueprint),
+      sidewalkAdj: createSidewalkAdjacency(blueprint),
       time: 0,
       committedCrime: false, // cops ignore player until a criminal action occurs
       heat: 0,
       heatLevel: 0,
+      permanentHeatStars: 0,
       peakHeatLevel: 0,
       spottedThisTick: false,
       evadeTimer: 0,
@@ -368,6 +413,8 @@
       lockedDoors,
       cops,
       nextCopId: startingCount,
+      revealedRooms: new Set(),
+      roomRevealAlpha: {},
       smokeClouds: [],
       noiseRings: [],
       tracers: [],
@@ -376,6 +423,50 @@
       prompt: null,
       result: null
     };
+    updateRoomVisibility(state, players[0], 1);
+    return state;
+  }
+
+  function updateRoomVisibility(state, p, dt) {
+    const bp = state.blueprint;
+    const rooms = bp.rooms || [];
+    if (!rooms.length || !state.revealedRooms) return;
+    const nearRange = 215;
+    const lookRange = 370;
+
+    for (let i = 0; i < rooms.length; i++) {
+      const room = rooms[i];
+      if (state.revealedRooms.has(room.id)) {
+        state.roomRevealAlpha[room.id] = Math.min(1, (state.roomRevealAlpha[room.id] || 0) + dt * 3.8);
+        continue;
+      }
+
+      const cx = clamp(p.x, room.x, room.x + room.w);
+      const cy = clamp(p.y, room.y, room.y + room.h);
+      const dRect = dist(p.x, p.y, cx, cy);
+      if (dRect === 0) {
+        state.revealedRooms.add(room.id);
+        state.roomRevealAlpha[room.id] = Math.max(state.roomRevealAlpha[room.id] || 0, 0.02);
+        continue;
+      }
+      if (dRect > lookRange) continue;
+
+      const probes = room.probes || [];
+      for (let j = 0; j < probes.length; j++) {
+        const pr = probes[j];
+        const d = dist(p.x, p.y, pr.x, pr.y);
+        if (d > lookRange) continue;
+        if (d > nearRange) {
+          const ang = Math.atan2(pr.y - p.y, pr.x - p.x);
+          if (Math.abs(angleDiff(p.angle, ang)) > 1.22) continue;
+        }
+        if (hasLineOfSight(p.x, p.y, pr.x, pr.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+          state.revealedRooms.add(room.id);
+          state.roomRevealAlpha[room.id] = 0.02;
+          break;
+        }
+      }
+    }
   }
 
   function addPopup(state, x, y, text, color = "#fff") {
@@ -401,8 +492,9 @@
     const { TUNING } = window.TF.config;
     state.committedCrime = true;
     const prevLevel = state.heatLevel;
-    state.heat = clamp(state.heat + amount, 0, TUNING.heatMax);
-    state.heatLevel = heatLevelFromValue(state.heat);
+    const minHeat = minHeatForStars(state.permanentHeatStars);
+    state.heat = clamp(state.heat + amount, minHeat, TUNING.heatMax);
+    state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
     state.peakHeatLevel = Math.max(state.peakHeatLevel, state.heatLevel);
     state.evadeTimer = 0;
 
@@ -477,15 +569,6 @@
         }
       }
     }
-    // Un-scared civilians nearby
-    for (const civ of state.civilians) {
-      if (civ.scaredTimer > 0) continue;
-      if (dist(civ.x, civ.y, p.x, p.y) <= 240) {
-        if (hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
-          return { kind: "civilian", entity: civ };
-        }
-      }
-    }
     return null;
   }
 
@@ -493,6 +576,7 @@
     const { TUNING } = window.TF.config;
     const bp = state.blueprint;
     for (const civ of state.civilians) {
+      if (civ.dead) continue;
       const d = dist(p.x, p.y, civ.x, civ.y);
       if (d > range) continue;
       const angToCiv = Math.atan2(civ.y - p.y, civ.x - p.x);
@@ -522,6 +606,7 @@
 
   function alertCiviliansOnTheft(state, lotId, thiefX, thiefY) {
     for (const civ of state.civilians) {
+      if (civ.dead) continue;
       if (civ.scaredTimer > 0) continue; // Intimidated -> stays quiet for 10s cooldown
       if (civ.callCooldown > 0 || civ.calling) continue;
       const d = dist(civ.x, civ.y, thiefX, thiefY);
@@ -559,22 +644,46 @@
       if (t !== null && t < endDist) endDist = t;
     }
 
-    // Check active cameras along ray
+    // Check active cameras and alive civilians along ray
     let hitCam = null;
-    let bestCamT = endDist;
+    let hitCiv = null;
+    let bestHitT = endDist;
     for (const cam of state.cameras) {
       if (cam.disabled) continue;
-      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestCamT, cam.x, cam.y, TUNING.cameraHitRadius);
-      if (t !== null && t < bestCamT) {
-        bestCamT = t;
+      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cam.x, cam.y, TUNING.cameraHitRadius);
+      if (t !== null && t < bestHitT) {
+        bestHitT = t;
         hitCam = cam;
+        hitCiv = null;
+      }
+    }
+    for (const civ of state.civilians) {
+      if (civ.dead) continue;
+      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, civ.x, civ.y, TUNING.civHitRadius);
+      if (t !== null && t < bestHitT) {
+        bestHitT = t;
+        hitCiv = civ;
+        hitCam = null;
       }
     }
 
-    if (hitCam) {
+    if (hitCiv) {
+      endDist = bestHitT;
+      hitCiv.dead = true;
+      hitCiv.scaredTimer = 0;
+      hitCiv.calling = false;
+      hitCiv.callProgress = 0;
+      hitCiv.callCooldown = 0;
+      state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 1);
+      const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 1));
+      const targetHeat = minHeatForStars(targetLevel);
+      addHeat(state, Math.max(0, targetHeat - state.heat), hitCiv.x, hitCiv.y);
+      addPopup(state, hitCiv.x, hitCiv.y - 20, "NPC KILLED! +1 RED ★", "#ef4444");
+      state.events.push({ type: "civ_kill" });
+    } else if (hitCam) {
       hitCam.disabled = true;
       hitCam.alertTimer = 0;
-      endDist = bestCamT;
+      endDist = bestHitT;
       addPopup(state, hitCam.x, hitCam.y - 16, "CAM DISABLED!", "#34d399");
       state.events.push({ type: "cam_break" });
     }
@@ -589,12 +698,13 @@
       y1: startY,
       x2: endX,
       y2: endY,
-      hit: !!hitCam,
+      hit: !!(hitCam || hitCiv),
+      hitKind: hitCiv ? "civ" : hitCam ? "cam" : null,
       life: 0.14,
       maxLife: 0.14
     });
 
-    // Gunfire scares civilians inside the line of fire (non-lethal)
+    // Gunfire scares surviving civilians inside the line of fire
     intimidateCiviliansInSight(state, p, endDist + 16, 0.2);
 
     // Mild gunshot sound alert radius
@@ -739,7 +849,7 @@
       } else {
         state.prompt = {
           key: "E",
-          text: `${bestLoot.def.name} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})`
+          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})`
         };
         if (input.interact) {
           const duration = bestLoot.def.lootTime / p.stats.lootSpeedMult;
@@ -806,6 +916,7 @@
             p.activeAction = { kind: "lockpick", targetId: bestDoor.id, label: "Picking Lock...", progress: 0, duration };
           }
           p.activeAction.progress += dt / p.activeAction.duration;
+          alertCiviliansOnTheft(state, bestDoor.lotId, p.x, p.y);
           if (p.activeAction.progress >= 1) {
             bestDoor.locked = false;
             addPopup(state, bestDoor.x + bestDoor.w / 2, bestDoor.y - 10, "UNLOCKED!", "#34d399");
@@ -951,15 +1062,36 @@
 
   function updateCivilians(state, dt) {
     const { TUNING } = window.TF.config;
+    const p = state.players[0];
+    const bp = state.blueprint;
+    const playerFlagged = state.committedCrime || state.heat > 0;
     for (const civ of state.civilians) {
+      if (civ.dead) continue;
       if (civ.scaredTimer > 0) {
         civ.scaredTimer = Math.max(0, civ.scaredTimer - dt);
         civ.calling = false;
         civ.callProgress = 0;
+        if (civ.scaredTimer <= 0) {
+          civ.calling = true;
+          civ.callProgress = 0;
+          civ.callCooldown = 0;
+          addPopup(state, civ.x, civ.y - 20, "CALLING COPS!", "#fb923c");
+        }
         continue;
       }
       if (civ.callCooldown > 0) {
         civ.callCooldown = Math.max(0, civ.callCooldown - dt);
+      }
+      if (playerFlagged && !civ.calling && civ.callCooldown <= 0) {
+        if (
+          dist(civ.x, civ.y, p.x, p.y) <= TUNING.civDetectRange &&
+          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
+        ) {
+          civ.calling = true;
+          civ.callProgress = 0;
+          civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
+          addPopup(state, civ.x, civ.y - 20, "CALLING COPS!", "#fb923c");
+        }
       }
       if (civ.calling) {
         civ.callProgress += dt / TUNING.civCallTime;
@@ -970,6 +1102,9 @@
           addHeat(state, 24, civ.x, civ.y);
           emitNoise(state, civ.x, civ.y, 380, true);
           addPopup(state, civ.x, civ.y - 24, "COPS CALLED!", "#f87171");
+          if (dist(civ.x, civ.y, p.x, p.y) > 350) {
+            addPopup(state, p.x, p.y - 30, "WITNESS CALLED COPS!", "#f87171");
+          }
           state.events.push({ type: "alert" });
         }
       }
@@ -977,7 +1112,7 @@
   }
 
   function pickNextPatrolNode(state, cop) {
-    const neighbors = state.adj[cop.targetNode] || [];
+    const neighbors = state.sidewalkAdj[cop.targetNode] || [];
     if (!neighbors.length) return cop.targetNode;
     const candidates = neighbors.filter((n) => n !== cop.prevNode);
     const list = candidates.length ? candidates : neighbors;
@@ -996,8 +1131,11 @@
       (state.heatLevel >= 3 ? 1 : 0) +
       (state.heatLevel >= 4 ? 1 : 0);
     if (state.cops.length < desiredCops) {
-      const roadNodes = bp.patrolNodes.filter((n) => n.kind === "road");
-      const farNode = roadNodes
+      const swNodes =
+        bp.sidewalkNodes && bp.sidewalkNodes.length
+          ? bp.sidewalkNodes
+          : bp.patrolNodes.filter((n) => n.kind === "road");
+      const farNode = [...swNodes]
         .sort((a, b) => dist(b.x, b.y, p.x, p.y) - dist(a.x, a.y, p.x, p.y))[0];
       const newCop = spawnCop(state, `cop_${state.nextCopId++}`, farNode.id, true);
       newCop.lastSeenX = p.x;
@@ -1055,11 +1193,13 @@
       let speed = 96;
 
       if (cop.state === "patrol") {
-        const node = bp.patrolNodes[cop.targetNode];
+        const swNodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
+        const node = swNodes[cop.targetNode];
+        cop.scanPhase += dt * cop.scanSpeed;
         if (node) {
           targetX = node.x;
           targetY = node.y;
-          if (dist(cop.x, cop.y, node.x, node.y) < 16) {
+          if (dist(cop.x, cop.y, node.x, node.y) < 14) {
             const next = pickNextPatrolNode(state, cop);
             cop.prevNode = cop.targetNode;
             cop.targetNode = next;
@@ -1091,7 +1231,7 @@
         speed = 0;
         if (cop.searchTimer <= 0) {
           cop.state = "patrol";
-          cop.targetNode = nearestPatrolNode(bp, cop.x, cop.y);
+          cop.targetNode = nearestSidewalkNode(bp, cop.x, cop.y);
           cop.prevNode = -1;
         }
       }
@@ -1101,7 +1241,8 @@
         const dy = targetY - cop.y;
         const d = Math.hypot(dx, dy);
         if (d > 2) {
-          const desiredAng = Math.atan2(dy, dx);
+          const scanOffset = cop.state === "patrol" ? Math.sin(cop.scanPhase) * cop.scanAmp : 0;
+          const desiredAng = Math.atan2(dy, dx) + scanOffset;
           cop.angle += angleDiff(cop.angle, desiredAng) * clamp(dt * 8, 0, 1);
           moveEntityWithCollisions(cop, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
         }
@@ -1158,26 +1299,36 @@
     updatePlayer(state, p, input, stepDt);
     if (state.mode !== "playing") return;
 
+    updateRoomVisibility(state, p, stepDt);
     updateCameras(state, stepDt);
     updateCivilians(state, stepDt);
     updateCops(state, stepDt);
     if (state.mode !== "playing") return;
 
-    // Heat decay when completely unseen
-    if (state.heat > 0) {
+    // Heat decay when completely unseen (never decays below permanent heat stars)
+    const minHeat = minHeatForStars(state.permanentHeatStars);
+    if (state.heat > minHeat) {
       if (state.spottedThisTick) {
         state.evadeTimer = 0;
       } else {
         state.evadeTimer += stepDt;
         if (state.evadeTimer >= TUNING.evadeCooldown) {
           const prevLevel = state.heatLevel;
-          state.heat = Math.max(0, state.heat - 7 * stepDt);
-          state.heatLevel = heatLevelFromValue(state.heat);
-          if (state.heatLevel < prevLevel && state.heatLevel === 0) {
-            addPopup(state, p.x, p.y - 26, "HEAT CLEARED!", "#34d399");
+          state.heat = Math.max(minHeat, state.heat - 7 * stepDt);
+          state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
+          if (state.heatLevel < prevLevel && state.heatLevel === (state.permanentHeatStars || 0)) {
+            if (state.heatLevel === 0) {
+              addPopup(state, p.x, p.y - 26, "HEAT CLEARED!", "#34d399");
+            } else {
+              addPopup(state, p.x, p.y - 26, "HEAT COOLED!", "#fb923c");
+            }
           }
         }
       }
+    } else {
+      state.heat = minHeat;
+      state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
+      state.evadeTimer = 0;
     }
 
     // Update ephemeral FX
@@ -1209,6 +1360,7 @@
     calcBagTotals,
     computePlayerStats,
     heatLevelFromValue,
+    minHeatForStars,
     heatLabel
   };
 })();

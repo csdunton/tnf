@@ -179,6 +179,7 @@
       else if (ev.type === "gunshot") audio.gunshot();
       else if (ev.type === "cam_break") audio.camBreak();
       else if (ev.type === "intimidate") audio.intimidate();
+      else if (ev.type === "civ_kill") audio.civKill();
       else if (ev.type === "unlock") audio.unlock();
     }
   }

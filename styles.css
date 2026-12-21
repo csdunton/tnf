@@ -202,6 +202,30 @@ html, body {
   border-radius: 3px;
 }
 
+.bag-tooltip-rarity {
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bag-tooltip-rarity.rarity-1 {
+  color: #94a3b8;
+}
+
+.bag-tooltip-rarity.rarity-2 {
+  color: #38bdf8;
+}
+
+.bag-tooltip-rarity.rarity-3 {
+  color: #c084fc;
+}
+
+.bag-tooltip-rarity.rarity-4 {
+  color: #f5b942;
+}
+
 .bag-tooltip-val {
   margin-top: 2px;
   font-size: 11px;
@@ -231,9 +255,15 @@ html, body {
 }
 
 .heat-stars .star.active {
-  color: var(--red);
-  text-shadow: 0 0 10px rgba(248, 113, 113, 0.65);
+  color: var(--gold);
+  text-shadow: 0 0 10px rgba(245, 185, 66, 0.65);
   transform: scale(1.08);
+}
+
+.heat-stars .star.permanent {
+  color: #ef4444;
+  text-shadow: 0 0 12px rgba(239, 68, 68, 0.85);
+  transform: scale(1.12);
 }
 
 .heat-stars .star.suspicious {

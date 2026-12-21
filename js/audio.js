@@ -121,6 +121,11 @@
     intimidate() {
       tone(280, 360, 0.09, "triangle", 0.07);
     },
+    civKill() {
+      noiseBurst(0.22, 0.16);
+      tone(150, 52, 0.28, "sawtooth", 0.14);
+      tone(110, 48, 0.32, "square", 0.08, 0.05);
+    },
     unlock() {
       tone(420, 560, 0.07, "square", 0.06);
       tone(760, 980, 0.11, "triangle", 0.08, 0.07);

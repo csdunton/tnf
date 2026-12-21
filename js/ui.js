@@ -12,7 +12,7 @@
     });
   }
 
-  // Crisp inline SVG icons matching all 8 in-game loot items
+  // Crisp inline SVG icons matching all 16 in-game loot items
   const ITEM_SVGS = {
     register_cash: `<svg viewBox="0 0 28 28" aria-hidden="true">
       <rect x="4" y="5" width="7" height="5" rx="1" fill="#f1f5f9"/>
@@ -90,6 +90,81 @@
         <line x1="6.5" y1="17.5" x2="15" y2="17.5" stroke="#92400e" stroke-width="1.2"/>
         <circle cx="19.5" cy="17" r="3.4" fill="#dc2626" stroke="#fca5a5" stroke-width="0.9"/>
       </g>
+    </svg>`,
+    cash_box: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="6" y="4.5" width="10" height="5" rx="0.8" fill="#4ade80"/>
+      <rect x="11" y="3.5" width="10" height="5" rx="0.8" fill="#22c55e"/>
+      <rect x="2.5" y="8" width="23" height="15.5" rx="2.5" fill="#0f172a" stroke="#34d399" stroke-width="1.5"/>
+      <rect x="4" y="9.5" width="20" height="5.5" fill="#1e293b"/>
+      <rect x="11" y="13" width="6" height="3.4" rx="0.6" fill="#cbd5e1"/>
+      <text x="19.5" y="21.2" text-anchor="middle" font-size="7" font-weight="900" fill="#86efac" font-family="Segoe UI, sans-serif">$</text>
+    </svg>`,
+    armored_bag: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="9.5,8.5 18.5,8.5 16.5,3.5 11.5,3.5" fill="#065f46"/>
+      <path d="M10 8.5 Q2.5 14 4 22 Q14 26 24 22 Q25.5 14 18 8.5 Z" fill="#10b981" stroke="#a7f3d0" stroke-width="1.3"/>
+      <rect x="9" y="7.2" width="10" height="2.6" rx="0.8" fill="#fbbf24"/>
+      <rect x="18.8" y="9.2" width="4.4" height="3" rx="0.5" fill="#fef3c7"/>
+      <text x="14" y="19.8" text-anchor="middle" font-size="9.5" font-weight="900" fill="#064e3b" font-family="Segoe UI, sans-serif">$</text>
+    </svg>`,
+    laptop_case: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="4.5,5 23.5,5 24.5,17 3.5,17" fill="#0f172a" stroke="#0ea5e9" stroke-width="1.3"/>
+      <polygon points="6.2,6.8 21.8,6.8 22.4,15.2 5.6,15.2" fill="#38bdf8"/>
+      <polygon points="6.2,12 13.5,6.8 17,6.8 8.5,15.2" fill="rgba(255,255,255,0.42)"/>
+      <polygon points="3.5,17 24.5,17 26.8,22.8 1.2,22.8" fill="#1e293b" stroke="#64748b" stroke-width="1.1"/>
+      <rect x="6" y="18.8" width="16" height="2" rx="0.5" fill="#475569"/>
+    </svg>`,
+    vr_headset: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <path d="M3 13 A11 10 0 0 1 25 13" fill="none" stroke="#334155" stroke-width="2"/>
+      <rect x="1.5" y="11" width="4.5" height="6" rx="1" fill="#334155"/>
+      <rect x="22" y="11" width="4.5" height="6" rx="1" fill="#334155"/>
+      <rect x="3.5" y="8.5" width="21" height="12.5" rx="5.5" fill="#0f172a" stroke="#22d3ee" stroke-width="1.4"/>
+      <rect x="6" y="11" width="16" height="7.5" rx="3.5" fill="#06b6d4"/>
+      <ellipse cx="10.2" cy="14.2" rx="2.8" ry="1.4" transform="rotate(-14 10.2 14.2)" fill="rgba(224,242,254,0.7)"/>
+      <ellipse cx="17.8" cy="14.2" rx="2.2" ry="1" transform="rotate(-14 17.8 14.2)" fill="rgba(224,242,254,0.6)"/>
+    </svg>`,
+    pearl_necklace: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <path d="M5 11 A9.5 9.8 0 0 0 23 11" fill="none" stroke="#f9a8d4" stroke-width="1.4"/>
+      <circle cx="5.2" cy="12" r="2.3" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <circle cx="6.5" cy="16.2" r="2.4" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <circle cx="9.6" cy="19.8" r="2.5" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <circle cx="14" cy="21.4" r="3" fill="#fce7f3" stroke="#f472b6" stroke-width="0.8"/>
+      <circle cx="18.4" cy="19.8" r="2.5" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <circle cx="21.5" cy="16.2" r="2.4" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <circle cx="22.8" cy="12" r="2.3" fill="#fce7f3" stroke="#f472b6" stroke-width="0.7"/>
+      <rect x="11" y="4.5" width="6" height="3.6" rx="1.1" fill="#fbbf24" stroke="#b45309" stroke-width="0.8"/>
+      <line x1="5" y1="11" x2="11" y2="6.3" stroke="#f9a8d4" stroke-width="1"/>
+      <line x1="23" y1="11" x2="17" y2="6.3" stroke="#f9a8d4" stroke-width="1"/>
+    </svg>`,
+    royal_tiara: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="3,21 2,10 9,15.5 14,5 19,15.5 26,10 25,21" fill="#f5b942" stroke="#b45309" stroke-width="1.2"/>
+      <rect x="4" y="17.8" width="20" height="2.2" fill="#fef08a"/>
+      <polygon points="14,8.2 16.8,13 14,16.5 11.2,13" fill="#d946ef"/>
+      <circle cx="14" cy="13" r="1.2" fill="#fae8ff"/>
+      <circle cx="6.2" cy="14.5" r="1.8" fill="#e879f9"/>
+      <circle cx="21.8" cy="14.5" r="1.8" fill="#e879f9"/>
+      <line x1="19" y1="6.5" x2="23" y2="6.5" stroke="#ffffff" stroke-width="1.2"/>
+      <line x1="21" y1="4.5" x2="21" y2="8.5" stroke="#ffffff" stroke-width="1.2"/>
+    </svg>`,
+    silver_ingot: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="2,22 21,22 18.5,14 4.5,14" fill="#64748b"/>
+      <polygon points="4,20 19,20 16.8,15 6.2,15" fill="#cbd5e1"/>
+      <polygon points="7.5,20 10.5,20 13,15 10,15" fill="#f8fafc"/>
+      <polygon points="7,14.5 26,14.5 23.5,6.5 9.5,6.5" fill="#64748b"/>
+      <polygon points="9,12.5 24,12.5 21.8,7.5 11.2,7.5" fill="#cbd5e1"/>
+      <polygon points="12.5,12.5 15.5,12.5 18,7.5 15,7.5" fill="#f8fafc"/>
+    </svg>`,
+    mint_coins: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <ellipse cx="10.2" cy="20.2" rx="6" ry="3.4" fill="#b45309"/>
+      <ellipse cx="10.2" cy="18.6" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
+      <ellipse cx="10.2" cy="16.4" rx="6" ry="3.4" fill="#b45309"/>
+      <ellipse cx="10.2" cy="14.8" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
+      <ellipse cx="17.8" cy="18.2" rx="6" ry="3.4" fill="#b45309"/>
+      <ellipse cx="17.8" cy="16.6" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
+      <ellipse cx="17.8" cy="14.2" rx="6" ry="3.4" fill="#b45309"/>
+      <ellipse cx="17.8" cy="12.6" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
+      <ellipse cx="17.8" cy="10.2" rx="6" ry="3.4" fill="#b45309"/>
+      <ellipse cx="17.8" cy="8.6" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
+      <ellipse cx="16.2" cy="8" rx="2" ry="1" fill="#fef9c3"/>
     </svg>`
   };
 
@@ -183,7 +258,7 @@
     }
 
     function renderBagGrid(p, bp) {
-      const { TUNING } = window.TF.config;
+      const { TUNING, RARITY_INFO } = window.TF.config;
       const slots = p.stats.bagSlots;
       const sig = `${slots}|${bp.hotCategory}|${p.stats.fenceMult}|${p.bag.map((it) => it.id).join(",")}`;
       if (sig === lastBagSig) return;
@@ -214,9 +289,12 @@
           }
 
           const badgeHtml = isHotDemand ? `<span class="bag-tooltip-badge">HOT +40%</span>` : "";
+          const rarityLvl = item.rarity || 1;
+          const rarityInfo = (RARITY_INFO && RARITY_INFO[rarityLvl]) || { name: "Common" };
           slot.innerHTML = `${iconSvg}${starHtml}
             <div class="bag-tooltip">
               <div class="bag-tooltip-name">${item.name}${badgeHtml}</div>
+              <div class="bag-tooltip-rarity rarity-${rarityLvl}">Rarity ${rarityLvl} · ${rarityInfo.name}</div>
               <div class="bag-tooltip-val">${valLine}</div>
               <div class="bag-tooltip-sub">${subLine}</div>
             </div>`;
@@ -288,7 +366,7 @@
         const rows = [
           ["Fenced Hot Loot", money(result.fencedCash)],
           ["Fence Bonus Earned", `+${money(result.fenceBonusEarned)}`],
-          ["Clean Cash (Registers/ATMs)", money(result.cleanCash)],
+          ["Clean Cash (Registers/ATMs/Bags)", money(result.cleanCash)],
           ["Unfenced Hot Loot (55% rate)", money(result.rawHotPayout)]
         ];
         rows.forEach(([k, v]) => {
@@ -337,14 +415,18 @@
             ? "FLAGGED"
             : "CLEAN (SAFE)"
           : window.TF.sim.heatLabel(state.heatLevel);
+      const permStars = state.permanentHeatStars || 0;
       const stars = els.hudHeatStars.children;
       for (let i = 0; i < stars.length; i++) {
-        stars[i].classList.toggle("active", state.heatLevel >= i + 1 && state.heatLevel >= 2);
-        stars[i].classList.toggle("suspicious", state.heatLevel === 1 && i === 0);
+        const isPerm = i < permStars;
+        const isFilled = state.heatLevel >= i + 1;
+        stars[i].classList.toggle("permanent", isPerm);
+        stars[i].classList.toggle("active", !isPerm && isFilled && state.heatLevel >= 2);
+        stars[i].classList.toggle("suspicious", !isPerm && isFilled && state.heatLevel === 1);
       }
 
       const evadePct =
-        state.heat > 0
+        state.heat > window.TF.sim.minHeatForStars(permStars)
           ? Math.min(100, (state.evadeTimer / window.TF.config.TUNING.evadeCooldown) * 100)
           : 0;
       els.hudEvadeBar.style.width = `${evadePct}%`;
