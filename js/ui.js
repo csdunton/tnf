@@ -12,7 +12,7 @@
     });
   }
 
-  // Crisp inline SVG icons matching all 16 in-game loot items
+  // Crisp inline SVG icons matching all 28 in-game loot items
   const ITEM_SVGS = {
     register_cash: `<svg viewBox="0 0 28 28" aria-hidden="true">
       <rect x="4" y="5" width="7" height="5" rx="1" fill="#f1f5f9"/>
@@ -165,6 +165,111 @@
       <ellipse cx="17.8" cy="10.2" rx="6" ry="3.4" fill="#b45309"/>
       <ellipse cx="17.8" cy="8.6" rx="6" ry="3.4" fill="#facc15" stroke="#fef08a" stroke-width="0.7"/>
       <ellipse cx="16.2" cy="8" rx="2" ry="1" fill="#fef9c3"/>
+    </svg>`,
+    tablet_slate: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="6" width="23" height="16" rx="2.6" fill="#0f172a" stroke="#7dd3fc" stroke-width="1.4"/>
+      <rect x="4.8" y="8.2" width="18.4" height="11.6" rx="1" fill="#0284c7"/>
+      <line x1="11" y1="8.2" x2="11" y2="19.8" stroke="rgba(186,230,253,0.45)" stroke-width="0.9"/>
+      <line x1="4.8" y1="14" x2="23.2" y2="14" stroke="rgba(186,230,253,0.45)" stroke-width="0.9"/>
+      <line x1="14" y1="21" x2="24.5" y2="12" stroke="#f8fafc" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="24.5" cy="12" r="1.2" fill="#38bdf8"/>
+    </svg>`,
+    camera_rig: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="9.5" y="4.5" width="9" height="4.5" rx="1" fill="#1e293b"/>
+      <rect x="19.5" y="6" width="4" height="2.2" rx="0.5" fill="#cbd5e1"/>
+      <rect x="2.5" y="8" width="23" height="14.5" rx="2.8" fill="#0f172a" stroke="#38bdf8" stroke-width="1.4"/>
+      <circle cx="6.2" cy="11.2" r="1.3" fill="#ef4444"/>
+      <circle cx="15" cy="15.2" r="5.6" fill="#334155"/>
+      <circle cx="15" cy="15.2" r="3.8" fill="#0ea5e9"/>
+      <circle cx="15" cy="15.2" r="1.9" fill="#0f172a"/>
+      <circle cx="13.5" cy="13.7" r="1" fill="rgba(224,242,254,0.85)"/>
+    </svg>`,
+    drone_pack: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <line x1="6" y1="6" x2="22" y2="22" stroke="#475569" stroke-width="2.4"/>
+      <line x1="22" y1="6" x2="6" y2="22" stroke="#475569" stroke-width="2.4"/>
+      <circle cx="6" cy="6" r="4.2" fill="rgba(6,182,212,0.22)" stroke="#22d3ee" stroke-width="1.1"/>
+      <circle cx="22" cy="6" r="4.2" fill="rgba(6,182,212,0.22)" stroke="#22d3ee" stroke-width="1.1"/>
+      <circle cx="6" cy="22" r="4.2" fill="rgba(6,182,212,0.22)" stroke="#22d3ee" stroke-width="1.1"/>
+      <circle cx="22" cy="22" r="4.2" fill="rgba(6,182,212,0.22)" stroke="#22d3ee" stroke-width="1.1"/>
+      <rect x="9" y="9.8" width="10" height="8.4" rx="2.2" fill="#0f172a" stroke="#06b6d4" stroke-width="1.2"/>
+      <circle cx="14" cy="14" r="2" fill="#67e8f9"/>
+    </svg>`,
+    server_blade: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2" y="6.5" width="24" height="15" rx="2" fill="#0f172a" stroke="#67e8f9" stroke-width="1.4"/>
+      <rect x="4.5" y="9.2" width="15" height="1.8" fill="#f59e0b"/>
+      <rect x="4.5" y="17" width="15" height="1.8" fill="#f59e0b"/>
+      <rect x="5" y="12.2" width="2.2" height="3.6" fill="#0891b2"/>
+      <rect x="8.6" y="12.2" width="2.2" height="3.6" fill="#0891b2"/>
+      <rect x="12.2" y="12.2" width="2.2" height="3.6" fill="#0891b2"/>
+      <rect x="15.8" y="12.2" width="2.2" height="3.6" fill="#0891b2"/>
+      <circle cx="22" cy="10.5" r="1.4" fill="#67e8f9"/>
+      <circle cx="22" cy="14" r="1.2" fill="#22c55e"/>
+      <circle cx="22" cy="17.5" r="1.2" fill="#38bdf8"/>
+    </svg>`,
+    gold_bracelet: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <g transform="rotate(-12 14 14)">
+        <ellipse cx="14" cy="14" rx="9.5" ry="6.8" fill="none" stroke="#f5b942" stroke-width="4.2"/>
+        <ellipse cx="14" cy="14" rx="9.5" ry="6.8" fill="none" stroke="#fef08a" stroke-width="1.1" stroke-dasharray="14 40"/>
+        <circle cx="4.8" cy="14" r="1.6" fill="#f472b6"/>
+        <circle cx="8" cy="8.5" r="1.6" fill="#f472b6"/>
+        <circle cx="14" cy="7.2" r="1.6" fill="#f472b6"/>
+        <circle cx="8" cy="19.5" r="1.6" fill="#f472b6"/>
+      </g>
+    </svg>`,
+    ruby_ring: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="14" cy="16.5" r="7" fill="none" stroke="#f5b942" stroke-width="3.2"/>
+      <polygon points="14,3.5 19.6,8.2 17.5,12.2 10.5,12.2 8.4,8.2" fill="#e11d48" stroke="#fda4af" stroke-width="1"/>
+      <polygon points="14,5.2 16.8,8.2 14,10.8 11.2,8.2" fill="#ffe4e6"/>
+    </svg>`,
+    emerald_brooch: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <ellipse cx="14" cy="14" rx="9.5" ry="11.2" fill="#f5b942" stroke="#b45309" stroke-width="1.1"/>
+      <polygon points="10,8 18,8 19.6,10.5 19.6,17.5 18,20 10,20 8.4,17.5 8.4,10.5" fill="#10b981"/>
+      <rect x="11" y="10.2" width="6" height="6.8" fill="#6ee7b7"/>
+      <circle cx="14" cy="4.8" r="1.1" fill="#fef08a"/>
+      <circle cx="14" cy="23.2" r="1.1" fill="#fef08a"/>
+      <circle cx="6.2" cy="14" r="1.1" fill="#fef08a"/>
+      <circle cx="21.8" cy="14" r="1.1" fill="#fef08a"/>
+    </svg>`,
+    faberge_egg: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="8,24.5 20,24.5 17.5,20.5 10.5,20.5" fill="#b45309"/>
+      <ellipse cx="14" cy="13.5" rx="7.8" ry="9.4" fill="#7e22ce" stroke="#f5b942" stroke-width="1.4"/>
+      <rect x="6.4" y="12.2" width="15.2" height="2.6" fill="#f5b942"/>
+      <circle cx="9.6" cy="13.5" r="1.1" fill="#fae8ff"/>
+      <circle cx="14" cy="13.5" r="1.1" fill="#fae8ff"/>
+      <circle cx="18.4" cy="13.5" r="1.1" fill="#fae8ff"/>
+      <polygon points="11.2,4.6 14,1.6 16.8,4.6" fill="#fde047"/>
+    </svg>`,
+    bullion_medals: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="6" width="23" height="16" rx="2.5" fill="#1e293b" stroke="#fde047" stroke-width="1.2"/>
+      <rect x="7.5" y="7" width="3.8" height="7" fill="#dc2626"/>
+      <rect x="16.7" y="7" width="3.8" height="7" fill="#dc2626"/>
+      <circle cx="9.5" cy="15.2" r="5" fill="#fde047" stroke="#b45309" stroke-width="1"/>
+      <circle cx="18.5" cy="15.2" r="5" fill="#fde047" stroke="#b45309" stroke-width="1"/>
+      <circle cx="9.5" cy="15.2" r="1.9" fill="#b45309"/>
+      <circle cx="18.5" cy="15.2" r="1.9" fill="#b45309"/>
+    </svg>`,
+    platinum_bar: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="2.5,20 25.5,20 22,8.5 6,8.5" fill="#64748b"/>
+      <polygon points="5,17 23,17 20,9.8 8,9.8" fill="#e2e8f0"/>
+      <polygon points="9.5,17 13,17 16,9.8 12.5,9.8" fill="#ffffff"/>
+    </svg>`,
+    gold_stack: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="6" width="23" height="16" rx="2.4" fill="#334155" stroke="#f59e0b" stroke-width="1.4"/>
+      <rect x="5" y="8.5" width="18" height="11" fill="#0f172a"/>
+      <rect x="6.5" y="9.8" width="15" height="2.4" fill="#f5b942"/>
+      <rect x="6.5" y="12.8" width="15" height="2.4" fill="#f5b942"/>
+      <rect x="6.5" y="15.8" width="15" height="2.4" fill="#f5b942"/>
+      <rect x="8.5" y="9.8" width="4" height="1.1" fill="#fef08a"/>
+      <rect x="8.5" y="12.8" width="4" height="1.1" fill="#fef08a"/>
+      <rect x="8.5" y="15.8" width="4" height="1.1" fill="#fef08a"/>
+    </svg>`,
+    treasury_plates: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="6" width="19.5" height="12.5" rx="1" fill="#92400e" stroke="#fbbf24" stroke-width="1"/>
+      <rect x="6" y="9.5" width="19.5" height="12.5" rx="1" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.2"/>
+      <line x1="15.75" y1="9.5" x2="15.75" y2="22" stroke="#78350f" stroke-width="0.9"/>
+      <line x1="6" y1="15.75" x2="25.5" y2="15.75" stroke="#78350f" stroke-width="0.9"/>
+      <text x="10.8" y="14.5" text-anchor="middle" font-size="5.5" font-weight="900" fill="#fef3c7" font-family="Segoe UI, sans-serif">$</text>
+      <text x="20.6" y="20.6" text-anchor="middle" font-size="5.5" font-weight="900" fill="#fef3c7" font-family="Segoe UI, sans-serif">$</text>
     </svg>`
   };
 
@@ -222,6 +327,9 @@
     });
     document.getElementById("btnStartRun").addEventListener("click", () => {
       callbacks.onStartRun(els.seedInput.value.trim() || window.TF.rng.randomSeedString());
+    });
+    document.getElementById("btnDebugCity").addEventListener("click", () => {
+      callbacks.onStartDebugCity(els.seedInput.value.trim() || "48219");
     });
     document.getElementById("btnOpenHideoutFromTitle").addEventListener("click", () => {
       callbacks.onOpenHideout();
@@ -358,10 +466,11 @@
       if (result.status === "extracted") {
         els.resultEyebrow.textContent = "CLEAN EXTRACTION";
         els.resultTitle.textContent = "You Made It Out!";
-        els.resultSub.textContent =
-          result.hotLeftUnfenced > 0
-            ? `Seed #${result.seed} · Extracted in ${result.durationSec}s. ${result.hotLeftUnfenced} unfenced hot item(s) took a 45% cut.`
-            : `Seed #${result.seed} · Extracted in ${result.durationSec}s with peak Heat ${result.peakHeat}.`;
+        els.resultSub.textContent = result.isDebug
+          ? `Debug City (#${result.seed}) · Extracted in ${result.durationSec}s (bankroll unchanged).`
+          : result.hotLeftUnfenced > 0
+          ? `Seed #${result.seed} · Extracted in ${result.durationSec}s. ${result.hotLeftUnfenced} unfenced hot item(s) took a 45% cut.`
+          : `Seed #${result.seed} · Extracted in ${result.durationSec}s with peak Heat ${result.peakHeat}.`;
 
         const rows = [
           ["Fenced Hot Loot", money(result.fencedCash)],
@@ -382,7 +491,9 @@
       } else {
         els.resultEyebrow.textContent = "BUSTED";
         els.resultTitle.textContent = "Cornered by Police";
-        els.resultSub.textContent = `Seed #${result.seed} · You lost this run's haul, but your hideout cash & upgrades are safe.`;
+        els.resultSub.textContent = result.isDebug
+          ? `Debug City (#${result.seed}) · Bankroll unchanged.`
+          : `Seed #${result.seed} · You lost this run's haul, but your hideout cash & upgrades are safe.`;
         const rows = [
           ["Lost Fenced Cash", `-${money(result.fencedCash)}`],
           ["Lost Clean Cash", `-${money(result.cleanCash)}`],
@@ -431,7 +542,7 @@
           : 0;
       els.hudEvadeBar.style.width = `${evadePct}%`;
 
-      els.hudSeedTag.textContent = `SEED #${bp.seed}`;
+      els.hudSeedTag.textContent = bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed}`;
       els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
       els.hudSmokeCount.textContent = String(p.smokes);
       els.hudStealthPill.classList.toggle("active", p.sneaking);

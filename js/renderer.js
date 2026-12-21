@@ -255,6 +255,24 @@
       return false;
     }
 
+    function getPublicFloorRect(z, innerVaults, wt) {
+      if (!innerVaults || !innerVaults.length) return { x: z.x, y: z.y, w: z.w, h: z.h };
+      let left = z.x;
+      let top = z.y;
+      let right = z.x + z.w;
+      let bottom = z.y + z.h;
+      for (const v of innerVaults) {
+        if (v.h > v.w * 1.15) {
+          if (v.x + v.w / 2 < z.x + z.w / 2) left = Math.max(left, v.x + v.w + wt);
+          else right = Math.min(right, v.x - wt);
+        } else {
+          if (v.y + v.h / 2 < z.y + z.h / 2) top = Math.max(top, v.y + v.h + wt);
+          else bottom = Math.min(bottom, v.y - wt);
+        }
+      }
+      return { x: left, y: top, w: Math.max(40, right - left), h: Math.max(40, bottom - top) };
+    }
+
     function isPointInsideIndoorBuilding(bp, x, y) {
       for (let i = 0; i < bp.lots.length; i++) {
         const l = bp.lots[i];
@@ -272,7 +290,7 @@
     }
 
     function isPointHiddenInRoom(state, x, y, isTitleBackdrop) {
-      if (isTitleBackdrop || !state.revealedRooms) return false;
+      if (isTitleBackdrop || !state.revealedRooms || (state.blueprint && state.blueprint.isDebug)) return false;
       const rooms = state.blueprint.rooms || [];
       for (let i = 0; i < rooms.length; i++) {
         const r = rooms[i];
@@ -299,10 +317,10 @@
       const alpha = (isHotDemand ? 0.72 : 0.52) + pulse * 0.16;
       ctx.save();
       ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.28).toFixed(3)})`;
-      ctx.lineWidth = isHotDemand ? 5.2 : 4.2;
+      ctx.lineWidth = isHotDemand ? 3.2 : 2.2;
       drawPathFn();
       ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.0;
       drawPathFn();
       ctx.restore();
     }
@@ -556,11 +574,128 @@
           ctx.fillStyle = "#05070b";
           ctx.fillRect(z.x, z.y, z.w, z.h);
         } else if (z.kind === "park") {
-          ctx.fillStyle = "#152920";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
-          ctx.strokeStyle = "rgba(74, 222, 128, 0.11)";
+          if (z.tint === "meadow") {
+            ctx.fillStyle = "#122d22";
+            ctx.fillRect(z.x, z.y, z.w, z.h);
+            ctx.strokeStyle = "rgba(52, 211, 153, 0.14)";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+          } else if (z.tint === "formal") {
+            ctx.fillStyle = "#102421";
+            ctx.fillRect(z.x, z.y, z.w, z.h);
+            ctx.strokeStyle = "rgba(250, 204, 21, 0.11)";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.10)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(z.x + 7, z.y + 7, z.w - 14, z.h - 14);
+          } else {
+            ctx.fillStyle = "#152920";
+            ctx.fillRect(z.x, z.y, z.w, z.h);
+            ctx.strokeStyle = "rgba(74, 222, 128, 0.11)";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+          }
+        } else if (z.kind === "pond") {
+          // Stone embankment rim
+          ctx.fillStyle = "#475569";
+          ctx.beginPath();
+          ctx.roundRect(z.x - 5, z.y - 5, z.w + 10, z.h + 10, 24);
+          ctx.fill();
+          ctx.strokeStyle = "#64748b";
           ctx.lineWidth = 2;
-          ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+          ctx.stroke();
+
+          // Deep teal-blue water basin
+          ctx.fillStyle = "#0c3b52";
+          ctx.beginPath();
+          ctx.roundRect(z.x, z.y, z.w, z.h, 20);
+          ctx.fill();
+          ctx.fillStyle = "#0e4d69";
+          ctx.beginPath();
+          ctx.roundRect(z.x + 10, z.y + 10, z.w - 20, z.h - 20, 14);
+          ctx.fill();
+
+          // Gentle animated water ripples
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(z.x + 4, z.y + 4, z.w - 8, z.h - 8, 17);
+          ctx.clip();
+          const ripplePhase = time * 0.9;
+          ctx.strokeStyle = "rgba(186, 230, 253, 0.16)";
+          ctx.lineWidth = 1.4;
+          const rippleCenters = [
+            [z.x + z.w * 0.22, z.y + z.h * 0.36, 0],
+            [z.x + z.w * 0.78, z.y + z.h * 0.62, 1.4],
+            [z.x + z.w * 0.18, z.y + z.h * 0.74, 2.2]
+          ];
+          rippleCenters.forEach(([rx, ry, off]) => {
+            const rad = 8 + ((ripplePhase * 12 + off * 9) % 18);
+            const alpha = Math.max(0, 0.2 - rad / 110);
+            ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.ellipse(rx, ry, rad, rad * 0.65, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          });
+
+          // Deterministic lily pads clear of the central footbridge
+          const pads = [
+            { px: z.x + z.w * 0.17, py: z.y + z.h * 0.28, r: 8, flower: "#f9a8d4" },
+            { px: z.x + z.w * 0.24, py: z.y + z.h * 0.72, r: 9.5, flower: null },
+            { px: z.x + z.w * 0.13, py: z.y + z.h * 0.56, r: 7, flower: "#fef3c7" },
+            { px: z.x + z.w * 0.82, py: z.y + z.h * 0.26, r: 9, flower: "#f9a8d4" },
+            { px: z.x + z.w * 0.76, py: z.y + z.h * 0.74, r: 7.5, flower: "#fef9c3" }
+          ];
+          pads.forEach((pad, idx) => {
+            ctx.fillStyle = "#15803d";
+            ctx.beginPath();
+            ctx.arc(pad.px, pad.py, pad.r, 0.35 + idx * 0.5, Math.PI * 2 - 0.15 + idx * 0.5);
+            ctx.lineTo(pad.px, pad.py);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = "#4ade80";
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+            if (pad.flower) {
+              ctx.fillStyle = pad.flower;
+              ctx.beginPath();
+              ctx.arc(pad.px + 1, pad.py - 1, 2.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          });
+          ctx.restore();
+        } else if (z.kind === "wood_bridge") {
+          // Soft drop shadow onto the water below
+          ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+          ctx.fillRect(z.x + 5, z.y + 4, z.w, z.h);
+          // Timber plank deck
+          ctx.fillStyle = "#5c3d28";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.strokeStyle = "rgba(15, 10, 8, 0.45)";
+          ctx.lineWidth = 1;
+          for (let py = z.y + 10; py < z.y + z.h; py += 10) {
+            ctx.beginPath();
+            ctx.moveTo(z.x, py);
+            ctx.lineTo(z.x + z.w, py);
+            ctx.stroke();
+          }
+          // Subtle wood grain highlight
+          ctx.fillStyle = "rgba(255, 237, 213, 0.06)";
+          ctx.fillRect(z.x + 10, z.y, 12, z.h);
+          ctx.fillRect(z.x + z.w - 22, z.y, 10, z.h);
+          // Raised timber side rails & posts
+          ctx.fillStyle = "#7c5338";
+          ctx.fillRect(z.x, z.y, 6, z.h);
+          ctx.fillRect(z.x + z.w - 6, z.y, 6, z.h);
+          ctx.strokeStyle = "#3e2718";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(z.x, z.y, 6, z.h);
+          ctx.strokeRect(z.x + z.w - 6, z.y, 6, z.h);
+          ctx.fillStyle = "#432818";
+          [z.y + 2, z.y + z.h / 2 - 4, z.y + z.h - 10].forEach((py) => {
+            ctx.fillRect(z.x - 1, py, 8, 8);
+            ctx.fillRect(z.x + z.w - 7, py, 8, 8);
+          });
         } else if (z.kind === "fence") {
           const pulse = 0.22 + Math.sin(time * 3.5) * 0.08;
           ctx.fillStyle = `rgba(16, 185, 129, ${pulse})`;
@@ -592,6 +727,33 @@
           ctx.font = "600 9px Segoe UI, sans-serif";
           ctx.fillText("GETAWAY VAN", z.x + z.w / 2, z.y + z.h - 10);
         }
+      }
+
+      // Debug City row signposts painted down West Main Avenue
+      if (bp.isDebug && bp.debugRowLabels && bp.debugRowLabels.length) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const lbl of bp.debugRowLabels) {
+          if (view && !rectInView(lbl.x - 80, lbl.y - 30, 160, 60, view)) continue;
+          const bw = 132;
+          const bh = 42;
+          ctx.fillStyle = "rgba(8, 13, 24, 0.88)";
+          ctx.beginPath();
+          ctx.roundRect(lbl.x - bw / 2, lbl.y - bh / 2, bw, bh, 7);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.62)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = "#e0f2fe";
+          ctx.font = "800 9.5px Segoe UI, sans-serif";
+          ctx.fillText(lbl.title, lbl.x, lbl.y - 7);
+          ctx.fillStyle = "#38bdf8";
+          ctx.font = "700 7.5px Segoe UI, sans-serif";
+          ctx.fillText(lbl.sub, lbl.x, lbl.y + 8);
+        }
+        ctx.restore();
       }
     }
 
@@ -745,13 +907,18 @@
               (er) => er.x >= z.x && er.x < z.x + z.w && er.y >= z.y && er.y < z.y + z.h
             );
             const westW = innerExtra ? Math.max(80, innerExtra.x - wt - z.x) : z.w * 0.36;
+            const westVault = vaults.find(
+              (v) => v.x >= z.x && v.x < z.x + westW && v.y >= z.y && v.y < z.y + z.h
+            );
+            const wy = westVault ? z.y + 118 : z.y;
+            const wh = westVault ? z.h - 118 : z.h;
             const ex = innerExtra ? innerExtra.x + innerExtra.w + wt : z.x + z.w * 0.6;
             const ey = z.y + 118;
             const ew = z.x + z.w - ex;
             const eh = z.h - 118;
             drawCeilingLightPool(
-              { x: z.x, y: z.y, w: westW, h: z.h },
-              [{ cx: z.x + westW / 2, cy: z.y + z.h * 0.52, r: 225 }],
+              { x: z.x, y: wy, w: westW, h: wh },
+              [{ cx: z.x + westW / 2, cy: wy + wh * 0.52, r: 225 }],
               theme.inner,
               theme.mid,
               0.28
@@ -770,7 +937,10 @@
             );
             const nh = innerExtra ? Math.max(80, innerExtra.y - wt - (z.y + 118)) : z.h * 0.28;
             const sy = innerExtra ? innerExtra.y + innerExtra.h + wt : z.y + z.h * 0.6;
-            const sh = z.y + z.h - sy;
+            const southVault = vaults.find(
+              (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= sy && v.y < z.y + z.h
+            );
+            const sh = southVault ? Math.max(60, southVault.y - wt - sy) : z.y + z.h - sy;
             drawCeilingLightPool(
               { x: z.x, y: z.y + 118, w: z.w, h: nh },
               [{ cx: z.x + z.w / 2, cy: z.y + 118 + nh / 2, r: 210 }],
@@ -787,28 +957,17 @@
             );
           } else {
             // 1x1 or Walkway wing
-            const innerVault = vaults.find(
+            const innerVaults = vaults.filter(
               (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= z.y && v.y < z.y + z.h
             );
-            if (innerVault) {
-              const ry = innerVault.y + innerVault.h + 16;
-              const rh = z.y + z.h - ry;
-              drawCeilingLightPool(
-                { x: z.x, y: ry, w: z.w, h: rh },
-                [{ cx: z.x + z.w / 2, cy: ry + rh * 0.5, r: Math.max(z.w, rh) * 0.64 }],
-                theme.inner,
-                theme.mid,
-                0.28
-              );
-            } else {
-              drawCeilingLightPool(
-                z,
-                [{ cx: z.x + z.w / 2, cy: z.y + z.h * 0.5, r: Math.max(z.w, z.h) * 0.64 }],
-                theme.inner,
-                theme.mid,
-                0.28
-              );
-            }
+            const pub = getPublicFloorRect(z, innerVaults, wt);
+            drawCeilingLightPool(
+              pub,
+              [{ cx: pub.x + pub.w / 2, cy: pub.y + pub.h * 0.5, r: Math.max(pub.w, pub.h) * 0.64 }],
+              theme.inner,
+              theme.mid,
+              0.28
+            );
           }
         } else if (z.kind === "extra_room") {
           // Distinct interior room spanning the former road gap
@@ -866,6 +1025,11 @@
                   { cx: z.x + z.w * 0.32, cy: z.y + z.h / 2, r: 120 },
                   { cx: z.x + z.w * 0.68, cy: z.y + z.h / 2, r: 120 }
                 ]
+              : z.h > 220
+              ? [
+                  { cx: z.x + z.w / 2, cy: z.y + z.h * 0.32, r: 120 },
+                  { cx: z.x + z.w / 2, cy: z.y + z.h * 0.68, r: 120 }
+                ]
               : [{ cx: z.x + z.w / 2, cy: z.y + z.h / 2, r: Math.max(z.w, z.h) * 0.65 }];
           drawCeilingLightPool(z, lights, "rgba(254, 243, 199, 0.22)", "rgba(245, 158, 11, 0.07)", 0.26);
         }
@@ -873,7 +1037,7 @@
     }
 
     function drawUnrevealedRoomShrouds(state, view, isTitleBackdrop) {
-      if (isTitleBackdrop) return;
+      if (isTitleBackdrop || (state.blueprint && state.blueprint.isDebug)) return;
       const rooms = state.blueprint.rooms || [];
       for (let i = 0; i < rooms.length; i++) {
         const room = rooms[i];
@@ -927,7 +1091,7 @@
       if (!wantInterior) {
         ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
         for (const w of bp.walls) {
-          if (w.kind === "counter" || w.kind === "window") continue;
+          if (w.kind === "counter" || w.kind === "window" || w.kind === "water") continue;
           if (!matchesPass(w)) continue;
           if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
           ctx.fillRect(w.x + 5, w.y + 7, w.w, w.h);
@@ -936,7 +1100,7 @@
 
       // Solid & glass geometry
       for (const w of bp.walls) {
-        if (w.kind === "vehicle") continue; // van drawn in props
+        if (w.kind === "vehicle" || w.kind === "water") continue; // van drawn in props, water drawn in zones
         if (!matchesPass(w)) continue;
         if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
         if (w.kind === "perimeter") {
@@ -1022,9 +1186,9 @@
     function drawProps(bp, time, view) {
       for (const pr of bp.props) {
         if (view) {
-          if (pr.kind === "tree" || pr.kind === "fountain" || pr.kind === "bollard") {
+          if (pr.kind === "tree" || pr.kind === "fountain" || pr.kind === "bollard" || pr.kind === "statue" || pr.kind === "park_lamp") {
             if (!circleInView(pr.x, pr.y, (pr.r || 20) + 12, view)) continue;
-          } else if (pr.kind === "desk" || pr.kind === "van") {
+          } else if (pr.kind === "desk" || pr.kind === "van" || pr.kind === "bench" || pr.kind === "flowerbed") {
             if (!rectInView(pr.x, pr.y, pr.w + 8, pr.h + 8, view)) continue;
           }
         }
@@ -1033,13 +1197,144 @@
           ctx.beginPath();
           ctx.arc(pr.x + 4, pr.y + 5, pr.r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = "#235a3c";
+          if (pr.style === "willow") {
+            // Soft sage-teal layered weeping willow canopy
+            ctx.fillStyle = "#1f5947";
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#2f7d64";
+            ctx.beginPath();
+            ctx.arc(pr.x - 3, pr.y - 3, pr.r * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#52a384";
+            ctx.beginPath();
+            ctx.arc(pr.x - 6, pr.y - 6, pr.r * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (pr.style === "autumn") {
+            // Warm russet-amber ornamental autumn canopy
+            ctx.fillStyle = "#8c3b1b";
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#c2591a";
+            ctx.beginPath();
+            ctx.arc(pr.x - 3, pr.y - 3, pr.r * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#eab308";
+            ctx.beginPath();
+            ctx.arc(pr.x - 5, pr.y - 5, pr.r * 0.38, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "#235a3c";
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#2f744e";
+            ctx.beginPath();
+            ctx.arc(pr.x - 5, pr.y - 5, pr.r * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (pr.kind === "bench") {
+          ctx.fillStyle = "rgba(0,0,0,0.34)";
+          ctx.fillRect(pr.x + 2, pr.y + 3, pr.w, pr.h);
+          // Warm wooden slats
+          ctx.fillStyle = "#7c4d2b";
+          ctx.fillRect(pr.x + 2, pr.y, pr.w - 4, pr.h);
+          ctx.strokeStyle = "#452815";
+          ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+          ctx.moveTo(pr.x + 2, pr.y + pr.h * 0.36);
+          ctx.lineTo(pr.x + pr.w - 2, pr.y + pr.h * 0.36);
+          ctx.moveTo(pr.x + 2, pr.y + pr.h * 0.68);
+          ctx.lineTo(pr.x + pr.w - 2, pr.y + pr.h * 0.68);
+          ctx.stroke();
+          // Dark slate iron end frames
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(pr.x, pr.y - 1, 3.5, pr.h + 2);
+          ctx.fillRect(pr.x + pr.w - 3.5, pr.y - 1, 3.5, pr.h + 2);
+        } else if (pr.kind === "flowerbed") {
+          // Stone border & dark soil bed
+          ctx.fillStyle = "rgba(0,0,0,0.28)";
+          ctx.fillRect(pr.x + 2, pr.y + 2, pr.w, pr.h);
+          ctx.fillStyle = "#64748b";
+          ctx.beginPath();
+          ctx.roundRect(pr.x, pr.y, pr.w, pr.h, 3);
           ctx.fill();
-          ctx.fillStyle = "#2f744e";
+          ctx.fillStyle = "#1f2421";
+          ctx.fillRect(pr.x + 3, pr.y + 3, pr.w - 6, pr.h - 6);
+          // Leafy foliage tufts
+          ctx.fillStyle = "#166534";
+          const cols = Math.max(3, Math.floor((pr.w - 8) / 8));
+          for (let i = 0; i < cols; i++) {
+            const fx = pr.x + 7 + (i * (pr.w - 14)) / Math.max(1, cols - 1);
+            const fy = pr.y + pr.h / 2 + (i % 2 === 0 ? -2 : 2);
+            ctx.beginPath();
+            ctx.arc(fx, fy, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Clustered blossoms
+          const colors = pr.palette === "royal"
+            ? ["#dc2626", "#f59e0b", "#ef4444", "#fde047"]
+            : ["#f472b6", "#c084fc", "#fef3c7", "#fb7185"];
+          for (let i = 0; i < cols; i++) {
+            const fx = pr.x + 7 + (i * (pr.w - 14)) / Math.max(1, cols - 1);
+            const fy = pr.y + pr.h / 2 + (i % 2 === 0 ? -1.5 : 1.5);
+            ctx.fillStyle = colors[i % colors.length];
+            ctx.beginPath();
+            ctx.arc(fx - 1.5, fy - 1, 1.9, 0, Math.PI * 2);
+            ctx.arc(fx + 2, fy + 1.2, 1.7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (pr.kind === "statue") {
+          const r = pr.r || 18;
+          ctx.fillStyle = "rgba(0,0,0,0.4)";
           ctx.beginPath();
-          ctx.arc(pr.x - 5, pr.y - 5, pr.r * 0.62, 0, Math.PI * 2);
+          ctx.arc(pr.x + 3, pr.y + 4, r, 0, Math.PI * 2);
+          ctx.fill();
+          // Stepped marble pedestal
+          ctx.fillStyle = "#94a3b8";
+          ctx.beginPath();
+          ctx.roundRect(pr.x - r * 0.85, pr.y - r * 0.85, r * 1.7, r * 1.7, 4);
+          ctx.fill();
+          ctx.fillStyle = "#cbd5e1";
+          ctx.beginPath();
+          ctx.roundRect(pr.x - r * 0.68, pr.y - r * 0.68, r * 1.36, r * 1.36, 3);
+          ctx.fill();
+          ctx.strokeStyle = "#e2e8f0";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          // Golden-bronze sculpted centerpiece
+          ctx.fillStyle = "#d97706";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, r * 0.44, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#fbbf24";
+          ctx.lineWidth = pr.style === "monument" ? 2.4 : 1.8;
+          ctx.stroke();
+          ctx.fillStyle = "#fef08a";
+          ctx.beginPath();
+          ctx.moveTo(pr.x, pr.y - r * 0.34);
+          ctx.lineTo(pr.x + r * 0.24, pr.y);
+          ctx.lineTo(pr.x, pr.y + r * 0.34);
+          ctx.lineTo(pr.x - r * 0.24, pr.y);
+          ctx.closePath();
+          ctx.fill();
+        } else if (pr.kind === "park_lamp") {
+          ctx.fillStyle = "rgba(0,0,0,0.34)";
+          ctx.beginPath();
+          ctx.arc(pr.x + 2, pr.y + 2, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "#fde68a";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, 2.8, 0, Math.PI * 2);
           ctx.fill();
         } else if (pr.kind === "fountain") {
           ctx.fillStyle = "#3b82f6";
@@ -1162,15 +1457,24 @@
               ctx.fillRect(pr.x + pr.w - 26, pr.y + 6, 14, 9);
             }
           } else {
-            // Vertical attendant desk (e.g. ATM Depot east reception)
+            // Vertical desk (reception, jewelry showcase, pawn appraisal, tech bench)
             ctx.fillStyle = sc.mat;
             ctx.fillRect(pr.x + 4, pr.y + 12, pr.w - 8, 18);
-            ctx.fillStyle = "#38bdf8";
+            ctx.strokeStyle = sc.trim;
+            ctx.lineWidth = 0.8;
+            ctx.strokeRect(pr.x + 4, pr.y + 12, pr.w - 8, 18);
+            ctx.fillStyle = sc.trim;
             ctx.fillRect(pr.x + 6, pr.y + 14, 4, 14);
-            ctx.fillStyle = "#e2e8f0";
+            ctx.fillStyle = sc.mat;
             ctx.fillRect(pr.x + 5, pr.y + pr.h - 28, pr.w - 10, 14);
-            ctx.fillStyle = "#475569";
-            ctx.fillRect(pr.x + 6, cy - 8, pr.w - 12, 16);
+            ctx.fillStyle = sc.trim;
+            ctx.fillRect(pr.x + 7, pr.y + pr.h - 25, pr.w - 14, 3);
+            if (!pr.hasRegister) {
+              ctx.fillStyle = "#475569";
+              ctx.fillRect(pr.x + 6, cy - 8, pr.w - 12, 16);
+              ctx.fillStyle = sc.trim;
+              ctx.fillRect(pr.x + 8, cy - 5, 3, 10);
+            }
           }
         } else if (pr.kind === "van") {
           ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -1205,13 +1509,19 @@
       // Subtle building labels on lot rooftops / sidewalks
       ctx.textAlign = "center";
       for (const l of bp.lots) {
-        if (!l.label || l.type === "extract_lot" || l.type === "fence_alley") continue;
-        if (view && !rectInView(l.rect.x, l.rect.y, l.rect.w, 40, view)) continue;
+        if (!l.label || (!bp.isDebug && (l.type === "extract_lot" || l.type === "fence_alley"))) continue;
+        if (view && !rectInView(l.rect.x, l.rect.y, l.rect.w, 48, view)) continue;
         const cx = l.rect.x + l.rect.w / 2;
         const ty = l.rect.y + 18;
         ctx.font = "800 10px Segoe UI, sans-serif";
         ctx.fillStyle = l.tier === 3 ? "rgba(245, 185, 66, 0.85)" : "rgba(203, 213, 225, 0.52)";
         ctx.fillText(l.label, cx, ty);
+        if (bp.isDebug) {
+          const sizeTag = `${l.spanW || 1}x${l.spanH || 1}${l.gapMode ? " " + l.gapMode : ""}`;
+          ctx.font = "700 8.5px Segoe UI, sans-serif";
+          ctx.fillStyle = "rgba(56, 189, 248, 0.78)";
+          ctx.fillText(`${sizeTag} · ${l.variant || "classic"}`, cx, ty + 11);
+        }
       }
     }
 
@@ -2038,6 +2348,525 @@
           ctx.roundRect(-11, -8, 22, 17, 4);
           ctx.stroke();
         }, t, x, isHotDemand);
+      } else if (id === "tablet_slate") {
+        // Landscape sleek slate tablet with glowing cyan grid screen & stylus pen
+        ctx.fillStyle = "rgba(0,0,0,0.36)";
+        ctx.beginPath();
+        ctx.roundRect(-12, -8, 26, 18, 3);
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(-13, -9, 26, 18, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#7dd3fc";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = "#0284c7";
+        ctx.fillRect(-10.5, -6.5, 21, 13);
+        // Subtle UI grid lines
+        ctx.strokeStyle = "rgba(186,230,253,0.45)";
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(-4, -6.5);
+        ctx.lineTo(-4, 6.5);
+        ctx.moveTo(-10.5, 0);
+        ctx.lineTo(10.5, 0);
+        ctx.stroke();
+        // Diagonal glint
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.beginPath();
+        ctx.moveTo(-10.5, -1);
+        ctx.lineTo(-3, -6.5);
+        ctx.lineTo(1, -6.5);
+        ctx.lineTo(-7.5, 6.5);
+        ctx.lineTo(-10.5, 6.5);
+        ctx.closePath();
+        ctx.fill();
+        // Diagonal stylus pen
+        ctx.save();
+        ctx.translate(6, 3);
+        ctx.rotate(-0.65);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(-7, -1.2, 13, 2.4);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(5.5, -0.9, 2.2, 1.8);
+        ctx.restore();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-13, -9, 26, 18, 3);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "camera_rig") {
+        // Matte-black DSLR camera with viewfinder hump & concentric blue lens
+        ctx.fillStyle = "rgba(0,0,0,0.38)";
+        ctx.beginPath();
+        ctx.roundRect(-12, -6, 26, 17, 3);
+        ctx.fill();
+        // Viewfinder hump & shutter button
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-5, -11, 10, 5);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(7.5, -9, 4, 2.2);
+        // Body
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(-13, -7, 26, 16, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Red recording dot
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath();
+        ctx.arc(-9, -3.5, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        // Concentric lens
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.arc(1, 1, 6.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#0ea5e9";
+        ctx.beginPath();
+        ctx.arc(1, 1, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(1, 1, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(224,242,254,0.8)";
+        ctx.beginPath();
+        ctx.arc(-0.8, -0.8, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-13, -7, 26, 16, 3);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "drone_pack") {
+        // X-frame stealth quadcopter with 4 spinning cyan-rimmed rotors
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-9, -9);
+        ctx.lineTo(9, 9);
+        ctx.moveTo(9, -9);
+        ctx.lineTo(-9, 9);
+        ctx.stroke();
+        const rotors = [[-9, -9], [9, -9], [-9, 9], [9, 9]];
+        for (const [rx, ry] of rotors) {
+          ctx.fillStyle = "rgba(6,182,212,0.18)";
+          ctx.beginPath();
+          ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#22d3ee";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.rotate(t * 9);
+          ctx.strokeStyle = "#a5f3fc";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-3.8, 0);
+          ctx.lineTo(3.8, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        // Central stealth pod
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(-5.5, -4.5, 11, 9, 2.5);
+        ctx.fill();
+        ctx.strokeStyle = "#06b6d4";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.fillStyle = "#67e8f9";
+        ctx.beginPath();
+        ctx.arc(0, 0, 2, 0, Math.PI * 2);
+        ctx.fill();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "server_blade") {
+        // Rackmount AI server blade with gold heatpipes, cyan vents & pulsing LEDs
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.fillRect(-13, -7, 28, 17);
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(-14, -8.5, 28, 17, 2);
+        ctx.fill();
+        ctx.strokeStyle = "#67e8f9";
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        // Gold heatpipe rails
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(-11, -5.5, 18, 1.8);
+        ctx.fillRect(-11, 3.8, 18, 1.8);
+        // Cyan cooling vents
+        ctx.fillStyle = "#0891b2";
+        for (let vx = -10; vx <= 3; vx += 4) {
+          ctx.fillRect(vx, -2.5, 2.4, 5);
+        }
+        // Pulsing status LEDs
+        const pulse = 0.55 + Math.sin(t * 6) * 0.45;
+        ctx.fillStyle = `rgba(103,232,249,${pulse})`;
+        ctx.beginPath();
+        ctx.arc(9.5, -3.5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.arc(9.5, 0.5, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(9.5, 4, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-14, -8.5, 28, 17, 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "gold_bracelet") {
+        // Thick gold/rose-gold oval cuff bangle with pink gemstone inlays
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.beginPath();
+        ctx.ellipse(1, 2, 11.5, 8.5, -0.18, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(0,0,0,0.34)";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.save();
+        ctx.rotate(-0.18);
+        ctx.strokeStyle = "#f5b942";
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 10.5, 7.6, 0, 0.35, Math.PI * 2 - 0.35);
+        ctx.stroke();
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(0, -0.5, 10.5, 7.6, 0, Math.PI * 0.9, Math.PI * 1.75);
+        ctx.stroke();
+        // Pink gemstone inlays
+        ctx.fillStyle = "#f472b6";
+        [[-10.2, 0], [-6.8, -6.2], [0, -7.6], [-6.8, 6.2]].forEach(([gx, gy]) => {
+          ctx.beginPath();
+          ctx.arc(gx, gy, 1.6, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12.2, 9.5, -0.18, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "ruby_ring") {
+        // Gold ring band topped with bright faceted crimson ruby
+        ctx.fillStyle = "rgba(0,0,0,0.36)";
+        ctx.beginPath();
+        ctx.ellipse(1, 5, 8.5, 6.2, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(0,0,0,0.36)";
+        ctx.lineWidth = 3.6;
+        ctx.stroke();
+        // Ring band
+        ctx.strokeStyle = "#f5b942";
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.arc(0, 2.5, 7.8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, 2.5, 7.8, 0.3, Math.PI - 0.3);
+        ctx.stroke();
+        // Pronged crimson ruby
+        ctx.fillStyle = "#e11d48";
+        ctx.beginPath();
+        ctx.moveTo(0, -10.5);
+        ctx.lineTo(6.2, -5.2);
+        ctx.lineTo(3.8, -1);
+        ctx.lineTo(-3.8, -1);
+        ctx.lineTo(-6.2, -5.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#fda4af";
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.fillStyle = "#ffe4e6";
+        ctx.beginPath();
+        ctx.moveTo(0, -8.8);
+        ctx.lineTo(3, -5.2);
+        ctx.lineTo(0, -2.5);
+        ctx.lineTo(-3, -5.2);
+        ctx.closePath();
+        ctx.fill();
+        const sp = 0.6 + Math.sin(t * 7) * 0.4;
+        ctx.strokeStyle = `rgba(255,255,255,${sp})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(4.5, -9.5);
+        ctx.lineTo(8.5, -9.5);
+        ctx.moveTo(6.5, -11.5);
+        ctx.lineTo(6.5, -7.5);
+        ctx.stroke();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.arc(0, 0, 11.2, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "emerald_brooch") {
+        // Ornate gold filigree oval brooch framing a faceted emerald gem
+        ctx.fillStyle = "rgba(0,0,0,0.38)";
+        ctx.beginPath();
+        ctx.ellipse(1, 2, 11, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Ornate gold oval frame
+        ctx.fillStyle = "#f5b942";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 10.5, 12.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#b45309";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        // Filigree dots
+        ctx.fillStyle = "#fef08a";
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * 8.2, Math.sin(a) * 9.8, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Faceted emerald center stone
+        ctx.fillStyle = "#10b981";
+        ctx.beginPath();
+        ctx.moveTo(-4.8, -6.5);
+        ctx.lineTo(4.8, -6.5);
+        ctx.lineTo(6.5, -4);
+        ctx.lineTo(6.5, 4);
+        ctx.lineTo(4.8, 6.5);
+        ctx.lineTo(-4.8, 6.5);
+        ctx.lineTo(-6.5, 4);
+        ctx.lineTo(-6.5, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#6ee7b7";
+        ctx.beginPath();
+        ctx.moveTo(-3.2, -4.2);
+        ctx.lineTo(3.2, -4.2);
+        ctx.lineTo(3.2, 2.8);
+        ctx.lineTo(-3.2, 2.8);
+        ctx.closePath();
+        ctx.fill();
+        const sp = 0.65 + Math.sin(t * 7.2) * 0.35;
+        ctx.strokeStyle = `rgba(255,255,255,${sp})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(-8, -9);
+        ctx.lineTo(-4, -9);
+        ctx.moveTo(-6, -11);
+        ctx.lineTo(-6, -7);
+        ctx.stroke();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 10.5, 12.2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "faberge_egg") {
+        // Royal purple & gold enameled Imperial Egg on golden pedestal base
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.beginPath();
+        ctx.ellipse(1, 9, 8.5, 3.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Golden stand base
+        ctx.fillStyle = "#b45309";
+        ctx.beginPath();
+        ctx.moveTo(-7, 10);
+        ctx.lineTo(7, 10);
+        ctx.lineTo(4, 6);
+        ctx.lineTo(-4, 6);
+        ctx.closePath();
+        ctx.fill();
+        // Purple enameled egg body
+        ctx.fillStyle = "#7e22ce";
+        ctx.beginPath();
+        ctx.ellipse(0, -1, 8.8, 10.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#f5b942";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        // Gold equator ribbon & lattice highlights
+        ctx.fillStyle = "#f5b942";
+        ctx.fillRect(-8.8, -2.2, 17.6, 3);
+        ctx.fillStyle = "#fae8ff";
+        for (let bx = -6; bx <= 6; bx += 4) {
+          ctx.beginPath();
+          ctx.arc(bx, -0.7, 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Golden crown finial
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath();
+        ctx.moveTo(-3.2, -11);
+        ctx.lineTo(0, -14.2);
+        ctx.lineTo(3.2, -11);
+        ctx.closePath();
+        ctx.fill();
+        const sp = 0.6 + Math.sin(t * 7.8) * 0.4;
+        ctx.strokeStyle = `rgba(255,255,255,${sp})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(5.5, -10);
+        ctx.lineTo(9.5, -10);
+        ctx.moveTo(7.5, -12);
+        ctx.lineTo(7.5, -8);
+        ctx.stroke();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.ellipse(0, -1, 9.2, 11.2, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "bullion_medals") {
+        // Two overlapping stamped gold medallions with velvet ribbon accent
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.roundRect(-13, -9, 26, 18, 3);
+        ctx.fill();
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        // Crimson ribbon tails
+        ctx.fillStyle = "#dc2626";
+        ctx.fillRect(-7, -8, 4, 8);
+        ctx.fillRect(3, -8, 4, 8);
+        // Overlapping medals
+        [[-4.5, 1.5], [4.5, 1.5]].forEach(([mx, my]) => {
+          ctx.fillStyle = "#b45309";
+          ctx.beginPath();
+          ctx.arc(mx, my + 0.8, 5.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fde047";
+          ctx.beginPath();
+          ctx.arc(mx, my, 5.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#fef9c3";
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.fillStyle = "#b45309";
+          ctx.beginPath();
+          ctx.arc(mx, my, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-13, -9, 26, 18, 3);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "platinum_bar") {
+        // Sleek ice-white/silver-blue beveled platinum ingot
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.beginPath();
+        ctx.moveTo(-12, 7);
+        ctx.lineTo(13, 7);
+        ctx.lineTo(10, -5);
+        ctx.lineTo(-9, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#64748b";
+        ctx.beginPath();
+        ctx.moveTo(-13, 6);
+        ctx.lineTo(13, 6);
+        ctx.lineTo(9.5, -6);
+        ctx.lineTo(-9.5, -6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#e2e8f0";
+        ctx.beginPath();
+        ctx.moveTo(-10.5, 3);
+        ctx.lineTo(10.5, 3);
+        ctx.lineTo(7.5, -5);
+        ctx.lineTo(-7.5, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.moveTo(-5, 3);
+        ctx.lineTo(-1, 3);
+        ctx.lineTo(2.5, -5);
+        ctx.lineTo(-1.5, -5);
+        ctx.closePath();
+        ctx.fill();
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.moveTo(-13, 6);
+          ctx.lineTo(13, 6);
+          ctx.lineTo(9.5, -6);
+          ctx.lineTo(-9.5, -6);
+          ctx.closePath();
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "gold_stack") {
+        // Open brushed-steel vault briefcase packed with 3 aligned gold bars
+        ctx.fillStyle = "rgba(0,0,0,0.42)";
+        ctx.fillRect(-12, -8, 26, 19);
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.roundRect(-13, -9, 26, 18, 2.5);
+        ctx.fill();
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        // Dark interior lining
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(-10.5, -6.5, 21, 13);
+        // 3 gleaming gold bars
+        [-4.2, 0, 4.2].forEach((by) => {
+          ctx.fillStyle = "#f5b942";
+          ctx.fillRect(-8.5, by - 1.6, 17, 3.2);
+          ctx.fillStyle = "#fef08a";
+          ctx.fillRect(-6, by - 1.6, 5, 1.4);
+        });
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-13, -9, 26, 18, 2.5);
+          ctx.stroke();
+        }, t, x, isHotDemand);
+      } else if (id === "treasury_plates") {
+        // Engraved copper-gold currency printing plates in steel holder
+        ctx.fillStyle = "rgba(0,0,0,0.42)";
+        ctx.fillRect(-12, -8, 26, 18);
+        // Back plate
+        ctx.fillStyle = "#92400e";
+        ctx.fillRect(-13, -9, 22, 14);
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-13, -9, 22, 14);
+        // Front plate
+        ctx.fillStyle = "#f59e0b";
+        ctx.fillRect(-9, -5, 22, 14);
+        ctx.strokeStyle = "#fef3c7";
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(-9, -5, 22, 14);
+        // Fine engraved bill grid
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(2, -5);
+        ctx.lineTo(2, 9);
+        ctx.moveTo(-9, 2);
+        ctx.lineTo(13, 2);
+        ctx.stroke();
+        ctx.fillStyle = "#fef3c7";
+        ctx.font = "900 5.5px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("$", -3.5, -1.5);
+        ctx.fillText("$", 7.5, 5.5);
+        strokeWhiteGlow(() => {
+          ctx.beginPath();
+          ctx.roundRect(-13, -9, 26, 18, 2);
+          ctx.stroke();
+        }, t, x, isHotDemand);
       } else {
         // Fallback crisp diamond badge
         ctx.fillStyle = "#f5b942";
@@ -2381,6 +3210,173 @@
           ctx.lineWidth = 1;
           ctx.strokeRect(-15, -12, 30, 22);
         }
+      } else if (id === "tablet_slate") {
+        // Retail tech table for tablet display
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.fillRect(-20, -13, 42, 28);
+        ctx.fillStyle = "#172033";
+        ctx.beginPath();
+        ctx.roundRect(-21, -15, 42, 28, 3);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#475569" : "#7dd3fc";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = "#243247";
+        ctx.fillRect(-17, -11, 34, 20);
+      } else if (id === "camera_rig") {
+        // Dark tech display plinth for camera gear
+        ctx.fillStyle = "rgba(0,0,0,0.36)";
+        ctx.fillRect(-19, -14, 40, 30);
+        ctx.fillStyle = "#111827";
+        ctx.beginPath();
+        ctx.roundRect(-20, -16, 40, 30, 4);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#475569" : "#38bdf8";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-15, -11, 30, 20);
+      } else if (id === "drone_pack") {
+        // Illuminated circular tech landing pad
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.beginPath();
+        ctx.arc(1, 2, 21, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#111827";
+        ctx.beginPath();
+        ctx.arc(0, 0, 21, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#475569" : "#06b6d4";
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.strokeStyle = taken ? "rgba(100,116,139,0.25)" : "rgba(34,211,238,0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(0, 0, 15, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (id === "server_blade") {
+        // Steel server rack tray
+        ctx.fillStyle = "rgba(0,0,0,0.42)";
+        ctx.fillRect(-21, -14, 44, 30);
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(-22, -16, 44, 30, 3);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#475569" : "#67e8f9";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-18, -11, 36, 4);
+        ctx.fillRect(-18, 5, 36, 4);
+      } else if (id === "gold_bracelet") {
+        // Velvet jewelry display tray
+        ctx.fillStyle = "rgba(0,0,0,0.34)";
+        ctx.fillRect(-18, -16, 38, 34);
+        ctx.fillStyle = "#3b2333";
+        ctx.beginPath();
+        ctx.roundRect(-19, -18, 38, 34, 3);
+        ctx.fill();
+        ctx.fillStyle = "#581c3f";
+        ctx.fillRect(-14, -13, 28, 24);
+        ctx.strokeStyle = taken ? "rgba(249,168,212,0.25)" : "rgba(249,168,212,0.72)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-18, -17, 36, 32);
+      } else if (id === "ruby_ring") {
+        // Boutique crimson-velvet glass ring case
+        ctx.fillStyle = "rgba(0,0,0,0.36)";
+        ctx.fillRect(-18, -16, 38, 34);
+        ctx.fillStyle = "#2b1620";
+        ctx.beginPath();
+        ctx.roundRect(-19, -18, 38, 34, 4);
+        ctx.fill();
+        ctx.fillStyle = "#4c1d2e";
+        ctx.fillRect(-14, -13, 28, 24);
+        ctx.strokeStyle = taken ? "rgba(251,113,133,0.25)" : "rgba(251,113,133,0.75)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-18, -17, 36, 32);
+      } else if (id === "emerald_brooch") {
+        // Deep emerald-lined boutique showcase
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.fillRect(-18, -17, 38, 36);
+        ctx.fillStyle = "#162a24";
+        ctx.beginPath();
+        ctx.roundRect(-19, -19, 38, 36, 5);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#64748b" : "#34d399";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = "#064e3b";
+        ctx.fillRect(-13, -13, 26, 24);
+      } else if (id === "faberge_egg") {
+        // Royal purple pedestal vitrine with gold corner clips
+        ctx.fillStyle = "rgba(0,0,0,0.44)";
+        ctx.fillRect(-19, -17, 40, 36);
+        ctx.fillStyle = "#231433";
+        ctx.beginPath();
+        ctx.roundRect(-20, -19, 40, 36, 5);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#64748b" : "#c084fc";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = "#3b1757";
+        ctx.fillRect(-14, -13, 28, 24);
+        ctx.fillStyle = "#fbbf24";
+        [[-15, -14], [12, -14], [-15, 9], [12, 9]].forEach(([cx, cy]) => {
+          ctx.fillRect(cx, cy, 3, 3);
+        });
+      } else if (id === "bullion_medals") {
+        // Vault medallion display tray
+        ctx.fillStyle = "rgba(0,0,0,0.4)";
+        ctx.fillRect(-19, -14, 40, 30);
+        ctx.fillStyle = "#292018";
+        ctx.beginPath();
+        ctx.roundRect(-20, -16, 40, 30, 3);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#64748b" : "#fde047";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-15, -11, 30, 20);
+      } else if (id === "platinum_bar") {
+        // Cool brushed-steel platinum rack
+        ctx.fillStyle = "rgba(0,0,0,0.42)";
+        ctx.fillRect(-20, -14, 42, 30);
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.roundRect(-21, -16, 42, 30, 3);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#475569" : "#e2e8f0";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = "#475569";
+        ctx.fillRect(-17, -11, 34, 4);
+        ctx.fillRect(-17, 5, 34, 4);
+      } else if (id === "gold_stack") {
+        // Heavy vault briefcase stand
+        ctx.fillStyle = "rgba(0,0,0,0.44)";
+        ctx.fillRect(-20, -15, 42, 32);
+        ctx.fillStyle = "#292524";
+        ctx.beginPath();
+        ctx.roundRect(-21, -17, 42, 32, 4);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#64748b" : "#f59e0b";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = "#1c1917";
+        ctx.fillRect(-15, -11, 30, 20);
+      } else if (id === "treasury_plates") {
+        // Heavy steel vault safe tray for printing plates
+        ctx.fillStyle = "rgba(0,0,0,0.44)";
+        ctx.fillRect(-20, -15, 42, 32);
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.roundRect(-21, -17, 42, 32, 4);
+        ctx.fill();
+        ctx.strokeStyle = taken ? "#64748b" : "#fbbf24";
+        ctx.lineWidth = 1.7;
+        ctx.stroke();
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(-15, -12, 30, 22);
       }
 
       ctx.restore();
@@ -2657,12 +3653,26 @@
     function drawCameras(state, camPolys, isTitleBackdrop) {
       for (const c of state.cameras) {
         if (isPointHiddenInRoom(state, c.x, c.y, isTitleBackdrop)) continue;
+        const style = c.style || (c.mode === "spin" ? "dome" : "standard");
+        const halfAng = c.halfAngle || 0.34;
         if (c.disabled) {
           ctx.save();
           ctx.translate(c.x, c.y);
           ctx.rotate(c.angle);
           ctx.fillStyle = "#334155";
-          ctx.fillRect(-5, -4, 12, 8);
+          if (style === "dome") {
+            ctx.beginPath();
+            ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (style === "wide") {
+            ctx.fillRect(-5, -6, 10, 12);
+          } else if (style === "long") {
+            ctx.fillRect(-6, -3.5, 16, 7);
+          } else if (style === "fixed") {
+            ctx.fillRect(-6, -5, 12, 10);
+          } else {
+            ctx.fillRect(-5, -4, 12, 8);
+          }
           ctx.restore();
 
           // Disabled X badge
@@ -2682,7 +3692,7 @@
           c.x,
           c.y,
           c.angle,
-          0.34,
+          halfAng,
           c.range,
           state.blueprint.walls,
           state.smokeClouds,
@@ -2691,9 +3701,17 @@
         );
         if (pts) {
           tracePolyPath(ctx, pts);
-          ctx.fillStyle = alert ? "rgba(248, 113, 113, 0.24)" : "rgba(251, 146, 60, 0.13)";
+          if (style === "dome") {
+            ctx.fillStyle = alert ? "rgba(248, 113, 113, 0.24)" : "rgba(56, 189, 248, 0.14)";
+            ctx.strokeStyle = alert ? "rgba(248, 113, 113, 0.45)" : "rgba(56, 189, 248, 0.32)";
+          } else if (style === "fixed") {
+            ctx.fillStyle = alert ? "rgba(248, 113, 113, 0.28)" : "rgba(244, 63, 94, 0.14)";
+            ctx.strokeStyle = alert ? "rgba(248, 113, 113, 0.5)" : "rgba(244, 63, 94, 0.34)";
+          } else {
+            ctx.fillStyle = alert ? "rgba(248, 113, 113, 0.24)" : "rgba(251, 146, 60, 0.13)";
+            ctx.strokeStyle = alert ? "rgba(248, 113, 113, 0.45)" : "rgba(251, 146, 60, 0.25)";
+          }
           ctx.fill();
-          ctx.strokeStyle = alert ? "rgba(248, 113, 113, 0.45)" : "rgba(251, 146, 60, 0.25)";
           ctx.lineWidth = 1;
           ctx.stroke();
         }
@@ -2701,8 +3719,44 @@
         ctx.save();
         ctx.translate(c.x, c.y);
         ctx.rotate(c.angle);
-        ctx.fillStyle = alert ? "#f87171" : "#fb923c";
-        ctx.fillRect(-5, -4, 12, 8);
+        if (style === "dome") {
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = alert ? "#f87171" : "#38bdf8";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = alert ? "#fca5a5" : "#7dd3fc";
+          ctx.beginPath();
+          ctx.arc(4, 0, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (style === "wide") {
+          ctx.fillStyle = alert ? "#f87171" : "#fb923c";
+          ctx.fillRect(-5, -6, 10, 12);
+          ctx.fillStyle = alert ? "#fef2f2" : "#38bdf8";
+          ctx.fillRect(4, -4.5, 2.2, 9);
+        } else if (style === "long") {
+          ctx.fillStyle = alert ? "#f87171" : "#f59e0b";
+          ctx.fillRect(-6, -3.5, 16, 7);
+          ctx.fillStyle = alert ? "#fecaca" : "#ef4444";
+          ctx.beginPath();
+          ctx.arc(9, 0, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (style === "fixed") {
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(-6, -5, 12, 10);
+          ctx.strokeStyle = alert ? "#fca5a5" : "#f43f5e";
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(-6, -5, 12, 10);
+          ctx.fillStyle = alert ? "#fecaca" : "#f43f5e";
+          ctx.beginPath();
+          ctx.arc(5, 0, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = alert ? "#f87171" : "#fb923c";
+          ctx.fillRect(-5, -4, 12, 8);
+        }
         ctx.restore();
       }
     }
@@ -2815,7 +3869,7 @@
       }
     }
 
-    function drawDoorOpening(x, y, w, h, orientation, variant, inwardDir) {
+    function drawDoorOpening(x, y, w, h, orientation, variant, inwardDir, showLeaves = true) {
       const isDouble = variant === "double";
       // Threshold strip across the wall opening
       ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
@@ -2840,27 +3894,29 @@
         ctx.strokeRect(x, y, capW, h);
         ctx.strokeRect(x + w - capW, y, capW, h);
 
-        // Subtle open door leaf indicator(s) tucked inside the jamb edge
-        const leafLen = Math.min(18, isDouble ? w * 0.24 : w * 0.42);
-        const leafThick = 3.2;
-        const leafY = inwardDir < 0 ? y - leafLen : y + h;
-        ctx.fillStyle = "#64748b";
-        ctx.fillRect(x + 0.5, leafY, leafThick, leafLen);
-        ctx.strokeStyle = "#cbd5e1";
-        ctx.lineWidth = 0.6;
-        ctx.strokeRect(x + 0.5, leafY, leafThick, leafLen);
-        if (isDouble) {
+        if (showLeaves) {
+          // Subtle open door leaf indicator(s) tucked inside the jamb edge
+          const leafLen = Math.min(18, isDouble ? w * 0.24 : w * 0.42);
+          const leafThick = 3.2;
+          const leafY = inwardDir < 0 ? y - leafLen : y + h;
           ctx.fillStyle = "#64748b";
-          ctx.fillRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
+          ctx.fillRect(x + 0.5, leafY, leafThick, leafLen);
           ctx.strokeStyle = "#cbd5e1";
-          ctx.strokeRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
-          // Faint center threshold seam tick
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(x + w / 2, y + 2);
-          ctx.lineTo(x + w / 2, y + h - 2);
-          ctx.stroke();
+          ctx.lineWidth = 0.6;
+          ctx.strokeRect(x + 0.5, leafY, leafThick, leafLen);
+          if (isDouble) {
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.strokeRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
+            // Faint center threshold seam tick
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + w / 2, y + 2);
+            ctx.lineTo(x + w / 2, y + h - 2);
+            ctx.stroke();
+          }
         }
       } else {
         ctx.beginPath();
@@ -2880,27 +3936,29 @@
         ctx.strokeRect(x, y, w, capH);
         ctx.strokeRect(x, y + h - capH, w, capH);
 
-        // Subtle open door leaf indicator(s) tucked inside the jamb edge
-        const leafLen = Math.min(18, isDouble ? h * 0.24 : h * 0.42);
-        const leafThick = 3.2;
-        const leafX = inwardDir < 0 ? x - leafLen : x + w;
-        ctx.fillStyle = "#64748b";
-        ctx.fillRect(leafX, y + 0.5, leafLen, leafThick);
-        ctx.strokeStyle = "#cbd5e1";
-        ctx.lineWidth = 0.6;
-        ctx.strokeRect(leafX, y + 0.5, leafLen, leafThick);
-        if (isDouble) {
+        if (showLeaves) {
+          // Subtle open door leaf indicator(s) tucked inside the jamb edge
+          const leafLen = Math.min(18, isDouble ? h * 0.24 : h * 0.42);
+          const leafThick = 3.2;
+          const leafX = inwardDir < 0 ? x - leafLen : x + w;
           ctx.fillStyle = "#64748b";
-          ctx.fillRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
+          ctx.fillRect(leafX, y + 0.5, leafLen, leafThick);
           ctx.strokeStyle = "#cbd5e1";
-          ctx.strokeRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
-          // Faint center threshold seam tick
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(x + 2, y + h / 2);
-          ctx.lineTo(x + w - 2, y + h / 2);
-          ctx.stroke();
+          ctx.lineWidth = 0.6;
+          ctx.strokeRect(leafX, y + 0.5, leafLen, leafThick);
+          if (isDouble) {
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.strokeRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
+            // Faint center threshold seam tick
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + 2, y + h / 2);
+            ctx.lineTo(x + w - 2, y + h / 2);
+            ctx.stroke();
+          }
         }
       }
     }
@@ -2940,9 +3998,9 @@
       for (const id of bp.interiorDoors || []) {
         if (view && !circleInView(id.x, id.y, 90, view)) continue;
         if (id.orientation === "h") {
-          drawDoorOpening(id.x - id.w / 2, id.y, id.w, wt, "h", id.variant, 1);
+          drawDoorOpening(id.x - id.w / 2, id.y, id.w, wt, "h", id.variant, 1, false);
         } else {
-          drawDoorOpening(id.x, id.y - id.w / 2, wt, id.w, "v", id.variant, 1);
+          drawDoorOpening(id.x, id.y - id.w / 2, wt, id.w, "v", id.variant, 1, false);
         }
       }
     }
@@ -3324,10 +4382,18 @@
 
     function drawMinimap(state, vw) {
       const bp = state.blueprint;
+      const p = state.players[0];
       const size = 160;
       const x0 = vw - size - 16;
       const y0 = 14;
-      const scale = size / Math.max(bp.world.width, bp.world.height);
+      const isDebug = Boolean(bp.isDebug);
+      const scale = isDebug
+        ? size / bp.world.width
+        : size / Math.max(bp.world.width, bp.world.height);
+      const viewWorldH = size / scale;
+      const scrollY = isDebug
+        ? Math.max(0, Math.min(bp.world.height - viewWorldH, p.y - viewWorldH / 2))
+        : 0;
 
       ctx.save();
       ctx.translate(x0, y0);
@@ -3335,13 +4401,16 @@
       ctx.beginPath();
       ctx.roundRect(0, 0, size, size, 10);
       ctx.fill();
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+      ctx.strokeStyle = isDebug ? "rgba(56, 189, 248, 0.45)" : "rgba(148, 163, 184, 0.28)";
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
       ctx.beginPath();
       ctx.roundRect(2, 2, size - 4, size - 4, 8);
       ctx.clip();
+
+      ctx.save();
+      if (scrollY > 0) ctx.translate(0, -scrollY * scale);
 
       // Lots & zones
       for (const l of bp.lots) {
@@ -3416,11 +4485,22 @@
       }
 
       // Player
-      const p = state.players[0];
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(p.x * scale, p.y * scale, 3.6, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.restore();
+
+      // Subtle vertical scroll-position thumb for tall Debug City minimap
+      if (isDebug && bp.world.height > viewWorldH) {
+        const trackH = size - 8;
+        const thumbH = Math.max(12, (viewWorldH / bp.world.height) * trackH);
+        const maxScroll = Math.max(1, bp.world.height - viewWorldH);
+        const thumbY = 4 + (scrollY / maxScroll) * (trackH - thumbH);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.72)";
+        ctx.fillRect(size - 5, thumbY, 2.5, thumbH);
+      }
 
       ctx.restore();
     }
@@ -3442,11 +4522,16 @@
             (er) => er.x >= z.x && er.x < z.x + z.w && er.y >= z.y && er.y < z.y + z.h
           );
           const westW = innerExtra ? Math.max(80, innerExtra.x - wt - z.x) : z.w * 0.36;
+          const westVault = vaults.find(
+            (v) => v.x >= z.x && v.x < z.x + westW && v.y >= z.y && v.y < z.y + z.h
+          );
+          const wy = westVault ? z.y + 118 : z.y;
+          const wh = westVault ? z.h - 118 : z.h;
           const ex = innerExtra ? innerExtra.x + innerExtra.w + wt : z.x + z.w * 0.6;
           const ey = z.y + 118;
           const ew = z.x + z.w - ex;
           const eh = z.h - 118;
-          stampLight(lightCtx, sprite, z.x + westW / 2, z.y + z.h * 0.52, Math.max(westW, z.h) * 0.85, 0.86);
+          stampLight(lightCtx, sprite, z.x + westW / 2, wy + wh * 0.52, Math.max(westW, wh) * 0.85, 0.86);
           stampLight(lightCtx, sprite, ex + ew / 2, ey + eh * 0.52, Math.max(ew, eh) * 0.88, 0.86);
         } else if (z.h > 600) {
           const innerExtra = extraRooms.find(
@@ -3454,20 +4539,18 @@
           );
           const nh = innerExtra ? Math.max(80, innerExtra.y - wt - (z.y + 118)) : z.h * 0.28;
           const sy = innerExtra ? innerExtra.y + innerExtra.h + wt : z.y + z.h * 0.6;
-          const sh = z.y + z.h - sy;
+          const southVault = vaults.find(
+            (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= sy && v.y < z.y + z.h
+          );
+          const sh = southVault ? Math.max(60, southVault.y - wt - sy) : z.y + z.h - sy;
           stampLight(lightCtx, sprite, z.x + z.w / 2, z.y + 118 + nh / 2, Math.max(z.w, nh) * 0.85, 0.86);
           stampLight(lightCtx, sprite, z.x + z.w / 2, sy + sh * 0.5, Math.max(z.w, sh) * 0.85, 0.86);
         } else {
-          const innerVault = vaults.find(
+          const innerVaults = vaults.filter(
             (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= z.y && v.y < z.y + z.h
           );
-          if (innerVault) {
-            const ry = innerVault.y + innerVault.h + wt;
-            const rh = z.y + z.h - ry;
-            stampLight(lightCtx, sprite, z.x + z.w / 2, ry + rh * 0.5, Math.max(z.w, rh) * 0.85, 0.86);
-          } else {
-            stampLight(lightCtx, sprite, z.x + z.w / 2, z.y + z.h * 0.5, Math.max(z.w, z.h) * 0.85, 0.86);
-          }
+          const pub = getPublicFloorRect(z, innerVaults, wt);
+          stampLight(lightCtx, sprite, pub.x + pub.w / 2, pub.y + pub.h * 0.5, Math.max(pub.w, pub.h) * 0.85, 0.86);
         }
       } else if (z.kind === "extra_room") {
         if (z.h > z.w * 1.4) {
@@ -3483,6 +4566,9 @@
         if (z.w > 220) {
           stampLight(lightCtx, LIGHTS.vaultGold, z.x + z.w * 0.32, z.y + z.h / 2, 165, 0.88);
           stampLight(lightCtx, LIGHTS.vaultGold, z.x + z.w * 0.68, z.y + z.h / 2, 165, 0.88);
+        } else if (z.h > 220) {
+          stampLight(lightCtx, LIGHTS.vaultGold, z.x + z.w / 2, z.y + z.h * 0.32, 165, 0.88);
+          stampLight(lightCtx, LIGHTS.vaultGold, z.x + z.w / 2, z.y + z.h * 0.68, 165, 0.88);
         } else {
           stampLight(lightCtx, LIGHTS.vaultGold, z.x + z.w / 2, z.y + z.h / 2, Math.max(z.w, z.h) * 0.88, 0.88);
         }
@@ -3531,6 +4617,15 @@
         } else if (pr.kind === "fountain") {
           if (circleInView(pr.x, pr.y, 60, view)) {
             stampLight(lightCtx, LIGHTS.cyan, pr.x, pr.y, 56, 0.26);
+          }
+        } else if (pr.kind === "park_lamp") {
+          if (circleInView(pr.x, pr.y, 90, view)) {
+            stampLight(lightCtx, LIGHTS.sodium, pr.x, pr.y, 82, 0.36);
+            stampLight(lightCtx, LIGHTS.warmCore, pr.x, pr.y, 32, 0.34);
+          }
+        } else if (pr.kind === "statue" && pr.style === "monument") {
+          if (circleInView(pr.x, pr.y, 95, view)) {
+            stampLight(lightCtx, LIGHTS.warmCore, pr.x, pr.y, 88, 0.34);
           }
         } else if (pr.kind === "van") {
           if (rectInView(pr.x - 20, pr.y - 40, pr.w + 170, pr.h + 80, view)) {
@@ -3637,7 +4732,7 @@
         stampLight(lightCtx, LIGHTS.cyan, item.x, item.y, 46, 0.35);
       }
 
-      if (!isTitleBackdrop) {
+      if (!isTitleBackdrop && !(bp && bp.isDebug)) {
         lightCtx.globalCompositeOperation = "source-over";
         const rooms = bp.rooms || [];
         for (let i = 0; i < rooms.length; i++) {
@@ -3702,7 +4797,7 @@
         lightCtx.fill();
       }
 
-      if (!isTitleBackdrop) {
+      if (!isTitleBackdrop && !(bp && bp.isDebug)) {
         const p = state.players[0];
         stampLight(lightCtx, LIGHTS.softWhite, p.x, p.y, 96, 0.36);
 
@@ -3842,7 +4937,7 @@
         if (isPointHiddenInRoom(state, c.x, c.y, isTitleBackdrop)) continue;
         camPolys.set(
           c,
-          computeVisionPoly(c.x, c.y, c.angle, 0.34, c.range, bp.walls, state.smokeClouds, state.lockedDoors, 20)
+          computeVisionPoly(c.x, c.y, c.angle, c.halfAngle || 0.34, c.range, bp.walls, state.smokeClouds, state.lockedDoors, 20)
         );
       }
       const copPolys = new Map();
@@ -3910,7 +5005,7 @@
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
 
-      if (!isTitleBackdrop) {
+      if (!isTitleBackdrop && !(bp && bp.isDebug)) {
         drawEdgeWaypoints(state, w, h);
         drawMinimap(state, w);
       }

@@ -8,6 +8,7 @@
   let screen = "title"; // "title" | "hideout" | "playing" | "result"
   let blueprintModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
+  let activeDebug = false;
   let runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
 
   // Input state
@@ -22,6 +23,7 @@
 
   const ui = createUI({
     onPreviewSeed(seed) {
+      activeDebug = false;
       activeSeed = seed;
       save.lastSeed = seed;
       config.persistSave(save);
@@ -30,10 +32,25 @@
     },
     onStartRun(seed) {
       audio.unlock();
+      activeDebug = false;
       activeSeed = seed;
       save.lastSeed = seed;
       config.persistSave(save);
       runState = sim.createRunState(blueprint.buildCityBlueprint(seed), save);
+      renderer.resetCamera();
+      smokePressed = false;
+      dashPressed = false;
+      firePressed = false;
+      rightMouseDown = false;
+      screen = "playing";
+      ui.showScreen("playing");
+      ui.updateHUD(runState, save);
+    },
+    onStartDebugCity(seed) {
+      audio.unlock();
+      activeDebug = true;
+      activeSeed = seed;
+      runState = sim.createRunState(blueprint.buildDebugCityBlueprint(seed), save);
       renderer.resetCamera();
       smokePressed = false;
       dashPressed = false;
@@ -67,13 +84,17 @@
     },
     onRetrySeed() {
       audio.unlock();
-      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      runState = sim.createRunState(
+        activeDebug ? blueprint.buildDebugCityBlueprint(activeSeed) : blueprint.buildCityBlueprint(activeSeed),
+        save
+      );
       renderer.resetCamera();
       screen = "playing";
       ui.showScreen("playing");
       ui.updateHUD(runState, save);
     },
     onNewSeedRun() {
+      activeDebug = false;
       const nextSeed = rng.randomSeedString();
       activeSeed = nextSeed;
       save.lastSeed = nextSeed;
@@ -85,6 +106,7 @@
       ui.updateHUD(runState, save);
     },
     onResetSave() {
+      activeDebug = false;
       save = config.defaultSave();
       activeSeed = save.lastSeed;
       config.persistSave(save);
@@ -187,15 +209,18 @@
   function handleRunFinished() {
     const res = runState.result;
     if (!res) return;
+    res.isDebug = Boolean(runState.blueprint.isDebug);
 
-    save.runs += 1;
-    if (res.status === "extracted") {
-      save.extractions += 1;
-      save.bank += res.totalPayout;
-      save.totalStolen += res.totalPayout;
-      save.bestRun = Math.max(save.bestRun, res.totalPayout);
+    if (!runState.blueprint.isDebug) {
+      save.runs += 1;
+      if (res.status === "extracted") {
+        save.extractions += 1;
+        save.bank += res.totalPayout;
+        save.totalStolen += res.totalPayout;
+        save.bestRun = Math.max(save.bestRun, res.totalPayout);
+      }
+      config.persistSave(save);
     }
-    config.persistSave(save);
     ui.refreshTitle(save);
     ui.refreshHideout(save);
     screen = "result";

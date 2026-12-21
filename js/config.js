@@ -66,6 +66,18 @@
       color: "#60a5fa",
       label: "PHN"
     },
+    tablet_slate: {
+      id: "tablet_slate",
+      name: "Pro Tablet",
+      kind: "hot",
+      category: "electronics",
+      rarity: 1,
+      value: 280,
+      lootTime: 1.0,
+      heatGain: 13,
+      color: "#7dd3fc",
+      label: "TAB"
+    },
     laptop_case: {
       id: "laptop_case",
       name: "Ultrabook Laptop",
@@ -77,6 +89,18 @@
       heatGain: 15,
       color: "#0ea5e9",
       label: "LPT"
+    },
+    camera_rig: {
+      id: "camera_rig",
+      name: "DSLR Camera",
+      kind: "hot",
+      category: "electronics",
+      rarity: 2,
+      value: 390,
+      lootTime: 1.25,
+      heatGain: 16,
+      color: "#38bdf8",
+      label: "CAM"
     },
     gpu_crate: {
       id: "gpu_crate",
@@ -90,6 +114,18 @@
       color: "#38bdf8",
       label: "GPU"
     },
+    server_blade: {
+      id: "server_blade",
+      name: "AI Server Blade",
+      kind: "hot",
+      category: "electronics",
+      rarity: 4,
+      value: 690,
+      lootTime: 1.8,
+      heatGain: 26,
+      color: "#67e8f9",
+      label: "SRV"
+    },
     vr_headset: {
       id: "vr_headset",
       name: "VR Headset",
@@ -101,6 +137,18 @@
       heatGain: 22,
       color: "#22d3ee",
       label: "VR"
+    },
+    drone_pack: {
+      id: "drone_pack",
+      name: "Stealth Drone",
+      kind: "hot",
+      category: "electronics",
+      rarity: 3,
+      value: 610,
+      lootTime: 1.65,
+      heatGain: 23,
+      color: "#06b6d4",
+      label: "DRN"
     },
     watch_tray: {
       id: "watch_tray",
@@ -114,6 +162,18 @@
       color: "#f472b6",
       label: "WTC"
     },
+    gold_bracelet: {
+      id: "gold_bracelet",
+      name: "Gold Cuff Bracelet",
+      kind: "hot",
+      category: "jewelry",
+      rarity: 1,
+      value: 360,
+      lootTime: 1.0,
+      heatGain: 14,
+      color: "#f9a8d4",
+      label: "BRC"
+    },
     pearl_necklace: {
       id: "pearl_necklace",
       name: "Pearl Necklace",
@@ -125,6 +185,18 @@
       heatGain: 19,
       color: "#f9a8d4",
       label: "PRL"
+    },
+    ruby_ring: {
+      id: "ruby_ring",
+      name: "Ruby Ring",
+      kind: "hot",
+      category: "jewelry",
+      rarity: 2,
+      value: 540,
+      lootTime: 1.35,
+      heatGain: 20,
+      color: "#fb7185",
+      label: "RNG"
     },
     diamond_case: {
       id: "diamond_case",
@@ -138,6 +210,18 @@
       color: "#e879f9",
       label: "GEM"
     },
+    emerald_brooch: {
+      id: "emerald_brooch",
+      name: "Emerald Brooch",
+      kind: "hot",
+      category: "jewelry",
+      rarity: 3,
+      value: 710,
+      lootTime: 1.7,
+      heatGain: 27,
+      color: "#34d399",
+      label: "BRH"
+    },
     royal_tiara: {
       id: "royal_tiara",
       name: "Royal Tiara",
@@ -149,6 +233,18 @@
       heatGain: 30,
       color: "#d946ef",
       label: "TIR"
+    },
+    faberge_egg: {
+      id: "faberge_egg",
+      name: "Imperial Egg",
+      kind: "hot",
+      category: "jewelry",
+      rarity: 4,
+      value: 880,
+      lootTime: 1.95,
+      heatGain: 32,
+      color: "#c084fc",
+      label: "EGG"
     },
     silver_ingot: {
       id: "silver_ingot",
@@ -162,6 +258,18 @@
       color: "#cbd5e1",
       label: "SLV"
     },
+    platinum_bar: {
+      id: "platinum_bar",
+      name: "Platinum Ingot",
+      kind: "hot",
+      category: "bullion",
+      rarity: 2,
+      value: 860,
+      lootTime: 1.85,
+      heatGain: 32,
+      color: "#e2e8f0",
+      label: "PLT"
+    },
     gold_bar: {
       id: "gold_bar",
       name: "Gold Bullion",
@@ -173,6 +281,18 @@
       heatGain: 34,
       color: "#f5b942",
       label: "GLD"
+    },
+    gold_stack: {
+      id: "gold_stack",
+      name: "Gold Reserve Case",
+      kind: "hot",
+      category: "bullion",
+      rarity: 3,
+      value: 1020,
+      lootTime: 2.0,
+      heatGain: 36,
+      color: "#f59e0b",
+      label: "RSV"
     },
     mint_coins: {
       id: "mint_coins",
@@ -186,6 +306,18 @@
       color: "#facc15",
       label: "CON"
     },
+    bullion_medals: {
+      id: "bullion_medals",
+      name: "Gold Medallions",
+      kind: "hot",
+      category: "bullion",
+      rarity: 1,
+      value: 820,
+      lootTime: 1.8,
+      heatGain: 30,
+      color: "#fde047",
+      label: "MED"
+    },
     bearer_bonds: {
       id: "bearer_bonds",
       name: "Bearer Bonds",
@@ -197,6 +329,18 @@
       heatGain: 42,
       color: "#fbbf24",
       label: "BND"
+    },
+    treasury_plates: {
+      id: "treasury_plates",
+      name: "Treasury Plates",
+      kind: "hot",
+      category: "bullion",
+      rarity: 4,
+      value: 1250,
+      lootTime: 2.4,
+      heatGain: 46,
+      color: "#fbbf24",
+      label: "TRZ"
     }
   };
 

@@ -113,7 +113,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter" || w.kind === "window") continue; // counters & windows don't block sight
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water") continue; // counters, windows & water don't block sight
       const t = rayRectIntersect(ox, oy, dx, dy, best, w);
       if (t !== null && t < best) best = t;
     }
@@ -148,7 +148,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter" || w.kind === "window") continue;
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water") continue;
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
@@ -358,7 +358,10 @@
       phase: rng.range(0, Math.PI * 2),
       alertTimer: 0,
       disabled: false,
-      range: c.range
+      range: c.range,
+      mode: c.mode || "sweep",
+      style: c.style || "standard",
+      halfAngle: c.halfAngle || 0.34
     }));
 
     const civilians = (blueprint.civilians || []).map((civ) => ({
@@ -413,8 +416,12 @@
       lockedDoors,
       cops,
       nextCopId: startingCount,
-      revealedRooms: new Set(),
-      roomRevealAlpha: {},
+      revealedRooms: blueprint.isDebug
+        ? new Set((blueprint.rooms || []).map((r) => r.id))
+        : new Set(),
+      roomRevealAlpha: blueprint.isDebug
+        ? Object.fromEntries((blueprint.rooms || []).map((r) => [r.id, 1]))
+        : {},
       smokeClouds: [],
       noiseRings: [],
       tracers: [],
@@ -429,6 +436,7 @@
 
   function updateRoomVisibility(state, p, dt) {
     const bp = state.blueprint;
+    if (bp && bp.isDebug) return;
     const rooms = bp.rooms || [];
     if (!rooms.length || !state.revealedRooms) return;
     const nearRange = 215;
@@ -634,7 +642,7 @@
     // Stop bullet at first solid wall (counters don't block shots)
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      if (w.kind === "counter") continue;
+      if (w.kind === "counter" || w.kind === "water") continue;
       const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
       if (t !== null && t < endDist) endDist = t;
     }
@@ -779,10 +787,10 @@
     }
 
     p.sneaking = !!input.sneak && p.dashTimer <= 0;
-    const wantsSprint = !!input.sprint && moving && !p.sneaking && p.stamina > 2;
+    const wantsSprint = !!input.sprint && moving && !p.sneaking && (bp.isDebug || p.stamina > 2);
     p.sprinting = wantsSprint;
 
-    if (p.sprinting) {
+    if (p.sprinting && !bp.isDebug) {
       p.stamina = Math.max(0, p.stamina - 32 * dt);
     } else {
       p.stamina = Math.min(p.maxStamina, p.stamina + p.stats.staminaRegen * dt);
@@ -790,7 +798,7 @@
 
     let speed = p.stats.moveSpeed;
     if (p.dashTimer > 0) speed *= TUNING.dashSpeedMult;
-    else if (p.sprinting) speed *= p.stats.sprintMult;
+    else if (p.sprinting) speed *= bp.isDebug ? p.stats.sprintMult * 1.85 : p.stats.sprintMult;
     else if (p.sneaking) speed *= 0.6;
 
     // Slight slowdown while actively holding E to loot/sell
@@ -1033,13 +1041,16 @@
     for (const cam of state.cameras) {
       if (cam.disabled) continue;
       cam.phase += dt * cam.speed;
-      cam.angle = cam.baseAngle + Math.sin(cam.phase) * cam.sweep;
+      cam.angle = cam.mode === "spin"
+        ? cam.baseAngle + cam.phase
+        : cam.baseAngle + Math.sin(cam.phase) * cam.sweep;
       cam.alertTimer = Math.max(0, cam.alertTimer - dt);
 
       const d = dist(cam.x, cam.y, p.x, p.y);
       if (d <= cam.range) {
         const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
-        if (Math.abs(angleDiff(cam.angle, angToP)) <= 0.34) {
+        const halfAng = cam.halfAngle || 0.34;
+        if (Math.abs(angleDiff(cam.angle, angToP)) <= halfAng) {
           if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
             const activeCrime =
               state.committedCrime ||
