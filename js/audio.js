@@ -1,0 +1,131 @@
+(function () {
+  window.TF = window.TF || {};
+
+  let ctx = null;
+  let muted = false;
+
+  function ensureContext() {
+    if (muted) return null;
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+    }
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    return ctx;
+  }
+
+  function tone(freq, endFreq, duration, type = "sine", volume = 0.12, delay = 0) {
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime + delay;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+    }
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  function noiseBurst(duration = 0.25, volume = 0.08) {
+    const c = ensureContext();
+    if (!c) return;
+    const bufferSize = Math.floor(c.sampleRate * duration);
+    const buffer = c.createBuffer(1, bufferSize, c.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const src = c.createBufferSource();
+    src.buffer = buffer;
+    const filter = c.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 1100;
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(volume, c.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(c.destination);
+    src.start();
+  }
+
+  const sfx = {
+    unlock() {
+      ensureContext();
+    },
+    isMuted() {
+      return muted;
+    },
+    toggleMute() {
+      muted = !muted;
+      return muted;
+    },
+    loot() {
+      tone(660, 990, 0.11, "triangle", 0.11);
+      tone(990, 1320, 0.12, "triangle", 0.09, 0.06);
+    },
+    fenceSell() {
+      tone(523, 523, 0.08, "square", 0.06);
+      tone(784, 784, 0.09, "square", 0.06, 0.07);
+      tone(1046, 1318, 0.22, "triangle", 0.1, 0.14);
+    },
+    smoke() {
+      noiseBurst(0.45, 0.14);
+      tone(220, 90, 0.28, "sine", 0.05);
+    },
+    dash() {
+      noiseBurst(0.14, 0.09);
+      tone(300, 140, 0.12, "triangle", 0.05);
+    },
+    alert() {
+      tone(420, 640, 0.12, "sawtooth", 0.08);
+      tone(640, 820, 0.14, "sawtooth", 0.08, 0.1);
+    },
+    heatUp() {
+      tone(520, 740, 0.16, "sawtooth", 0.07);
+      tone(740, 520, 0.16, "sawtooth", 0.07, 0.16);
+    },
+    extract() {
+      tone(440, 440, 0.11, "triangle", 0.1);
+      tone(554, 554, 0.11, "triangle", 0.1, 0.09);
+      tone(659, 880, 0.3, "triangle", 0.12, 0.18);
+    },
+    busted() {
+      tone(260, 90, 0.38, "sawtooth", 0.12);
+      tone(190, 65, 0.45, "square", 0.08, 0.12);
+    },
+    upgrade() {
+      tone(587, 880, 0.14, "triangle", 0.09);
+      tone(880, 1174, 0.18, "triangle", 0.09, 0.08);
+    },
+    gunshot() {
+      noiseBurst(0.16, 0.18);
+      tone(210, 65, 0.1, "sawtooth", 0.11);
+    },
+    camBreak() {
+      noiseBurst(0.18, 0.11);
+      tone(1400, 320, 0.15, "square", 0.06);
+      tone(880, 260, 0.12, "triangle", 0.06, 0.05);
+    },
+    intimidate() {
+      tone(280, 360, 0.09, "triangle", 0.07);
+    },
+    unlock() {
+      tone(420, 560, 0.07, "square", 0.06);
+      tone(760, 980, 0.11, "triangle", 0.08, 0.07);
+    }
+  };
+
+  window.TF.audio = sfx;
+})();

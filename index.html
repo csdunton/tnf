@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thieve and Flee</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- In-Run Minimal HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-left">
+        <div class="hud-card hud-cash-card">
+          <div class="hud-label">BANKED / RUN</div>
+          <div class="hud-row">
+            <span id="hudBank">$0</span>
+            <span class="hud-sep">·</span>
+            <span id="hudRunLoot" class="accent-gold">$0</span>
+          </div>
+          <div class="hud-sub" id="hudBagInfo">Bag 0/6 · Hot $0</div>
+        </div>
+        <div class="hud-card hud-heat-card">
+          <div class="hud-label">HEAT <span id="hudHeatLabel">CLEAN</span></div>
+          <div class="heat-stars" id="hudHeatStars">
+            <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+          </div>
+          <div class="bar-track"><div id="hudEvadeBar" class="bar-fill evade"></div></div>
+        </div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="hud-chip-row">
+          <button id="btnMute" class="icon-btn" title="Toggle Audio">🔊</button>
+          <button id="btnBlueprint" class="icon-btn" title="Inspect City Blueprint JSON">JSON</button>
+          <button id="btnAbort" class="icon-btn danger" title="Return to Hideout (forfeit run loot)">✕</button>
+        </div>
+        <div class="hud-seed-tag" id="hudSeedTag">SEED #—</div>
+      </div>
+
+      <div class="hud-bottom-center">
+        <div class="hud-meter">
+          <span class="hud-meter-label">STA</span>
+          <div class="bar-track wide"><div id="hudStaminaBar" class="bar-fill stamina"></div></div>
+        </div>
+        <div class="hud-pill" id="hudSmokePill">Q Smoke <b id="hudSmokeCount">2</b></div>
+        <div class="hud-pill" id="hudStealthPill">C Sneak</div>
+        <div class="hud-pill">RMB/F Aim · LMB Shoot</div>
+        <div class="hud-pill hot-demand" id="hudHotDemand">Hot: Jewelry +40%</div>
+      </div>
+
+      <div id="hudPrompt" class="hud-prompt hidden"></div>
+    </div>
+
+    <!-- Title Screen -->
+    <div id="titleOverlay" class="overlay">
+      <div class="panel title-panel">
+        <div class="eyebrow">PVE HEIST EXTRACTION · PROTOTYPE</div>
+        <h1 class="game-title">THIEVE <span>&amp;</span> FLEE</h1>
+        <p class="subtitle">
+          Drop into a seeded 4×4 city grid. Rob targets, dodge patrol cones, cash out <strong>hot goods</strong> at the alley Fence, and make the getaway van.
+        </p>
+
+        <div class="seed-box">
+          <label for="seedInput">City Seed</label>
+          <div class="seed-row">
+            <input id="seedInput" type="text" maxlength="12" placeholder="48219" />
+            <button id="btnRerollTitle" class="btn secondary">🎲 Roll</button>
+          </div>
+        </div>
+
+        <div class="stats-strip" id="titleStatsStrip">
+          <div><span class="stat-k">BANK</span><span class="stat-v" id="titleBank">$0</span></div>
+          <div><span class="stat-k">RUNS</span><span class="stat-v" id="titleRuns">0</span></div>
+          <div><span class="stat-k">BEST</span><span class="stat-v" id="titleBest">$0</span></div>
+        </div>
+
+        <div class="action-row">
+          <button id="btnStartRun" class="btn primary large">Start Heist Run</button>
+          <button id="btnOpenHideoutFromTitle" class="btn secondary large">Hideout Shop</button>
+        </div>
+
+        <div class="controls-mini">
+          <span><b>WASD</b> Move</span>
+          <span><b>Shift</b> Sprint</span>
+          <span><b>C</b> Sneak</span>
+          <span><b>E</b> Loot / Fence / Extract</span>
+          <span><b>RMB / F</b> Aim Gun</span>
+          <span><b>LMB / G</b> Shoot Cam</span>
+          <span><b>Q</b> Smoke</span>
+          <span><b>Space</b> Dash</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hideout / Upgrade Hub -->
+    <div id="hideoutOverlay" class="overlay hidden">
+      <div class="panel hideout-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">SAFEHOUSE</div>
+            <h2>Hideout &amp; Upgrades</h2>
+          </div>
+          <div class="bank-badge">
+            <span class="stat-k">AVAILABLE CASH</span>
+            <span class="bank-amount" id="hideoutBank">$0</span>
+          </div>
+        </div>
+
+        <div class="upgrade-grid" id="upgradeGrid"></div>
+
+        <div class="hideout-footer">
+          <div class="seed-row compact">
+            <label for="hideoutSeedInput">Next Seed</label>
+            <input id="hideoutSeedInput" type="text" maxlength="12" />
+            <button id="btnRerollHideout" class="btn secondary">🎲</button>
+          </div>
+          <div class="action-row">
+            <button id="btnResetSave" class="btn ghost small">Reset Save</button>
+            <button id="btnDeployRun" class="btn primary large">Deploy Next Run →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Run Result Overlay -->
+    <div id="resultOverlay" class="overlay hidden">
+      <div class="panel result-panel">
+        <div class="eyebrow" id="resultEyebrow">RUN COMPLETE</div>
+        <h2 id="resultTitle">Clean Getaway!</h2>
+        <p id="resultSub" class="subtitle"></p>
+
+        <div class="breakdown-list" id="resultBreakdown"></div>
+
+        <div class="action-row">
+          <button id="btnResultHideout" class="btn primary large">Go to Hideout</button>
+          <button id="btnResultRetry" class="btn secondary large">Retry Same Seed</button>
+          <button id="btnResultNewSeed" class="btn secondary large">New Seed</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Blueprint JSON Inspector -->
+    <div id="blueprintOverlay" class="overlay hidden">
+      <div class="panel blueprint-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">PROCEDURAL STRUCTURE</div>
+            <h3>Active CityBlueprint JSON</h3>
+          </div>
+          <button id="btnCloseBlueprint" class="icon-btn">✕</button>
+        </div>
+        <p class="subtitle small">
+          This exact seeded data structure drives rendering, wall collision, vision-cone raycasts, loot sockets, cameras, and police patrol routes.
+        </p>
+        <pre id="blueprintJsonView" class="json-view"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ordered classic scripts so file:// works with zero install and zero CORS issues -->
+  <script src="js/rng.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/blueprint.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/simulation.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
