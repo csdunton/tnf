@@ -8,6 +8,8 @@
   let screen = "title"; // "title" | "hideout" | "playing" | "result"
   let blueprintModalOpen = false;
   let computerModalOpen = false;
+  let safeModalOpen = false;
+  let closetModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
   let activeDebug = false;
   let runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
@@ -19,6 +21,8 @@
   let firePressed = false;
   let interactPressed = false;
   let knockoutPressed = false;
+  let placePressed = false;
+  let cancelPlacementPressed = false;
   let rightMouseDown = false;
   let mouseX = 0;
   let mouseY = 0;
@@ -28,8 +32,12 @@
     audio.unlock();
     blueprintModalOpen = false;
     computerModalOpen = false;
+    safeModalOpen = false;
+    closetModalOpen = false;
     ui.setBlueprintModal(false);
     ui.setComputerModal(false);
+    ui.setSafeModal(false);
+    ui.setClosetModal(false);
     activeDebug = false;
     activeSeed = String(seed == null ? "" : seed).trim() || rng.randomSeedString();
     save.lastSeed = activeSeed;
@@ -41,6 +49,8 @@
     firePressed = false;
     interactPressed = false;
     knockoutPressed = false;
+    placePressed = false;
+    cancelPlacementPressed = false;
     rightMouseDown = false;
     screen = "playing";
     ui.showScreen("playing");
@@ -51,8 +61,12 @@
     audio.unlock();
     blueprintModalOpen = false;
     computerModalOpen = false;
+    safeModalOpen = false;
+    closetModalOpen = false;
     ui.setBlueprintModal(false);
     ui.setComputerModal(false);
+    ui.setSafeModal(false);
+    ui.setClosetModal(false);
     activeDebug = false;
     keys.clear();
     smokePressed = false;
@@ -60,14 +74,115 @@
     firePressed = false;
     interactPressed = false;
     knockoutPressed = false;
+    placePressed = false;
+    cancelPlacementPressed = false;
     rightMouseDown = false;
-    runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed), save);
+    runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
     renderer.resetCamera();
     screen = "hideout";
     ui.refreshHideout(save);
     ui.showScreen("hideout");
     ui.setComputerModal(false);
     ui.updateHUD(runState, save, activeSeed);
+  }
+
+  function rebuildHideoutInPlace(options) {
+    if (screen !== "hideout" || !runState || !runState.blueprint || !runState.blueprint.isHideout) return;
+    const prevP = runState.players[0];
+    const prevTime = runState.time;
+    const prevItems = Array.isArray(runState.hideoutItems)
+      ? runState.hideoutItems.map((it) => ({ ...it }))
+      : [];
+
+    const buildUpgrades = options && options.hideShed
+      ? (() => {
+          const clone = config.cloneHideoutUpgrades(save.hideoutUpgrades);
+          clone.shed.placed = false;
+          return clone;
+        })()
+      : save.hideoutUpgrades;
+
+    let nextBp = blueprint.buildHideoutBlueprint(activeSeed, buildUpgrades);
+    const nextState = sim.createRunState(nextBp, save);
+    nextState.time = prevTime;
+    nextState.hideoutItems = prevItems;
+
+    const p = nextState.players[0];
+    p.x = prevP.x;
+    p.y = prevP.y;
+    p.angle = prevP.angle;
+
+    if (options && options.shelterUpgraded) {
+      const rvLot = (nextBp.lots || []).find((l) => l.type === "hideout_rv");
+      const insideRv = nextBp.shelterInteriorRect
+        && p.x >= nextBp.shelterInteriorRect.x + p.radius
+        && p.x <= nextBp.shelterInteriorRect.x + nextBp.shelterInteriorRect.w - p.radius
+        && p.y >= nextBp.shelterInteriorRect.y + p.radius
+        && p.y <= nextBp.shelterInteriorRect.y + nextBp.shelterInteriorRect.h - p.radius;
+      const hitsRvWall = (nextBp.walls || []).some((w) => {
+        const cx = Math.max(w.x, Math.min(p.x, w.x + w.w));
+        const cy = Math.max(w.y, Math.min(p.y, w.y + w.h));
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        return dx * dx + dy * dy < (p.radius + 1) * (p.radius + 1);
+      });
+      if (!insideRv || hitsRvWall) {
+        p.x = 528;
+        p.y = 636;
+      }
+
+      // If a placed shed now overlaps the new RV, return it to storage to reposition
+      const hu = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      if (hu.shed.placed && rvLot && rvLot.buildingRect) {
+        const sz = (config.HIDEOUT_SHED_DEF && config.HIDEOUT_SHED_DEF.size) || 200;
+        const sr = { x: hu.shed.x - sz / 2, y: hu.shed.y - sz / 2, w: sz, h: sz };
+        const rr = rvLot.buildingRect;
+        const pad = 10;
+        const overlaps =
+          sr.x < rr.x + rr.w + pad &&
+          sr.x + sr.w > rr.x - pad &&
+          sr.y < rr.y + rr.h + pad &&
+          sr.y + sr.h > rr.y - pad;
+        if (overlaps) {
+          save.hideoutUpgrades.shed.placed = false;
+          save.hideoutUpgrades.shed.x = 0;
+          save.hideoutUpgrades.shed.y = 0;
+          config.persistSave(save);
+          nextBp = blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades);
+          nextState.blueprint = nextBp;
+        }
+      }
+
+      // Return any placed yard item that now overlaps the larger RV or its doorway apron
+      const apron = { x: 492, y: 534, w: 72, h: 56 };
+      let relocatedAny = false;
+      const circleHitsRect = (cx, cy, cr, rect) => {
+        const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+        const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+        const dx = cx - nx;
+        const dy = cy - ny;
+        return dx * dx + dy * dy < cr * cr;
+      };
+      for (const it of nextState.hideoutItems) {
+        if (!it.placed) continue;
+        const def = config.HIDEOUT_ITEMS[it.id];
+        const r = (def && def.radius) || 16;
+        const overlapsRv = rvLot && rvLot.buildingRect && circleHitsRect(it.x, it.y, r + 8, rvLot.buildingRect);
+        const overlapsApron = circleHitsRect(it.x, it.y, r, apron);
+        if (overlapsRv || overlapsApron) {
+          it.placed = false;
+          it.x = 0;
+          it.y = 0;
+          relocatedAny = true;
+        }
+      }
+      if (relocatedAny) {
+        save.hideoutItems = config.sanitizeHideoutItems(nextState.hideoutItems);
+        config.persistSave(save);
+      }
+    }
+
+    runState = nextState;
   }
 
   function openComputerModal() {
@@ -85,6 +200,40 @@
     interactPressed = false;
     rightMouseDown = false;
     ui.setComputerModal(false);
+  }
+
+  function openSafeModal() {
+    safeModalOpen = true;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    audio.unlock();
+    ui.setSafeModal(true, save);
+  }
+
+  function closeSafeModal() {
+    safeModalOpen = false;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    ui.setSafeModal(false);
+  }
+
+  function openClosetModal() {
+    closetModalOpen = true;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    audio.unlock();
+    ui.setClosetModal(true, save);
+  }
+
+  function closeClosetModal() {
+    closetModalOpen = false;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    ui.setClosetModal(false);
   }
 
   const ui = createUI({
@@ -112,8 +261,12 @@
       audio.unlock();
       blueprintModalOpen = false;
       computerModalOpen = false;
+      safeModalOpen = false;
+      closetModalOpen = false;
       ui.setBlueprintModal(false);
       ui.setComputerModal(false);
+      ui.setSafeModal(false);
+      ui.setClosetModal(false);
       activeDebug = true;
       activeSeed = seed;
       runState = sim.createRunState(blueprint.buildDebugCityBlueprint(seed), save);
@@ -123,6 +276,8 @@
       firePressed = false;
       interactPressed = false;
       knockoutPressed = false;
+      placePressed = false;
+      cancelPlacementPressed = false;
       rightMouseDown = false;
       screen = "playing";
       ui.showScreen("playing");
@@ -134,12 +289,39 @@
     onCloseComputer() {
       closeComputerModal();
     },
+    onCloseSafe() {
+      closeSafeModal();
+    },
+    onCloseCloset() {
+      closeClosetModal();
+    },
+    onChangeAppearance(part, color) {
+      if (!["head", "body", "shoes", "backpack"].includes(part)) return;
+      save.appearance = config.sanitizeAppearance({ ...save.appearance, [part]: color });
+      config.persistSave(save);
+      if (runState && runState.players && runState.players[0]) {
+        runState.players[0].appearance = config.cloneAppearance(save.appearance);
+      }
+      ui.refreshCloset(save);
+    },
+    onResetAppearance() {
+      save.appearance = config.cloneAppearance(config.PLAYER_APPEARANCE_DEFAULTS);
+      config.persistSave(save);
+      if (runState && runState.players && runState.players[0]) {
+        runState.players[0].appearance = config.cloneAppearance(save.appearance);
+      }
+      ui.refreshCloset(save);
+    },
     onAbort() {
       if (screen === "hideout") {
         blueprintModalOpen = false;
         computerModalOpen = false;
+        safeModalOpen = false;
+        closetModalOpen = false;
         ui.setBlueprintModal(false);
         ui.setComputerModal(false);
+        ui.setSafeModal(false);
+        ui.setClosetModal(false);
         keys.clear();
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
         renderer.resetCamera();
@@ -153,12 +335,16 @@
     onBuyUpgrade(id) {
       const def = config.UPGRADES.find((u) => u.id === id);
       if (!def) return;
+      if (id === "safe" && (((save.hideoutUpgrades && save.hideoutUpgrades.shelterLevel) || 0) < 1)) return;
       const lvl = save.upgrades[id] || 0;
       if (lvl >= def.maxLevel) return;
       const cost = config.upgradeCost(def, lvl);
       if (save.bank < cost) return;
       save.bank -= cost;
       save.upgrades[id] = lvl + 1;
+      if (id === "safe") {
+        save.safe = config.sanitizeSafe(save.safe, config.maxSafeSlots(save.upgrades));
+      }
       config.persistSave(save);
       audio.upgrade();
       if (screen === "hideout" && runState.blueprint.isHideout) {
@@ -199,6 +385,189 @@
       }
       ui.refreshHideout(save);
     },
+    onBuyHideoutItem(itemId) {
+      const def = config.HIDEOUT_ITEMS[itemId];
+      if (!def) return;
+      save.hideoutItems = config.sanitizeHideoutItems(save.hideoutItems);
+      if (save.bank < def.cost) return;
+      const uid = config.createHideoutItemUid(save.hideoutItems);
+      save.bank -= def.cost;
+      save.hideoutItems.push({ uid, id: itemId, placed: false, x: 0, y: 0 });
+      config.persistSave(save);
+      audio.upgrade();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        if (!Array.isArray(runState.hideoutItems)) runState.hideoutItems = [];
+        runState.hideoutItems.push({
+          uid,
+          id: itemId,
+          placed: false,
+          x: 0,
+          y: 0,
+          hitFlash: 0,
+          wobble: 0,
+          hitCount: 0
+        });
+        closeComputerModal();
+        sim.startHideoutPlacement(runState, uid, null);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onPlaceHideoutItem(itemId) {
+      save.hideoutItems = config.sanitizeHideoutItems(save.hideoutItems);
+      const stored = save.hideoutItems.find((it) => it.id === itemId && !it.placed);
+      if (!stored) return;
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        if (!Array.isArray(runState.hideoutItems)) runState.hideoutItems = [];
+        let simItem = runState.hideoutItems.find((it) => it.uid === stored.uid);
+        if (!simItem) {
+          simItem = {
+            uid: stored.uid,
+            id: itemId,
+            placed: false,
+            x: 0,
+            y: 0,
+            hitFlash: 0,
+            wobble: 0,
+            hitCount: 0
+          };
+          runState.hideoutItems.push(simItem);
+        }
+        closeComputerModal();
+        sim.startHideoutPlacement(runState, simItem.uid, null);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+    },
+    onUpgradeShelter() {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const curLvl = save.hideoutUpgrades.shelterLevel;
+      const nextDef = config.HIDEOUT_SHELTER_LEVELS[curLvl + 1];
+      if (!nextDef || save.bank < nextDef.cost) return;
+      save.bank -= nextDef.cost;
+      save.hideoutUpgrades.shelterLevel = nextDef.level;
+      config.persistSave(save);
+      audio.upgrade();
+      rebuildHideoutInPlace({ shelterUpgraded: true });
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onUpgradeGrass() {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const curLvl = save.hideoutUpgrades.grassLevel;
+      const nextDef = config.HIDEOUT_GRASS_LEVELS[curLvl + 1];
+      if (!nextDef || save.bank < nextDef.cost) return;
+      save.bank -= nextDef.cost;
+      save.hideoutUpgrades.grassLevel = nextDef.level;
+      config.persistSave(save);
+      audio.upgrade();
+      rebuildHideoutInPlace();
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onBuyPathStyle(styleId) {
+      const def = config.HIDEOUT_PATH_STYLES[styleId];
+      if (!def) return;
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      if (save.hideoutUpgrades.pathUnlocked.includes(styleId)) return;
+      if (save.bank < def.cost) return;
+      save.bank -= def.cost;
+      save.hideoutUpgrades.pathUnlocked.push(styleId);
+      save.hideoutUpgrades.pathStyle = styleId;
+      config.persistSave(save);
+      audio.upgrade();
+      rebuildHideoutInPlace();
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onSelectPathStyle(styleId) {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      if (!save.hideoutUpgrades.pathUnlocked.includes(styleId)) return;
+      if (save.hideoutUpgrades.pathStyle === styleId) return;
+      save.hideoutUpgrades.pathStyle = styleId;
+      config.persistSave(save);
+      audio.placeItem();
+      rebuildHideoutInPlace();
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+    },
+    onBuyPathLights() {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      if (save.hideoutUpgrades.pathLights) return;
+      if (save.bank < config.HIDEOUT_PATH_LIGHTS_DEF.cost) return;
+      save.bank -= config.HIDEOUT_PATH_LIGHTS_DEF.cost;
+      save.hideoutUpgrades.pathLights = true;
+      config.persistSave(save);
+      audio.upgrade();
+      rebuildHideoutInPlace();
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onBuyShed() {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const shed = save.hideoutUpgrades.shed;
+      if (shed.owned) return;
+      if (save.bank < config.HIDEOUT_SHED_DEF.cost) return;
+      save.bank -= config.HIDEOUT_SHED_DEF.cost;
+      shed.owned = true;
+      shed.placed = false;
+      config.persistSave(save);
+      audio.upgrade();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        closeComputerModal();
+        sim.startShedPlacement(runState, null);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onRepositionShed() {
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const shed = save.hideoutUpgrades.shed;
+      if (!shed.owned) return;
+      const origPos = shed.placed ? { x: shed.x, y: shed.y } : null;
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        closeComputerModal();
+        if (origPos) {
+          rebuildHideoutInPlace({ hideShed: true });
+        }
+        sim.startShedPlacement(runState, origPos);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+    },
+    onBuyShedUpgrade(upgradeId) {
+      const def = (config.SHED_UPGRADES || []).find((u) => u.id === upgradeId);
+      if (!def) return;
+      save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const shed = save.hideoutUpgrades.shed;
+      if (!shed.owned || shed.upgrades[upgradeId]) return;
+      if (save.bank < def.cost) return;
+      save.bank -= def.cost;
+      shed.upgrades[upgradeId] = true;
+      config.persistSave(save);
+      audio.upgrade();
+      rebuildHideoutInPlace();
+      if (screen === "hideout") ui.updateHUD(runState, save, activeSeed);
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onTransferStorage(from, to) {
+      if (!config.transferStorageItem(save, from, to)) return;
+      config.persistSave(save);
+      audio.loot();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        const p = runState.players[0];
+        p.toolBelt = config.cloneToolBelt(save.toolBelt);
+        p.bag = config.cloneBag(save.bag);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshSafe(save);
+      ui.refreshHideout(save);
+    },
     onRetrySeed() {
       audio.unlock();
       runState = sim.createRunState(
@@ -219,7 +588,7 @@
       activeSeed = save.lastSeed;
       config.persistSave(save);
       if (screen === "hideout") {
-        runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed), save);
+        runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
         ui.updateHUD(runState, save, activeSeed);
       } else {
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
@@ -261,6 +630,12 @@
           ui.setBlueprintModal(false);
         } else if (computerModalOpen) {
           closeComputerModal();
+        } else if (safeModalOpen) {
+          closeSafeModal();
+        } else if (closetModalOpen) {
+          closeClosetModal();
+        } else if (screen === "hideout" && runState.placement) {
+          cancelPlacementPressed = true;
         }
       }
       if (code === "KeyM") {
@@ -288,12 +663,25 @@
   });
 
   canvas.addEventListener("mousedown", (e) => {
-    if (screen !== "playing" || blueprintModalOpen) return;
+    if (
+      (screen !== "playing" && screen !== "hideout") ||
+      blueprintModalOpen ||
+      computerModalOpen ||
+      safeModalOpen ||
+      closetModalOpen
+    ) {
+      return;
+    }
     audio.unlock();
     const rect = canvas.getBoundingClientRect();
     mouseX = e.clientX - rect.left;
     mouseY = e.clientY - rect.top;
     hasMouseMoved = true;
+    if (screen === "hideout" && runState.placement) {
+      if (e.button === 0) placePressed = true;
+      if (e.button === 2) cancelPlacementPressed = true;
+      return;
+    }
     if (e.button === 0) firePressed = true;
     if (e.button === 2) rightMouseDown = true;
   });
@@ -329,8 +717,15 @@
       else if (ev.type === "cop_kill") audio.copKill();
       else if (ev.type === "unlock") audio.unlock();
       else if (ev.type === "panel_disable") audio.panelDisable();
+      else if (ev.type === "target_bell") audio.targetBell();
+      else if (ev.type === "place_item") audio.placeItem();
+      else if (ev.type === "pickup_item") audio.pickupItem();
       else if (ev.type === "open_computer") {
         openComputerModal();
+      } else if (ev.type === "open_safe") {
+        openSafeModal();
+      } else if (ev.type === "open_closet") {
+        openClosetModal();
       } else if (ev.type === "leave_hideout") {
         startHeistRun(activeSeed);
         break;
@@ -350,6 +745,12 @@
         save.bank += res.totalPayout;
         save.totalStolen += res.totalPayout;
         save.bestRun = Math.max(save.bestRun, res.totalPayout);
+        save.bag = config.sanitizeBag(
+          runState.players[0].bag.filter((it) => it && it.kind !== "cash"),
+          config.maxBagSlots(save.upgrades)
+        );
+      } else {
+        save.bag = [];
       }
       config.persistSave(save);
     }
@@ -369,11 +770,12 @@
     const dt = Math.min((ts - lastTs) / 1000, 0.05);
     lastTs = ts;
 
-    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen) {
+    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !safeModalOpen && !closetModalOpen) {
       const p = runState.players[0];
       let aimAngle = p.angle;
+      let worldMouse = null;
       if (hasMouseMoved) {
-        const worldMouse = renderer.screenToWorld(mouseX, mouseY);
+        worldMouse = renderer.screenToWorld(mouseX, mouseY);
         aimAngle = Math.atan2(worldMouse.y - p.y, worldMouse.x - p.x);
       }
 
@@ -389,6 +791,10 @@
         aim: rightMouseDown || keys.has("KeyF"),
         hasAim: hasMouseMoved,
         aimAngle,
+        mouseWorldX: worldMouse ? worldMouse.x : NaN,
+        mouseWorldY: worldMouse ? worldMouse.y : NaN,
+        placePressed,
+        cancelPlacementPressed,
         firePressed,
         smokePressed,
         dashPressed,
@@ -399,8 +805,28 @@
       firePressed = false;
       interactPressed = false;
       knockoutPressed = false;
+      placePressed = false;
+      cancelPlacementPressed = false;
 
       sim.stepSimulation(runState, input, dt);
+      if (runState.hideoutItemsDirty) {
+        runState.hideoutItemsDirty = false;
+        save.hideoutItems = config.sanitizeHideoutItems(runState.hideoutItems);
+        config.persistSave(save);
+        ui.refreshHideout(save);
+      }
+      if (runState.shedPlacementResult) {
+        const res = runState.shedPlacementResult;
+        runState.shedPlacementResult = null;
+        save.hideoutUpgrades = config.sanitizeHideoutUpgrades(save.hideoutUpgrades);
+        save.hideoutUpgrades.shed.placed = Boolean(res.placed);
+        save.hideoutUpgrades.shed.x = res.placed ? Math.round(res.x) : 0;
+        save.hideoutUpgrades.shed.y = res.placed ? Math.round(res.y) : 0;
+        config.persistSave(save);
+        rebuildHideoutInPlace();
+        ui.refreshHideout(save);
+        ui.updateHUD(runState, save, activeSeed);
+      }
       if (runState.players[0].toolBeltDirty) {
         runState.players[0].toolBeltDirty = false;
         if (!runState.blueprint.isDebug) {

@@ -294,6 +294,160 @@
       <line x1="9" y1="12.5" x2="19" y2="12.5" stroke="#93c5fd" stroke-width="1.5"/>
       <line x1="9.5" y1="16.5" x2="18.5" y2="16.5" stroke="#93c5fd" stroke-width="1.3"/>
       <line x1="14" y1="7.5" x2="14" y2="22" stroke="rgba(191,219,254,0.45)" stroke-width="1.2"/>
+    </svg>`,
+    brass_knuckles: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="3.5" y="13.5" width="21" height="7" rx="3.2" fill="#b45309" stroke="#fbbf24" stroke-width="1.4"/>
+      <circle cx="6.2" cy="11.5" r="3.4" fill="#1e293b" stroke="#f59e0b" stroke-width="2.1"/>
+      <circle cx="11.4" cy="10.2" r="3.4" fill="#1e293b" stroke="#fbbf24" stroke-width="2.1"/>
+      <circle cx="16.6" cy="10.2" r="3.4" fill="#1e293b" stroke="#fbbf24" stroke-width="2.1"/>
+      <circle cx="21.8" cy="11.5" r="3.4" fill="#1e293b" stroke="#f59e0b" stroke-width="2.1"/>
+      <rect x="6" y="16" width="16" height="2" rx="1" fill="#fde68a" opacity="0.7"/>
+    </svg>`,
+    zapper: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="8.5" y="10" width="11" height="14" rx="2.5" fill="#0f172a" stroke="#22d3ee" stroke-width="1.7"/>
+      <rect x="10.5" y="18.5" width="7" height="3.2" rx="1" fill="#0891b2"/>
+      <rect x="9.5" y="6" width="2.4" height="4" rx="0.8" fill="#cbd5e1"/>
+      <rect x="16.1" y="6" width="2.4" height="4" rx="0.8" fill="#cbd5e1"/>
+      <polygon points="14.6,2.5 11.4,10.2 14.2,10.2 12.6,16.5 17.2,8.5 14.3,8.5" fill="#67e8f9" stroke="#ecfeff" stroke-width="0.6" stroke-linejoin="round"/>
+    </svg>`
+  };
+
+  const HIDEOUT_ITEM_SVGS = {
+    campfire: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="14" cy="17.5" r="9" fill="#1c1917" stroke="#57534e" stroke-width="1.2"/>
+      <circle cx="7.5" cy="18.5" r="2.2" fill="#78716c"/>
+      <circle cx="20.5" cy="18.5" r="2.2" fill="#78716c"/>
+      <circle cx="10.5" cy="23.2" r="2.1" fill="#6b7280"/>
+      <circle cx="17.5" cy="23.2" r="2.1" fill="#6b7280"/>
+      <circle cx="14" cy="24.2" r="2" fill="#57534e"/>
+      <line x1="8.5" y1="20.5" x2="19.5" y2="15" stroke="#5c3a21" stroke-width="3" stroke-linecap="round"/>
+      <line x1="19.5" y1="20.5" x2="8.5" y2="15" stroke="#452c19" stroke-width="3" stroke-linecap="round"/>
+      <path d="M14 4 C18.5 9.5 20 13 18.2 17 C16.8 19.5 11.2 19.5 9.8 17 C8 13 9.5 9.5 14 4 Z" fill="#f97316"/>
+      <path d="M14 7.5 C16.8 11.2 17.5 13.8 16.3 16.5 C15.4 18.1 12.6 18.1 11.7 16.5 C10.5 13.8 11.2 11.2 14 7.5 Z" fill="#fbbf24"/>
+      <ellipse cx="14" cy="15.2" rx="2" ry="2.8" fill="#fef08a"/>
+    </svg>`,
+    shooting_target: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <line x1="14" y1="18" x2="8.5" y2="25.5" stroke="#64748b" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="14" y1="18" x2="19.5" y2="25.5" stroke="#64748b" stroke-width="2.2" stroke-linecap="round"/>
+      <line x1="14" y1="17" x2="14" y2="25.5" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="14" cy="11.5" r="8.6" fill="#e2e8f0" stroke="#334155" stroke-width="1.6"/>
+      <circle cx="14" cy="11.5" r="6.2" fill="#ef4444"/>
+      <circle cx="14" cy="11.5" r="3.9" fill="#f8fafc"/>
+      <circle cx="14" cy="11.5" r="1.9" fill="#dc2626"/>
+    </svg>`,
+    shelter_tent: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="14,5 25,22 3,22" fill="#78866b" stroke="#3b4634" stroke-width="1.5" stroke-linejoin="round"/>
+      <polygon points="14,11 19,22 9,22" fill="#1e2922"/>
+      <line x1="14" y1="5" x2="14" y2="11" stroke="#cbd5e1" stroke-width="1"/>
+      <line x1="3" y1="22" x2="1" y2="24" stroke="#94a3b8" stroke-width="1.2"/>
+      <line x1="25" y1="22" x2="27" y2="24" stroke="#94a3b8" stroke-width="1.2"/>
+    </svg>`,
+    shelter_rv: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="7" width="23" height="14" rx="2.5" fill="#e2e8f0" stroke="#475569" stroke-width="1.4"/>
+      <rect x="2.5" y="13.5" width="23" height="2.4" fill="#d97706"/>
+      <rect x="5" y="9.5" width="5.5" height="3.2" rx="0.6" fill="#38bdf8"/>
+      <rect x="12" y="9.5" width="5.5" height="3.2" rx="0.6" fill="#38bdf8"/>
+      <rect x="19.5" y="9.5" width="4.5" height="6" rx="0.6" fill="#0f172a"/>
+      <circle cx="8" cy="21" r="2.6" fill="#1e293b" stroke="#94a3b8" stroke-width="1"/>
+      <circle cx="20" cy="21" r="2.6" fill="#1e293b" stroke="#94a3b8" stroke-width="1"/>
+    </svg>`,
+    shelter_luxury_rv: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="1.5" y="6.5" width="25" height="14.5" rx="2.5" fill="#1e293b" stroke="#f5b942" stroke-width="1.3"/>
+      <rect x="2" y="13.2" width="24" height="2.2" fill="#f5b942"/>
+      <rect x="4" y="8.8" width="5" height="3.2" rx="0.6" fill="#38bdf8"/>
+      <rect x="10.2" y="8.8" width="5" height="3.2" rx="0.6" fill="#38bdf8"/>
+      <rect x="16.4" y="8.8" width="4" height="3.2" rx="0.6" fill="#38bdf8"/>
+      <rect x="21.5" y="8.8" width="3.8" height="6.2" rx="0.6" fill="#0ea5e9"/>
+      <circle cx="6.2" cy="21" r="2.4" fill="#0f172a" stroke="#f5b942" stroke-width="1"/>
+      <circle cx="11.2" cy="21" r="2.4" fill="#0f172a" stroke="#f5b942" stroke-width="1"/>
+      <circle cx="21.4" cy="21" r="2.4" fill="#0f172a" stroke="#f5b942" stroke-width="1"/>
+    </svg>`,
+    grass: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="3" y="19" width="22" height="5" rx="2" fill="#254c2b"/>
+      <path d="M7 20 C6.5 14 4.5 11 4 9 C6.5 12 8.2 15 9 20 Z" fill="#4ade80"/>
+      <path d="M12 20 C12 13 13 8.5 14 6 C14.5 10 15.2 14.5 15 20 Z" fill="#22c55e"/>
+      <path d="M18 20 C18.5 14 20.5 10.5 22.5 8.5 C21 12.5 20.2 16 20 20 Z" fill="#4ade80"/>
+      <circle cx="10" cy="10" r="1.4" fill="#fef08a"/>
+      <circle cx="19" cy="12" r="1.2" fill="#f8fafc"/>
+    </svg>`,
+    path: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <polygon points="8,4 20,4 25,24 3,24" fill="#383d42" stroke="#64748b" stroke-width="1.2"/>
+      <rect x="9.5" y="6" width="9" height="4" rx="1" fill="#94a3b8"/>
+      <rect x="6.5" y="11.5" width="7" height="4.5" rx="1" fill="#7b8187"/>
+      <rect x="14.5" y="11.5" width="7" height="4.5" rx="1" fill="#62686e"/>
+      <rect x="5" y="17.5" width="10" height="4.8" rx="1" fill="#878d93"/>
+      <rect x="16" y="17.5" width="7" height="4.8" rx="1" fill="#7b8187"/>
+    </svg>`,
+    lawn_chair: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <line x1="6" y1="6" x2="6" y2="23" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+      <line x1="22" y1="6" x2="22" y2="23" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+      <rect x="7" y="5" width="14" height="9" rx="1.5" fill="#f8fafc" stroke="#0369a1" stroke-width="1"/>
+      <rect x="8.5" y="5" width="2.8" height="9" fill="#0284c7"/>
+      <rect x="14.1" y="5" width="2.8" height="9" fill="#0284c7"/>
+      <rect x="7" y="15" width="14" height="8" rx="1.5" fill="#f8fafc" stroke="#0369a1" stroke-width="1"/>
+      <rect x="8.5" y="15" width="2.8" height="8" fill="#0ea5e9"/>
+      <rect x="14.1" y="15" width="2.8" height="8" fill="#0ea5e9"/>
+      <rect x="4.5" y="11.5" width="3" height="9.5" rx="1" fill="#e2e8f0"/>
+      <rect x="20.5" y="11.5" width="3" height="9.5" rx="1" fill="#e2e8f0"/>
+    </svg>`,
+    lawn_flamingo: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <line x1="12" y1="16" x2="11" y2="25" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="15" y1="16" x2="16.5" y2="22" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round"/>
+      <line x1="16.5" y1="22" x2="13" y2="19.5" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round"/>
+      <ellipse cx="12" cy="14" rx="6.5" ry="4.5" fill="#ec4899"/>
+      <ellipse cx="10.8" cy="13" rx="3.8" ry="2.2" fill="#fbcfe8"/>
+      <path d="M16.5 13 C21 11 20 5.5 16 5.2" fill="none" stroke="#f472b6" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="16" cy="5.5" r="2.6" fill="#f472b6"/>
+      <polygon points="18.2,4.8 22.8,6.6 18,7" fill="#f8fafc"/>
+      <polygon points="20.8,5.8 23.2,7.2 20.4,6.9" fill="#0f172a"/>
+      <circle cx="16.8" cy="5" r="0.7" fill="#0f172a"/>
+    </svg>`,
+    shed: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="4" y="4" width="20" height="20" rx="2" fill="#433628" stroke="#8c6747" stroke-width="2.4"/>
+      <rect x="11.5" y="2.5" width="5" height="3" fill="#213724"/>
+      <rect x="11.5" y="22.5" width="5" height="3" fill="#213724"/>
+      <rect x="2.5" y="11.5" width="3" height="5" fill="#213724"/>
+      <rect x="22.5" y="11.5" width="3" height="5" fill="#213724"/>
+      <rect x="6" y="6" width="3" height="3" fill="#4b321e"/>
+      <rect x="19" y="6" width="3" height="3" fill="#4b321e"/>
+      <rect x="6" y="19" width="3" height="3" fill="#4b321e"/>
+      <rect x="19" y="19" width="3" height="3" fill="#4b321e"/>
+    </svg>`,
+    shed_metal: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="4" y="4" width="20" height="20" rx="2" fill="#2a323d" stroke="#94a3b8" stroke-width="2.4"/>
+      <line x1="6" y1="8" x2="22" y2="8" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+      <line x1="6" y1="14" x2="22" y2="14" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+      <line x1="6" y1="20" x2="22" y2="20" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+      <rect x="11.5" y="2.5" width="5" height="3" fill="#213724"/>
+      <rect x="11.5" y="22.5" width="5" height="3" fill="#213724"/>
+      <rect x="2.5" y="11.5" width="3" height="5" fill="#213724"/>
+      <rect x="22.5" y="11.5" width="3" height="5" fill="#213724"/>
+      <rect x="5.5" y="5.5" width="3.5" height="3.5" fill="#334155" stroke="#cbd5e1" stroke-width="0.6"/>
+      <rect x="19" y="5.5" width="3.5" height="3.5" fill="#334155" stroke="#cbd5e1" stroke-width="0.6"/>
+      <rect x="5.5" y="19" width="3.5" height="3.5" fill="#334155" stroke="#cbd5e1" stroke-width="0.6"/>
+      <rect x="19" y="19" width="3.5" height="3.5" fill="#334155" stroke="#cbd5e1" stroke-width="0.6"/>
+      <circle cx="7.2" cy="7.2" r="0.9" fill="#bae6fd"/>
+      <circle cx="20.7" cy="7.2" r="0.9" fill="#bae6fd"/>
+      <circle cx="7.2" cy="20.7" r="0.9" fill="#bae6fd"/>
+      <circle cx="20.7" cy="20.7" r="0.9" fill="#bae6fd"/>
+    </svg>`,
+    shed_couch: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="8" width="23" height="12.5" rx="2.5" fill="#3f2718"/>
+      <rect x="3" y="8.5" width="22" height="4.8" rx="1.8" fill="#7f1d1d"/>
+      <rect x="3" y="9" width="3.2" height="11" rx="1.2" fill="#7f1d1d"/>
+      <rect x="21.8" y="9" width="3.2" height="11" rx="1.2" fill="#7f1d1d"/>
+      <rect x="6.5" y="13" width="4.8" height="6.8" rx="1" fill="#b91c1c"/>
+      <rect x="11.6" y="13" width="4.8" height="6.8" rx="1" fill="#b91c1c"/>
+      <rect x="16.7" y="13" width="4.8" height="6.8" rx="1" fill="#b91c1c"/>
+      <rect x="17.8" y="11" width="4" height="4" rx="0.8" transform="rotate(14 19.8 13)" fill="#fde68a" stroke="#b45309" stroke-width="0.6"/>
+    </svg>`,
+    path_lights: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="12.5" y="11" width="3" height="14" rx="1" fill="#334155"/>
+      <rect x="9" y="23.5" width="10" height="2.5" rx="1" fill="#1e293b"/>
+      <circle cx="14" cy="9" r="7.5" fill="rgba(253, 224, 71, 0.22)"/>
+      <circle cx="14" cy="9" r="5" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+      <circle cx="14" cy="9" r="3" fill="#fde68a"/>
+      <circle cx="14" cy="9" r="1.4" fill="#fef9c3"/>
     </svg>`
   };
 
@@ -323,14 +477,45 @@
       titleBest: document.getElementById("titleBest"),
 
       hideoutOverlay: document.getElementById("hideoutOverlay"),
+      hideoutTerminalEyebrow: document.getElementById("hideoutTerminalEyebrow"),
       hideoutBank: document.getElementById("hideoutBank"),
+      hudHideoutSub: document.getElementById("hudHideoutSub"),
       tabUpgrades: document.getElementById("tabUpgrades"),
       tabShop: document.getElementById("tabShop"),
+      tabHideout: document.getElementById("tabHideout"),
+      tabShed: document.getElementById("tabShed"),
       upgradeGrid: document.getElementById("upgradeGrid"),
       shopSection: document.getElementById("shopSection"),
       shopBeltPanel: document.getElementById("shopBeltPanel"),
       shopGrid: document.getElementById("shopGrid"),
+      hideoutShopSection: document.getElementById("hideoutShopSection"),
+      hideoutPropertyGrid: document.getElementById("hideoutPropertyGrid"),
+      hideoutShopGrid: document.getElementById("hideoutShopGrid"),
+      shedSection: document.getElementById("shedSection"),
+      shedStatusSub: document.getElementById("shedStatusSub"),
+      shedUpgradeGrid: document.getElementById("shedUpgradeGrid"),
+      btnRepositionShedFromTab: document.getElementById("btnRepositionShedFromTab"),
       hideoutSeedInput: document.getElementById("hideoutSeedInput"),
+
+      safeOverlay: document.getElementById("safeOverlay"),
+      safeCapacityBadge: document.getElementById("safeCapacityBadge"),
+      safeGridLabel: document.getElementById("safeGridLabel"),
+      safeGrid: document.getElementById("safeGrid"),
+      safeToolBeltGrid: document.getElementById("safeToolBeltGrid"),
+      safeBagLabel: document.getElementById("safeBagLabel"),
+      safeBagGrid: document.getElementById("safeBagGrid"),
+      safeTransferHint: document.getElementById("safeTransferHint"),
+      btnMoveToSafe: document.getElementById("btnMoveToSafe"),
+      btnMoveToBelt: document.getElementById("btnMoveToBelt"),
+      btnMoveToBag: document.getElementById("btnMoveToBag"),
+
+      closetOverlay: document.getElementById("closetOverlay"),
+      closetControls: document.getElementById("closetControls"),
+      closetPreviewHead: document.getElementById("closetPreviewHead"),
+      closetPreviewBody: document.getElementById("closetPreviewBody"),
+      closetPreviewShoeL: document.getElementById("closetPreviewShoeL"),
+      closetPreviewShoeR: document.getElementById("closetPreviewShoeR"),
+      closetPreviewBag: document.getElementById("closetPreviewBag"),
 
       resultOverlay: document.getElementById("resultOverlay"),
       resultEyebrow: document.getElementById("resultEyebrow"),
@@ -375,16 +560,66 @@
     document.getElementById("btnCloseComputer").addEventListener("click", () => {
       if (callbacks.onCloseComputer) callbacks.onCloseComputer();
     });
+    document.getElementById("btnCloseSafe").addEventListener("click", () => {
+      if (callbacks.onCloseSafe) callbacks.onCloseSafe();
+    });
+    document.getElementById("btnCloseCloset").addEventListener("click", () => {
+      if (callbacks.onCloseCloset) callbacks.onCloseCloset();
+    });
+    document.getElementById("btnResetAppearance").addEventListener("click", () => {
+      if (callbacks.onResetAppearance) callbacks.onResetAppearance();
+    });
+    let selectedStorage = null; // { zone: "safe"|"toolbelt"|"bag", index: number } | null
+    let dragSourceStorage = null;
+    els.btnMoveToSafe.addEventListener("click", () => {
+      if (selectedStorage && callbacks.onTransferStorage) {
+        const from = selectedStorage;
+        selectedStorage = null;
+        callbacks.onTransferStorage(from, { zone: "safe" });
+      }
+    });
+    els.btnMoveToBelt.addEventListener("click", () => {
+      if (selectedStorage && callbacks.onTransferStorage) {
+        const from = selectedStorage;
+        selectedStorage = null;
+        callbacks.onTransferStorage(from, { zone: "toolbelt" });
+      }
+    });
+    els.btnMoveToBag.addEventListener("click", () => {
+      if (selectedStorage && callbacks.onTransferStorage) {
+        const from = selectedStorage;
+        selectedStorage = null;
+        callbacks.onTransferStorage(from, { zone: "bag" });
+      }
+    });
     let activeTerminalTab = "upgrades";
     function setTerminalTab(tab) {
-      activeTerminalTab = tab === "shop" ? "shop" : "upgrades";
+      activeTerminalTab =
+        tab === "shop"
+          ? "shop"
+          : tab === "hideout"
+          ? "hideout"
+          : tab === "shed"
+          ? "shed"
+          : "upgrades";
       els.tabUpgrades.classList.toggle("active", activeTerminalTab === "upgrades");
       els.tabShop.classList.toggle("active", activeTerminalTab === "shop");
+      els.tabHideout.classList.toggle("active", activeTerminalTab === "hideout");
+      if (els.tabShed) els.tabShed.classList.toggle("active", activeTerminalTab === "shed");
       els.upgradeGrid.classList.toggle("hidden", activeTerminalTab !== "upgrades");
       els.shopSection.classList.toggle("hidden", activeTerminalTab !== "shop");
+      els.hideoutShopSection.classList.toggle("hidden", activeTerminalTab !== "hideout");
+      if (els.shedSection) els.shedSection.classList.toggle("hidden", activeTerminalTab !== "shed");
     }
     els.tabUpgrades.addEventListener("click", () => setTerminalTab("upgrades"));
     els.tabShop.addEventListener("click", () => setTerminalTab("shop"));
+    els.tabHideout.addEventListener("click", () => setTerminalTab("hideout"));
+    if (els.tabShed) els.tabShed.addEventListener("click", () => setTerminalTab("shed"));
+    if (els.btnRepositionShedFromTab) {
+      els.btnRepositionShedFromTab.addEventListener("click", () => {
+        if (callbacks.onRepositionShed) callbacks.onRepositionShed();
+      });
+    }
     function handleResetSaveClick() {
       if (confirm("Reset your bankroll and all hideout upgrades?")) {
         callbacks.onResetSave();
@@ -415,6 +650,8 @@
       els.hud.classList.toggle("hud-hideout", screen === "hideout");
       els.titleOverlay.classList.toggle("hidden", screen !== "title");
       els.hideoutOverlay.classList.add("hidden");
+      els.safeOverlay.classList.add("hidden");
+      if (els.closetOverlay) els.closetOverlay.classList.add("hidden");
       els.resultOverlay.classList.toggle("hidden", screen !== "result");
       if (els.btnAbort) {
         els.btnAbort.title =
@@ -422,8 +659,10 @@
             ? "Return to Title Screen"
             : "Return to Hideout (forfeit run loot)";
       }
-      if (screen === "playing") lastBagSig = "";
-      if (inWorld) lastToolBeltSig = "";
+      if (inWorld) {
+        lastBagSig = "";
+        lastToolBeltSig = "";
+      }
     }
 
     function setComputerModal(visible, save) {
@@ -432,6 +671,100 @@
         setTerminalTab(activeTerminalTab);
         refreshHideout(save);
       }
+    }
+
+    function setSafeModal(visible, save) {
+      els.safeOverlay.classList.toggle("hidden", !visible);
+      if (visible) {
+        selectedStorage = null;
+        dragSourceStorage = null;
+        if (save) refreshSafe(save);
+      } else {
+        selectedStorage = null;
+        dragSourceStorage = null;
+      }
+    }
+
+    function darkenHex(hex, factor = 0.52) {
+      if (typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return "#0f172a";
+      const r = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(1, 3), 16) * factor)));
+      const g = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(3, 5), 16) * factor)));
+      const b = Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(5, 7), 16) * factor)));
+      return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`;
+    }
+
+    function refreshCloset(save) {
+      if (!els.closetControls) return;
+      const { PLAYER_COLOR_SWATCHES, sanitizeAppearance } = window.TF.config;
+      const app = sanitizeAppearance(save && save.appearance);
+      if (els.closetPreviewHead) {
+        els.closetPreviewHead.setAttribute("fill", app.head);
+        els.closetPreviewHead.setAttribute("stroke", darkenHex(app.head, 0.52));
+      }
+      if (els.closetPreviewBody) {
+        els.closetPreviewBody.setAttribute("fill", app.body);
+        els.closetPreviewBody.setAttribute("stroke", darkenHex(app.body, 0.52));
+      }
+      if (els.closetPreviewShoeL) {
+        els.closetPreviewShoeL.setAttribute("fill", app.shoes);
+        els.closetPreviewShoeL.setAttribute("stroke", darkenHex(app.shoes, 0.45));
+      }
+      if (els.closetPreviewShoeR) {
+        els.closetPreviewShoeR.setAttribute("fill", app.shoes);
+        els.closetPreviewShoeR.setAttribute("stroke", darkenHex(app.shoes, 0.45));
+      }
+      if (els.closetPreviewBag) {
+        els.closetPreviewBag.setAttribute("fill", app.backpack);
+        els.closetPreviewBag.setAttribute("stroke", darkenHex(app.backpack, 0.5));
+      }
+
+      const parts = [
+        { key: "head", label: "Head" },
+        { key: "body", label: "Body" },
+        { key: "shoes", label: "Shoes" },
+        { key: "backpack", label: "Backpack" }
+      ];
+      els.closetControls.innerHTML = "";
+      for (const part of parts) {
+        const cur = app[part.key];
+        const row = document.createElement("div");
+        row.className = "closet-row";
+        row.innerHTML = `
+          <div class="closet-row-head">
+            <span class="closet-row-label">${part.label}</span>
+          </div>
+        `;
+        const swatchesWrap = document.createElement("div");
+        swatchesWrap.className = "closet-swatches";
+        for (const hex of PLAYER_COLOR_SWATCHES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `closet-swatch${cur === hex.toLowerCase() ? " active" : ""}`;
+          btn.style.background = hex;
+          btn.title = hex;
+          btn.addEventListener("click", () => {
+            if (callbacks.onChangeAppearance) callbacks.onChangeAppearance(part.key, hex);
+          });
+          swatchesWrap.appendChild(btn);
+        }
+        const picker = document.createElement("input");
+        picker.type = "color";
+        picker.className = "closet-color-input";
+        picker.value = cur;
+        picker.title = `Custom ${part.label} color`;
+        picker.addEventListener("input", () => {
+          if (callbacks.onChangeAppearance) callbacks.onChangeAppearance(part.key, picker.value);
+        });
+        swatchesWrap.appendChild(picker);
+        row.appendChild(swatchesWrap);
+        els.closetControls.appendChild(row);
+      }
+    }
+
+    function setClosetModal(visible, save) {
+      if (!els.closetOverlay) return;
+      els.closetOverlay.classList.toggle("hidden", !visible);
+      if (visible && save) refreshCloset(save);
     }
 
     function renderToolBeltGrid(p) {
@@ -464,9 +797,9 @@
     }
 
     function renderBagGrid(p, bp) {
-      const { TUNING, RARITY_INFO } = window.TF.config;
+      const { TUNING, RARITY_INFO, TOOLBELT_ITEMS } = window.TF.config;
       const slots = p.stats.bagSlots;
-      const sig = `${slots}|${bp.hotCategory}|${p.stats.fenceMult}|${p.bag.map((it) => it.id).join(",")}`;
+      const sig = `${slots}|${bp.hotCategory}|${p.stats.fenceMult}|${p.bag.map((it) => `${it.id}:${it.count || 1}`).join(",")}`;
       if (sig === lastBagSig) return;
       lastBagSig = sig;
 
@@ -475,39 +808,230 @@
         const slot = document.createElement("div");
         if (i < p.bag.length) {
           const item = p.bag[i];
-          const isHotDemand = item.kind === "hot" && item.category === bp.hotCategory;
-          slot.className = `bag-slot filled${isHotDemand ? " hot-demand" : ""}`;
-
-          const iconSvg = ITEM_SVGS[item.id] || "";
-          const starHtml = isHotDemand ? `<span class="bag-slot-star">★</span>` : "";
-
-          let valLine = "";
-          let subLine = "";
-          if (item.kind === "cash") {
-            valLine = `Worth: ${money(item.value)}`;
-            subLine = "Clean Cash (100% at Extract)";
+          if (item.kind === "tool") {
+            const def = TOOLBELT_ITEMS[item.id] || item;
+            const count = item.count || 1;
+            slot.className = "bag-slot filled";
+            slot.style.borderColor = "rgba(96, 165, 250, 0.55)";
+            slot.style.background = "rgba(23, 37, 84, 0.65)";
+            slot.innerHTML = `${TOOLBELT_SVGS[item.id] || ""}<span class="toolbelt-count">${count}</span>
+              <div class="bag-tooltip">
+                <div class="bag-tooltip-name">${def.name}</div>
+                <div class="bag-tooltip-val">Stack: ${count}/${def.maxStack || 3}</div>
+                <div class="bag-tooltip-sub toolbelt-tooltip-desc">${def.desc || ""}</div>
+              </div>`;
           } else {
-            const demandMult = isHotDemand ? 1 + TUNING.hotCategoryBonus : 1;
-            const fenceVal = Math.round(item.value * demandMult * p.stats.fenceMult);
-            const rawVal = Math.round(item.value * TUNING.rawHotPenalty);
-            valLine = `Fence: ${money(fenceVal)}`;
-            subLine = `Raw Extract: ${money(rawVal)} (55%)`;
-          }
+            const isHotDemand = item.kind === "hot" && item.category === bp.hotCategory;
+            slot.className = `bag-slot filled${isHotDemand ? " hot-demand" : ""}`;
 
-          const badgeHtml = isHotDemand ? `<span class="bag-tooltip-badge">HOT +40%</span>` : "";
-          const rarityLvl = item.rarity || 1;
-          const rarityInfo = (RARITY_INFO && RARITY_INFO[rarityLvl]) || { name: "Common" };
-          slot.innerHTML = `${iconSvg}${starHtml}
-            <div class="bag-tooltip">
-              <div class="bag-tooltip-name">${item.name}${badgeHtml}</div>
-              <div class="bag-tooltip-rarity rarity-${rarityLvl}">Rarity ${rarityLvl} · ${rarityInfo.name}</div>
-              <div class="bag-tooltip-val">${valLine}</div>
-              <div class="bag-tooltip-sub">${subLine}</div>
-            </div>`;
+            const iconSvg = ITEM_SVGS[item.id] || "";
+            const starHtml = isHotDemand ? `<span class="bag-slot-star">★</span>` : "";
+
+            let valLine = "";
+            let subLine = "";
+            if (item.kind === "cash") {
+              valLine = `Worth: ${money(item.value)}`;
+              subLine = "Clean Cash (100% at Extract)";
+            } else {
+              const demandMult = isHotDemand ? 1 + TUNING.hotCategoryBonus : 1;
+              const fenceVal = Math.round(item.value * demandMult * p.stats.fenceMult);
+              valLine = `Fence: ${money(fenceVal)}`;
+              subLine = "Kept on Extract · Store in Safe or Fence";
+            }
+
+            const badgeHtml = isHotDemand ? `<span class="bag-tooltip-badge">HOT +40%</span>` : "";
+            const rarityLvl = item.rarity || 1;
+            const rarityInfo = (RARITY_INFO && RARITY_INFO[rarityLvl]) || { name: "Common" };
+            slot.innerHTML = `${iconSvg}${starHtml}
+              <div class="bag-tooltip">
+                <div class="bag-tooltip-name">${item.name}${badgeHtml}</div>
+                <div class="bag-tooltip-rarity rarity-${rarityLvl}">Rarity ${rarityLvl} · ${rarityInfo.name}</div>
+                <div class="bag-tooltip-val">${valLine}</div>
+                <div class="bag-tooltip-sub">${subLine}</div>
+              </div>`;
+          }
         } else {
           slot.className = "bag-slot";
         }
         els.hudBagGrid.appendChild(slot);
+      }
+    }
+
+    function refreshSafe(save) {
+      const {
+        TOOLBELT_ITEMS,
+        RARITY_INFO,
+        safeGridSize,
+        maxSafeSlots,
+        maxToolBeltSlots,
+        maxBagSlots
+      } = window.TF.config;
+
+      const gridN = safeGridSize(save.upgrades);
+      const safeMax = maxSafeSlots(save.upgrades);
+      const tbMax = maxToolBeltSlots(save.upgrades);
+      const bagMax = maxBagSlots(save.upgrades);
+      const safeArr = Array.isArray(save.safe) ? save.safe : [];
+      const tbArr = Array.isArray(save.toolBelt) ? save.toolBelt : [];
+      const bagArr = Array.isArray(save.bag) ? save.bag : [];
+
+      const safeUsed = safeArr.slice(0, safeMax).filter(Boolean).length;
+      els.safeCapacityBadge.textContent = `${gridN}×${gridN} · ${safeUsed}/${safeMax}`;
+      els.safeGridLabel.textContent = `${gridN}×${gridN} Grid`;
+      els.safeBagLabel.textContent = `${bagArr.length}/${bagMax} Slots`;
+      els.safeGrid.style.setProperty("--safe-cols", String(gridN));
+
+      // Normalize selectedStorage if slot no longer holds an item
+      const readNormalized = (zone, index) => {
+        if (zone === "safe") return safeArr[index] || null;
+        if (zone === "toolbelt") {
+          const s = tbArr[index];
+          return s ? { kind: "tool", id: s.id, count: s.count } : null;
+        }
+        return bagArr[index] || null;
+      };
+      if (selectedStorage && !readNormalized(selectedStorage.zone, selectedStorage.index)) {
+        selectedStorage = null;
+      }
+
+      const buildSlotEl = (zone, index, entry) => {
+        const el = document.createElement("div");
+        const isSelected = selectedStorage && selectedStorage.zone === zone && selectedStorage.index === index;
+        const classes = ["storage-slot"];
+        if (zone === "toolbelt") classes.push("toolbelt-zone");
+        if (entry) classes.push("filled");
+        if (entry && entry.kind === "tool") classes.push("is-tool");
+        if (isSelected) classes.push("selected");
+        el.className = classes.join(" ");
+
+        if (entry) {
+          el.draggable = true;
+          if (entry.kind === "tool") {
+            const def = TOOLBELT_ITEMS[entry.id] || entry;
+            const count = entry.count || 1;
+            el.innerHTML = `${TOOLBELT_SVGS[entry.id] || ""}<span class="toolbelt-count">${count}</span>
+              <div class="bag-tooltip">
+                <div class="bag-tooltip-name">${def.name}</div>
+                <div class="bag-tooltip-val">Stack: ${count}/${def.maxStack || 3}</div>
+                <div class="bag-tooltip-sub toolbelt-tooltip-desc">${def.desc || ""}</div>
+              </div>`;
+          } else {
+            const rarityLvl = entry.rarity || 1;
+            const rarityInfo = (RARITY_INFO && RARITY_INFO[rarityLvl]) || { name: "Common" };
+            el.innerHTML = `${ITEM_SVGS[entry.id] || ""}
+              <div class="bag-tooltip">
+                <div class="bag-tooltip-name">${entry.name}</div>
+                <div class="bag-tooltip-rarity rarity-${rarityLvl}">Rarity ${rarityLvl} · ${rarityInfo.name}</div>
+                <div class="bag-tooltip-val">Value: ${money(entry.value)}</div>
+                <div class="bag-tooltip-sub">${entry.kind === "cash" ? "Clean Cash" : "Hot Loot"}</div>
+              </div>`;
+          }
+
+          el.addEventListener("dragstart", (e) => {
+            dragSourceStorage = { zone, index };
+            selectedStorage = { zone, index };
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", `${zone}:${index}`);
+            }
+          });
+          el.addEventListener("dragend", () => {
+            dragSourceStorage = null;
+            el.classList.remove("drag-over");
+          });
+        }
+
+        el.addEventListener("dragover", (e) => {
+          if (!dragSourceStorage) return;
+          e.preventDefault();
+          el.classList.add("drag-over");
+        });
+        el.addEventListener("dragleave", () => {
+          el.classList.remove("drag-over");
+        });
+        el.addEventListener("drop", (e) => {
+          e.preventDefault();
+          el.classList.remove("drag-over");
+          if (!dragSourceStorage) return;
+          const from = dragSourceStorage;
+          dragSourceStorage = null;
+          selectedStorage = null;
+          if (callbacks.onTransferStorage) {
+            callbacks.onTransferStorage(from, { zone, index });
+          }
+        });
+
+        el.addEventListener("click", () => {
+          if (!selectedStorage) {
+            if (entry) {
+              selectedStorage = { zone, index };
+              refreshSafe(save);
+            }
+            return;
+          }
+          if (selectedStorage.zone === zone && selectedStorage.index === index) {
+            selectedStorage = null;
+            refreshSafe(save);
+            return;
+          }
+          const from = selectedStorage;
+          selectedStorage = null;
+          if (callbacks.onTransferStorage) {
+            callbacks.onTransferStorage(from, { zone, index });
+          }
+        });
+
+        el.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          if (!entry || !callbacks.onTransferStorage) return;
+          selectedStorage = null;
+          if (zone === "safe") {
+            if (entry.kind === "tool") {
+              const targetZone = window.TF.config.canAddToolBeltItem(tbArr, tbMax, entry.id) ? "toolbelt" : "bag";
+              callbacks.onTransferStorage({ zone, index }, { zone: targetZone });
+            } else {
+              callbacks.onTransferStorage({ zone, index }, { zone: "bag" });
+            }
+          } else {
+            callbacks.onTransferStorage({ zone, index }, { zone: "safe" });
+          }
+        });
+
+        return el;
+      };
+
+      els.safeGrid.innerHTML = "";
+      for (let i = 0; i < safeMax; i++) {
+        els.safeGrid.appendChild(buildSlotEl("safe", i, safeArr[i] || null));
+      }
+
+      els.safeToolBeltGrid.innerHTML = "";
+      for (let i = 0; i < tbMax; i++) {
+        const s = tbArr[i];
+        const entry = s ? { kind: "tool", id: s.id, count: s.count } : null;
+        els.safeToolBeltGrid.appendChild(buildSlotEl("toolbelt", i, entry));
+      }
+
+      els.safeBagGrid.innerHTML = "";
+      for (let i = 0; i < bagMax; i++) {
+        els.safeBagGrid.appendChild(buildSlotEl("bag", i, bagArr[i] || null));
+      }
+
+      // Update quick-transfer bar
+      if (selectedStorage) {
+        const sel = readNormalized(selectedStorage.zone, selectedStorage.index);
+        const selDef = sel && sel.kind === "tool" ? TOOLBELT_ITEMS[sel.id] : sel;
+        const label = selDef ? selDef.name : "Item";
+        const countTag = sel && sel.kind === "tool" ? ` (×${sel.count})` : "";
+        els.safeTransferHint.textContent = `Selected: ${label}${countTag} — pick a destination slot or click below.`;
+        els.btnMoveToSafe.disabled = selectedStorage.zone === "safe";
+        els.btnMoveToBelt.disabled = selectedStorage.zone === "toolbelt" || !sel || sel.kind !== "tool";
+        els.btnMoveToBag.disabled = selectedStorage.zone === "bag";
+      } else {
+        els.safeTransferHint.textContent = "Drag & drop, click to select, or right-click to quick-move.";
+        els.btnMoveToSafe.disabled = true;
+        els.btnMoveToBelt.disabled = true;
+        els.btnMoveToBag.disabled = true;
       }
     }
 
@@ -524,10 +1048,30 @@
         UPGRADES,
         TOOLBELT_ITEMS,
         TOOLBELT_SHOP_ORDER,
+        HIDEOUT_ITEMS,
+        HIDEOUT_SHOP_ORDER,
+        HIDEOUT_SHELTER_LEVELS,
+        HIDEOUT_PATH_STYLES,
+        HIDEOUT_PATH_ORDER,
+        HIDEOUT_PATH_LIGHTS_DEF,
+        HIDEOUT_GRASS_LEVELS,
+        HIDEOUT_SHED_DEF,
+        SHED_UPGRADES,
+        sanitizeHideoutUpgrades,
         upgradeCost,
         maxToolBeltSlots,
         canAddToolBeltItem
       } = window.TF.config;
+      const hu = sanitizeHideoutUpgrades(save.hideoutUpgrades);
+      const hasRv = hu.shelterLevel >= 1;
+      if (els.hideoutTerminalEyebrow) {
+        els.hideoutTerminalEyebrow.textContent =
+          hu.shelterLevel >= 2
+            ? "COACH COMMAND TERMINAL · SAFEHOUSE"
+            : hasRv
+            ? "RV COMPUTER · SAFEHOUSE"
+            : "CAMP LAPTOP · SAFEHOUSE";
+      }
       els.hideoutBank.textContent = money(save.bank);
       els.hideoutSeedInput.value = save.lastSeed || "48219";
       els.upgradeGrid.innerHTML = "";
@@ -535,8 +1079,9 @@
       for (const def of UPGRADES) {
         const lvl = save.upgrades[def.id] || 0;
         const maxed = lvl >= def.maxLevel;
+        const lockedByTent = def.id === "safe" && !hasRv;
         const cost = maxed ? 0 : upgradeCost(def, lvl);
-        const canAfford = !maxed && save.bank >= cost;
+        const canAfford = !maxed && !lockedByTent && save.bank >= cost;
 
         const card = document.createElement("div");
         card.className = "upgrade-card";
@@ -546,19 +1091,23 @@
           pipsHtml += `<span class="pip${i < lvl ? " filled" : ""}"></span>`;
         }
 
+        const descText = lockedByTent
+          ? `${def.desc} (Unlock Hideout RV in the Hideout tab first.)`
+          : def.desc;
+
         card.innerHTML = `
           <div class="upgrade-top">
             <span class="upgrade-name">${def.name}</span>
             <span class="upgrade-lvl">LV ${lvl}/${def.maxLevel}</span>
           </div>
           <div class="upgrade-pips">${pipsHtml}</div>
-          <div class="upgrade-desc">${def.desc}</div>
+          <div class="upgrade-desc">${descText}</div>
         `;
 
         const btn = document.createElement("button");
-        btn.className = `btn ${maxed ? "secondary" : canAfford ? "primary" : "secondary"} small`;
-        btn.disabled = maxed || !canAfford;
-        btn.textContent = maxed ? "MAXED" : `Buy · ${money(cost)}`;
+        btn.className = `btn ${maxed || lockedByTent ? "secondary" : canAfford ? "primary" : "secondary"} small`;
+        btn.disabled = maxed || lockedByTent || !canAfford;
+        btn.textContent = maxed ? "MAXED" : lockedByTent ? "Requires RV" : `Buy · ${money(cost)}`;
         btn.addEventListener("click", () => callbacks.onBuyUpgrade(def.id));
         card.appendChild(btn);
 
@@ -636,6 +1185,325 @@
 
         els.shopGrid.appendChild(card);
       }
+
+      // Render Hideout tab: property upgrades (shelter, grass, pathway) + placeable yard items
+      if (els.hideoutPropertyGrid) {
+        els.hideoutPropertyGrid.innerHTML = "";
+
+        // 1. Shelter upgrade card (Camp Tent -> Hideout RV)
+        const shelterMax = HIDEOUT_SHELTER_LEVELS.length - 1;
+        const shelterCur = HIDEOUT_SHELTER_LEVELS[hu.shelterLevel] || HIDEOUT_SHELTER_LEVELS[0];
+        const shelterNext = hu.shelterLevel < shelterMax ? HIDEOUT_SHELTER_LEVELS[hu.shelterLevel + 1] : null;
+        const shelterCanAfford = shelterNext ? save.bank >= shelterNext.cost : false;
+        const shelterCard = document.createElement("div");
+        shelterCard.className = "shop-card";
+        let shelterPips = "";
+        for (let i = 0; i < shelterMax; i++) {
+          shelterPips += `<span class="pip${i < hu.shelterLevel ? " filled" : ""}"></span>`;
+        }
+        shelterCard.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${hu.shelterLevel >= 2 ? HIDEOUT_ITEM_SVGS.shelter_luxury_rv : hasRv ? HIDEOUT_ITEM_SVGS.shelter_rv : HIDEOUT_ITEM_SVGS.shelter_tent}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">Shelter · ${shelterCur.name}</div>
+            </div>
+            <span class="upgrade-lvl">LV ${hu.shelterLevel}/${shelterMax}</span>
+          </div>
+          <div class="upgrade-pips">${shelterPips}</div>
+          <div class="upgrade-desc">${shelterNext ? `Next: ${shelterNext.name} — ${shelterNext.desc}` : shelterCur.desc}</div>
+        `;
+        const shelterBtn = document.createElement("button");
+        shelterBtn.className = `btn ${shelterNext && shelterCanAfford ? "primary" : "secondary"} small`;
+        shelterBtn.disabled = !shelterNext || !shelterCanAfford;
+        shelterBtn.textContent = shelterNext ? `Upgrade · ${money(shelterNext.cost)}` : "MAXED";
+        shelterBtn.addEventListener("click", () => {
+          if (callbacks.onUpgradeShelter) callbacks.onUpgradeShelter();
+        });
+        shelterCard.appendChild(shelterBtn);
+        els.hideoutPropertyGrid.appendChild(shelterCard);
+
+        // 2. Yard grass upgrade card (Patchy -> Filled-In -> Lush)
+        const grassMax = HIDEOUT_GRASS_LEVELS.length - 1;
+        const grassCur = HIDEOUT_GRASS_LEVELS[hu.grassLevel] || HIDEOUT_GRASS_LEVELS[0];
+        const grassNext = hu.grassLevel < grassMax ? HIDEOUT_GRASS_LEVELS[hu.grassLevel + 1] : null;
+        const grassCanAfford = grassNext ? save.bank >= grassNext.cost : false;
+        const grassCard = document.createElement("div");
+        grassCard.className = "shop-card";
+        let grassPips = "";
+        for (let i = 0; i < grassMax; i++) {
+          grassPips += `<span class="pip${i < hu.grassLevel ? " filled" : ""}"></span>`;
+        }
+        grassCard.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${HIDEOUT_ITEM_SVGS.grass}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">Lawn · ${grassCur.name}</div>
+            </div>
+            <span class="upgrade-lvl">LV ${hu.grassLevel}/${grassMax}</span>
+          </div>
+          <div class="upgrade-pips">${grassPips}</div>
+          <div class="upgrade-desc">${grassNext ? `Next: ${grassNext.name} — ${grassNext.desc}` : grassCur.desc}</div>
+        `;
+        const grassBtn = document.createElement("button");
+        grassBtn.className = `btn ${grassNext && grassCanAfford ? "primary" : "secondary"} small`;
+        grassBtn.disabled = !grassNext || !grassCanAfford;
+        grassBtn.textContent = grassNext ? `Upgrade · ${money(grassNext.cost)}` : "MAXED";
+        grassBtn.addEventListener("click", () => {
+          if (callbacks.onUpgradeGrass) callbacks.onUpgradeGrass();
+        });
+        grassCard.appendChild(grassBtn);
+        els.hideoutPropertyGrid.appendChild(grassCard);
+
+        // 3. Pathway style card (full width with Dirt / Stone / Paved options)
+        const activePathDef = HIDEOUT_PATH_STYLES[hu.pathStyle] || HIDEOUT_PATH_STYLES.dirt;
+        const pathCard = document.createElement("div");
+        pathCard.className = "shop-card wide";
+        pathCard.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${HIDEOUT_ITEM_SVGS.path}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">Pathway Style</div>
+            </div>
+            <span class="shop-card-stack placed">Active: ${activePathDef.name}</span>
+          </div>
+          <div class="upgrade-desc">Unlock Stone or Paved walkways, then switch between any unlocked style anytime for free.</div>
+        `;
+        const pathRow = document.createElement("div");
+        pathRow.className = "path-style-row";
+        for (const styleId of HIDEOUT_PATH_ORDER) {
+          const sDef = HIDEOUT_PATH_STYLES[styleId];
+          if (!sDef) continue;
+          const unlocked = hu.pathUnlocked.includes(styleId);
+          const isActive = hu.pathStyle === styleId;
+          const canAfford = save.bank >= sDef.cost;
+
+          const opt = document.createElement("div");
+          opt.className = `path-style-option${isActive ? " active" : ""}`;
+          opt.innerHTML = `
+            <div>
+              <div class="path-style-head">
+                <span class="path-style-name">${sDef.name}</span>
+                <span class="path-style-swatch ${styleId}"></span>
+              </div>
+              <div class="path-style-desc">${sDef.desc}</div>
+            </div>
+          `;
+          const pBtn = document.createElement("button");
+          pBtn.type = "button";
+          if (isActive) {
+            pBtn.className = "btn secondary small path-style-btn active";
+            pBtn.disabled = true;
+            pBtn.textContent = "Active";
+          } else if (unlocked) {
+            pBtn.className = "btn secondary small path-style-btn";
+            pBtn.textContent = "Use";
+            pBtn.addEventListener("click", () => {
+              if (callbacks.onSelectPathStyle) callbacks.onSelectPathStyle(styleId);
+            });
+          } else {
+            pBtn.className = `btn ${canAfford ? "primary" : "secondary"} small path-style-btn`;
+            pBtn.disabled = !canAfford;
+            pBtn.textContent = `Buy · ${money(sDef.cost)}`;
+            pBtn.addEventListener("click", () => {
+              if (callbacks.onBuyPathStyle) callbacks.onBuyPathStyle(styleId);
+            });
+          }
+          opt.appendChild(pBtn);
+          pathRow.appendChild(opt);
+        }
+        pathCard.appendChild(pathRow);
+        els.hideoutPropertyGrid.appendChild(pathCard);
+
+        // 3b. Pathway Lights card (1-col, pairs with Hideout Shed)
+        const hasPathLights = Boolean(hu.pathLights);
+        const lightsCanAfford = !hasPathLights && save.bank >= HIDEOUT_PATH_LIGHTS_DEF.cost;
+        const lightsCard = document.createElement("div");
+        lightsCard.className = "shop-card";
+        lightsCard.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${HIDEOUT_ITEM_SVGS.path_lights}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">${HIDEOUT_PATH_LIGHTS_DEF.name}</div>
+            </div>
+            <span class="${hasPathLights ? "shop-card-stack placed" : "shop-card-stack"}">${hasPathLights ? "Installed" : "Not Owned"}</span>
+          </div>
+          <div class="upgrade-desc">${HIDEOUT_PATH_LIGHTS_DEF.desc}</div>
+        `;
+        const lightsBtn = document.createElement("button");
+        lightsBtn.className = `btn ${hasPathLights ? "secondary" : lightsCanAfford ? "primary" : "secondary"} small`;
+        lightsBtn.disabled = hasPathLights || !lightsCanAfford;
+        lightsBtn.textContent = hasPathLights ? "INSTALLED" : `Buy · ${money(HIDEOUT_PATH_LIGHTS_DEF.cost)}`;
+        lightsBtn.addEventListener("click", () => {
+          if (callbacks.onBuyPathLights) callbacks.onBuyPathLights();
+        });
+        lightsCard.appendChild(lightsBtn);
+        els.hideoutPropertyGrid.appendChild(lightsCard);
+
+        // 4. Hideout Shed card (1-col next to Pathway Lights; unlocks Shed tab, metal upgrade & repositioning)
+        const shed = hu.shed || { owned: false, placed: false, x: 0, y: 0, upgrades: {} };
+        const shedIsMetal = Boolean(shed.upgrades && shed.upgrades.metal);
+        const shedMetalDef = SHED_UPGRADES.find((u) => u.id === "metal");
+        const shedBadgeText = !shed.owned ? "Not Owned" : shed.placed ? "Placed" : "In Storage";
+        const shedBadgeClass = shed.placed ? "shop-card-stack placed" : "shop-card-stack";
+        const shedCanAfford = save.bank >= HIDEOUT_SHED_DEF.cost;
+        const shedTitle = !shed.owned
+          ? HIDEOUT_SHED_DEF.name
+          : shedIsMetal
+          ? "Hideout Shed · Metal"
+          : "Hideout Shed · Wood";
+        const shedCard = document.createElement("div");
+        shedCard.className = "shop-card";
+        shedCard.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${shedIsMetal ? HIDEOUT_ITEM_SVGS.shed_metal : HIDEOUT_ITEM_SVGS.shed}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">${shedTitle}</div>
+            </div>
+            <span class="${shedBadgeClass}">${shedBadgeText}</span>
+          </div>
+          <div class="upgrade-desc">${shedIsMetal ? "Reinforced corrugated steel shed with epoxy workshop flooring, diamond-plate thresholds, and corner LED sconces." : HIDEOUT_SHED_DEF.desc}</div>
+        `;
+        if (!shed.owned) {
+          const shedBtn = document.createElement("button");
+          shedBtn.className = `btn ${shedCanAfford ? "primary" : "secondary"} small`;
+          shedBtn.disabled = !shedCanAfford;
+          shedBtn.textContent = `Buy · ${money(HIDEOUT_SHED_DEF.cost)}`;
+          shedBtn.addEventListener("click", () => {
+            if (callbacks.onBuyShed) callbacks.onBuyShed();
+          });
+          shedCard.appendChild(shedBtn);
+        } else {
+          const shedActions = document.createElement("div");
+          shedActions.className = "shop-card-actions";
+          if (!shedIsMetal && shedMetalDef) {
+            const canAffordMetal = save.bank >= shedMetalDef.cost;
+            const metalBtn = document.createElement("button");
+            metalBtn.className = `btn ${canAffordMetal ? "primary" : "secondary"} small`;
+            metalBtn.disabled = !canAffordMetal;
+            metalBtn.textContent = `Upgrade to Metal · ${money(shedMetalDef.cost)}`;
+            metalBtn.addEventListener("click", () => {
+              if (callbacks.onBuyShedUpgrade) callbacks.onBuyShedUpgrade("metal");
+            });
+            shedActions.appendChild(metalBtn);
+          }
+          const repoBtn = document.createElement("button");
+          repoBtn.className = `btn ${!shed.placed ? "primary" : "secondary"} small`;
+          repoBtn.textContent = !shed.placed ? "Place Shed" : "Reposition";
+          repoBtn.addEventListener("click", () => {
+            if (callbacks.onRepositionShed) callbacks.onRepositionShed();
+          });
+          shedActions.appendChild(repoBtn);
+          shedCard.appendChild(shedActions);
+        }
+        els.hideoutPropertyGrid.appendChild(shedCard);
+      }
+
+      // Toggle Shed tab visibility and render Shed upgrades
+      const shedState = hu.shed || { owned: false, placed: false, x: 0, y: 0, upgrades: {} };
+      const shedStateMetal = Boolean(shedState.upgrades && shedState.upgrades.metal);
+      if (els.tabShed) {
+        els.tabShed.classList.toggle("hidden", !shedState.owned);
+        if (!shedState.owned && activeTerminalTab === "shed") {
+          setTerminalTab("upgrades");
+        }
+      }
+      if (els.shedStatusSub) {
+        els.shedStatusSub.textContent = shedState.placed
+          ? shedStateMetal
+            ? "Reinforced metal shed with doors on all 4 sides · Placed in your yard."
+            : "Square wooden shed with doors on all 4 sides · Placed in your yard."
+          : shedStateMetal
+          ? "Reinforced metal shed purchased — place it in your yard to walk inside."
+          : "Shed is purchased — place it in your yard to walk inside.";
+      }
+      if (els.btnRepositionShedFromTab) {
+        els.btnRepositionShedFromTab.textContent = shedState.placed ? "Reposition Shed" : "Place Shed";
+      }
+      if (els.shedUpgradeGrid) {
+        els.shedUpgradeGrid.innerHTML = "";
+        for (const def of SHED_UPGRADES) {
+          const installed = Boolean(shedState.upgrades && shedState.upgrades[def.id]);
+          const canAfford = !installed && save.bank >= def.cost;
+          const card = document.createElement("div");
+          card.className = "shop-card";
+          card.innerHTML = `
+            <div class="shop-card-top">
+              <div class="shop-card-icon">${HIDEOUT_ITEM_SVGS[`shed_${def.id}`] || HIDEOUT_ITEM_SVGS.shed}</div>
+              <div class="shop-card-meta">
+                <div class="upgrade-name">${def.name}</div>
+              </div>
+              <span class="${installed ? "shop-card-stack placed" : "shop-card-stack"}">${installed ? "Installed" : "Not Owned"}</span>
+            </div>
+            <div class="upgrade-desc">${def.desc}</div>
+          `;
+          const btn = document.createElement("button");
+          btn.className = `btn ${installed ? "secondary" : canAfford ? "primary" : "secondary"} small`;
+          btn.disabled = installed || !canAfford;
+          btn.textContent = installed ? "INSTALLED" : `Buy · ${money(def.cost)}`;
+          btn.addEventListener("click", () => {
+            if (callbacks.onBuyShedUpgrade) callbacks.onBuyShedUpgrade(def.id);
+          });
+          card.appendChild(btn);
+          els.shedUpgradeGrid.appendChild(card);
+        }
+      }
+
+      const ownedHideout = Array.isArray(save.hideoutItems) ? save.hideoutItems : [];
+      els.hideoutShopGrid.innerHTML = "";
+      for (const itemId of HIDEOUT_SHOP_ORDER) {
+        const def = HIDEOUT_ITEMS[itemId];
+        if (!def) continue;
+        const matching = ownedHideout.filter((it) => it.id === itemId);
+        const totalOwned = matching.length;
+        const placedCount = matching.filter((it) => it.placed).length;
+        const storedCount = totalOwned - placedCount;
+        const canAfford = save.bank >= def.cost;
+        const badgeText =
+          totalOwned === 0
+            ? "Owned 0"
+            : storedCount > 0
+            ? `Placed ${placedCount} · Stored ${storedCount}`
+            : `Placed ${placedCount}`;
+        const badgeClass = placedCount > 0 ? "shop-card-stack placed" : "shop-card-stack";
+
+        const card = document.createElement("div");
+        card.className = "shop-card";
+        card.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${HIDEOUT_ITEM_SVGS[def.id] || ""}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">${def.name}</div>
+            </div>
+            <span class="${badgeClass}">${badgeText}</span>
+          </div>
+          <div class="upgrade-desc">${def.desc}</div>
+        `;
+
+        const actions = document.createElement("div");
+        actions.className = "shop-card-actions";
+
+        const buyBtn = document.createElement("button");
+        buyBtn.className = `btn ${canAfford ? "primary" : "secondary"} small`;
+        buyBtn.disabled = !canAfford;
+        buyBtn.textContent = `Buy · ${money(def.cost)}`;
+        buyBtn.addEventListener("click", () => {
+          if (callbacks.onBuyHideoutItem) callbacks.onBuyHideoutItem(itemId);
+        });
+        actions.appendChild(buyBtn);
+
+        if (storedCount > 0) {
+          const placeBtn = document.createElement("button");
+          placeBtn.className = "btn primary small";
+          placeBtn.textContent = `Place (${storedCount})`;
+          placeBtn.addEventListener("click", () => {
+            if (callbacks.onPlaceHideoutItem) callbacks.onPlaceHideoutItem(itemId);
+          });
+          actions.appendChild(placeBtn);
+        }
+
+        card.appendChild(actions);
+        els.hideoutShopGrid.appendChild(card);
+      }
     }
 
     function showResult(result) {
@@ -646,14 +1514,14 @@
         els.resultSub.textContent = result.isDebug
           ? `Debug City (#${result.seed}) · Extracted in ${result.durationSec}s (bankroll unchanged).`
           : result.hotLeftUnfenced > 0
-          ? `Seed #${result.seed} · Extracted in ${result.durationSec}s. ${result.hotLeftUnfenced} unfenced hot item(s) took a 45% cut.`
+          ? `Seed #${result.seed} · Extracted in ${result.durationSec}s. ${result.hotLeftUnfenced} unfenced hot item(s) kept in your bag.`
           : `Seed #${result.seed} · Extracted in ${result.durationSec}s with peak Heat ${result.peakHeat}.`;
 
         const rows = [
           ["Fenced Hot Loot", money(result.fencedCash)],
           ["Fence Bonus Earned", `+${money(result.fenceBonusEarned)}`],
           ["Clean Cash (Registers/ATMs/Bags)", money(result.cleanCash)],
-          ["Unfenced Hot Loot (55% rate)", money(result.rawHotPayout)]
+          ["Unfenced Hot Loot (Kept in Bag)", `${result.hotLeftUnfenced} item${result.hotLeftUnfenced === 1 ? "" : "s"} (${money(result.rawHotValue)})`]
         ];
         rows.forEach(([k, v]) => {
           const d = document.createElement("div");
@@ -697,8 +1565,17 @@
       }
       els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
       renderToolBeltGrid(p);
+      renderBagGrid(p, bp);
 
       if (bp.isHideout) {
+        if (els.hudHideoutSub) {
+          els.hudHideoutSub.textContent =
+            bp.shelterType === "luxury_rv"
+              ? "Walk into Luxury Coach for Terminal & Safe · Exit North to Rob"
+              : bp.shelterType === "tent"
+              ? "Walk into Tent for Laptop · Exit North to Rob"
+              : "Walk into RV for Computer & Safe · Exit North to Rob";
+        }
         const nextSeed = activeSeed || bp.seed;
         els.hudSeedTag.textContent = `HIDEOUT · NEXT SEED #${nextSeed}`;
         if (state.prompt) {
@@ -719,7 +1596,6 @@
 
       els.hudRunLoot.textContent = money(runTotal);
       els.hudBagInfo.textContent = `Hot ${money(totals.hotAtFence)} · Fenced ${money(p.fencedCash)}`;
-      renderBagGrid(p, bp);
 
       els.hudHeatLabel.textContent =
         state.heatLevel === 0
@@ -771,10 +1647,14 @@
       showScreen,
       refreshTitle,
       refreshHideout,
+      refreshSafe,
       showResult,
       updateHUD,
       setBlueprintModal,
-      setComputerModal
+      setComputerModal,
+      setSafeModal,
+      setClosetModal,
+      refreshCloset
     };
   }
 

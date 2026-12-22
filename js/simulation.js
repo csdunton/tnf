@@ -186,11 +186,13 @@
 
   // --- Simulation ---
   function computePlayerStats(upgrades) {
-    const { TUNING, maxToolBeltSlots } = window.TF.config;
+    const { TUNING, maxToolBeltSlots, safeGridSize, maxSafeSlots } = window.TF.config;
     const u = upgrades || {};
     return {
       bagSlots: TUNING.baseBagSlots + (u.bag || 0) * 2,
       toolBeltSlots: maxToolBeltSlots(u),
+      safeGridSize: safeGridSize(u),
+      safeSlots: maxSafeSlots(u),
       lootSpeedMult: 1 + (u.lockpick || 0) * 0.16,
       moveSpeed: 185 + (u.shoes || 0) * 14,
       sprintMult: 1.56 + (u.shoes || 0) * 0.04,
@@ -336,7 +338,9 @@
       sirenPhase: Math.random() * Math.PI * 2,
       scanPhase: Math.random() * Math.PI * 2,
       scanSpeed: 1.55 + Math.random() * 0.45,
-      scanAmp: 0.48
+      scanAmp: 0.48,
+      walkPhase: Math.random() * Math.PI * 2,
+      strideAmp: 0
     };
   }
 
@@ -368,7 +372,7 @@
         smokes: stats.smokeCharges,
         toolBelt: window.TF.config.sanitizeToolBelt(save.toolBelt, stats.toolBeltSlots),
         toolBeltDirty: false,
-        bag: [], // [{ id, name, kind, category, value }]
+        bag: window.TF.config.sanitizeBag(save.bag, stats.bagSlots), // [{ id, name, kind, category, value }] or tool entries
         fencedCash: 0,
         cashCollected: 0,
         fenceBonusEarned: 0,
@@ -378,6 +382,9 @@
         aimTimer: 0,
         gunCooldown: 0,
         stepTimer: 0,
+        walkPhase: 0,
+        strideAmp: 0,
+        appearance: window.TF.config.cloneAppearance(save.appearance),
         stats
       }
     ];
@@ -423,7 +430,9 @@
       scaredTimer: 0,
       calling: false,
       callProgress: 0,
-      callCooldown: 0
+      callCooldown: 0,
+      walkPhase: 0,
+      strideAmp: 0
     }));
 
     const lockedDoors = (blueprint.lockedDoors || []).map((ld) => {
@@ -493,6 +502,17 @@
       roomRevealAlpha: preRevealRooms
         ? Object.fromEntries((blueprint.rooms || []).map((r) => [r.id, 1]))
         : {},
+      hideoutItems: blueprint.isHideout
+        ? window.TF.config.cloneHideoutItems(save.hideoutItems).map((it) => ({
+            ...it,
+            hitFlash: 0,
+            wobble: 0,
+            hitCount: 0
+          }))
+        : [],
+      placement: null,
+      hideoutItemsDirty: false,
+      shedPlacementResult: null,
       smokeClouds: [],
       noiseRings: [],
       tracers: [],
@@ -1286,7 +1306,7 @@
     return false;
   }
 
-  function disableSecurityPanel(state, panel) {
+  function disableSecurityPanel(state, panel, unlockDoors = false) {
     panel.disabled = true;
     const bp = state.blueprint;
     const lot = (bp.lots || []).find((l) => l.id === panel.lotId);
@@ -1307,7 +1327,30 @@
         }
       }
     }
-    addPopup(state, panel.x, panel.y - 14, "SECURITY DISABLED!", "#34d399");
+    if (unlockDoors) {
+      let unlockedCount = 0;
+      for (const door of state.lockedDoors || []) {
+        if (!door.locked || door.lotId !== panel.lotId) continue;
+        const dcx = door.x + door.w / 2;
+        const dcy = door.y + door.h / 2;
+        if (panelCoversPoint(panel, lot, dcx, dcy)) {
+          door.locked = false;
+          unlockedCount += 1;
+        }
+      }
+      addPopup(
+        state,
+        panel.x,
+        panel.y - 14,
+        unlockedCount > 0 ? "ZAPPED! DOORS OPENED!" : "ZAPPED! SECURITY OFF!",
+        "#22d3ee"
+      );
+      if (unlockedCount > 0) {
+        state.events.push({ type: "unlock" });
+      }
+    } else {
+      addPopup(state, panel.x, panel.y - 14, "SECURITY DISABLED!", "#34d399");
+    }
     state.events.push({ type: "panel_disable" });
   }
 
@@ -1350,7 +1393,7 @@
     for (const item of player.bag) {
       if (item.kind === "cash") {
         cash += item.value;
-      } else {
+      } else if (item.kind === "hot") {
         hotRaw += item.value;
         hotCount++;
         const demandMult = item.category === blueprint.hotCategory ? 1 + window.TF.config.TUNING.hotCategoryBonus : 1;
@@ -1499,8 +1542,204 @@
     }
   }
 
+  function circleIntersectsRect(cx, cy, cr, r) {
+    const closestX = clamp(cx, r.x, r.x + r.w);
+    const closestY = clamp(cy, r.y, r.y + r.h);
+    const dx = cx - closestX;
+    const dy = cy - closestY;
+    return dx * dx + dy * dy < cr * cr;
+  }
+
+  function padRect(r, pad) {
+    return { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
+  }
+
+  function rectIntersectsRect(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function isValidShedPlacement(state, cx, cy) {
+    const bp = state && state.blueprint;
+    const { HIDEOUT_ITEMS, HIDEOUT_SHED_DEF } = window.TF.config;
+    if (!bp || !bp.isHideout || !bp.yardRect || !HIDEOUT_SHED_DEF) return false;
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
+
+    const size = HIDEOUT_SHED_DEF.size || 200;
+    const half = size / 2;
+    const inset = 28;
+    const yRect = bp.yardRect;
+    if (
+      cx < yRect.x + half + inset ||
+      cx > yRect.x + yRect.w - half - inset ||
+      cy < yRect.y + half + inset ||
+      cy > yRect.y + yRect.h - half - inset
+    ) {
+      return false;
+    }
+
+    const shedRect = { x: cx - half, y: cy - half, w: size, h: size };
+
+    const shelterLot = (bp.lots || []).find((l) => l.type === "hideout_rv" || l.type === "hideout_tent");
+    if (shelterLot && shelterLot.buildingRect && rectIntersectsRect(shedRect, padRect(shelterLot.buildingRect, 18))) {
+      return false;
+    }
+    if (rectIntersectsRect(shedRect, { x: 492, y: 534, w: 72, h: 56 })) {
+      return false;
+    }
+    if (bp.leaveZone && rectIntersectsRect(shedRect, padRect(bp.leaveZone, 16))) {
+      return false;
+    }
+
+    for (const it of state.hideoutItems || []) {
+      if (!it.placed) continue;
+      const def = HIDEOUT_ITEMS[it.id];
+      const r = (def && def.radius) || 16;
+      if (circleIntersectsRect(it.x, it.y, r + 8, shedRect)) return false;
+    }
+
+    const p = state.players && state.players[0];
+    if (p && circleIntersectsRect(p.x, p.y, p.radius + 4, shedRect)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function startShedPlacement(state, origPos) {
+    const { HIDEOUT_SHED_DEF } = window.TF.config;
+    if (!state || !state.blueprint || !state.blueprint.isHideout || !HIDEOUT_SHED_DEF) {
+      return false;
+    }
+    const p = state.players && state.players[0];
+    const startX = origPos ? origPos.x : p ? p.x + Math.cos(p.angle) * 140 : 240;
+    const startY = origPos ? origPos.y : p ? p.y + Math.sin(p.angle) * 140 : 320;
+    state.shedPlacementResult = null;
+    state.placement = {
+      kind: "shed",
+      x: startX,
+      y: startY,
+      size: HIDEOUT_SHED_DEF.size || 200,
+      valid: isValidShedPlacement(state, startX, startY),
+      origPos: origPos ? { x: origPos.x, y: origPos.y } : null
+    };
+    return true;
+  }
+
+  function isValidHideoutPlacement(state, itemId, x, y, ignoreUid) {
+    const bp = state && state.blueprint;
+    const { HIDEOUT_ITEMS } = window.TF.config;
+    const def = HIDEOUT_ITEMS && HIDEOUT_ITEMS[itemId];
+    if (!bp || !bp.isHideout || !bp.yardRect || !def) return false;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+
+    const r = def.radius || 16;
+    const yRect = bp.yardRect;
+    const inset = r + 12;
+    if (
+      x < yRect.x + inset ||
+      x > yRect.x + yRect.w - inset ||
+      y < yRect.y + inset ||
+      y > yRect.y + yRect.h - inset
+    ) {
+      return false;
+    }
+
+    const shelterLot = (bp.lots || []).find((l) => l.type === "hideout_rv" || l.type === "hideout_tent");
+    if (shelterLot && shelterLot.buildingRect && circleIntersectsRect(x, y, r + 8, shelterLot.buildingRect)) {
+      return false;
+    }
+    const shedLot = (bp.lots || []).find((l) => l.type === "hideout_shed");
+    if (shedLot && shedLot.buildingRect && circleIntersectsRect(x, y, r + 8, shedLot.buildingRect)) {
+      return false;
+    }
+    // Shelter North doorway apron so player can never block the entrance
+    if (circleIntersectsRect(x, y, r, { x: 492, y: 534, w: 72, h: 56 })) {
+      return false;
+    }
+    if (bp.leaveZone && circleIntersectsRect(x, y, r + 8, bp.leaveZone)) {
+      return false;
+    }
+
+    for (const other of state.hideoutItems || []) {
+      if (!other.placed || (ignoreUid && other.uid === ignoreUid)) continue;
+      const otherDef = HIDEOUT_ITEMS[other.id];
+      const minGap = r + ((otherDef && otherDef.radius) || 16) + 10;
+      if (dist(x, y, other.x, other.y) < minGap) return false;
+    }
+
+    const p = state.players && state.players[0];
+    if (p && dist(p.x, p.y, x, y) < p.radius + r + 2) {
+      return false;
+    }
+
+    return true;
+  }
+
+  function startHideoutPlacement(state, targetUidOrId, origPos) {
+    const { HIDEOUT_ITEMS, createHideoutItemUid } = window.TF.config;
+    if (!state || !state.blueprint || !state.blueprint.isHideout) {
+      return false;
+    }
+    if (!Array.isArray(state.hideoutItems)) state.hideoutItems = [];
+    let item = state.hideoutItems.find((it) => it.uid === targetUidOrId);
+    if (!item && HIDEOUT_ITEMS[targetUidOrId]) {
+      item = state.hideoutItems.find((it) => it.id === targetUidOrId && !it.placed);
+      if (!item) {
+        item = {
+          uid: createHideoutItemUid(state.hideoutItems),
+          id: targetUidOrId,
+          placed: false,
+          x: 0,
+          y: 0,
+          hitFlash: 0,
+          wobble: 0,
+          hitCount: 0
+        };
+        state.hideoutItems.push(item);
+      }
+    }
+    if (!item || !HIDEOUT_ITEMS[item.id]) return false;
+    if (origPos) {
+      item.placed = false;
+    }
+    const p = state.players && state.players[0];
+    const startX = origPos ? origPos.x : p ? p.x + Math.cos(p.angle) * 56 : 528;
+    const startY = origPos ? origPos.y : p ? p.y + Math.sin(p.angle) * 56 : 440;
+    state.placement = {
+      uid: item.uid,
+      itemId: item.id,
+      x: startX,
+      y: startY,
+      valid: isValidHideoutPlacement(state, item.id, startX, startY, item.uid),
+      origPos: origPos ? { x: origPos.x, y: origPos.y } : null
+    };
+    return true;
+  }
+
+  function cancelHideoutPlacement(state) {
+    if (!state || !state.placement) return;
+    const pl = state.placement;
+    if (pl.kind === "shed") {
+      state.shedPlacementResult = pl.origPos
+        ? { placed: true, x: pl.origPos.x, y: pl.origPos.y }
+        : { placed: false, x: 0, y: 0 };
+      state.placement = null;
+      return;
+    }
+    if (pl.origPos) {
+      const items = state.hideoutItems || [];
+      const item = items.find((it) => it.uid === pl.uid) || items.find((it) => it.id === pl.itemId);
+      if (item) {
+        item.placed = true;
+        item.x = pl.origPos.x;
+        item.y = pl.origPos.y;
+      }
+    }
+    state.placement = null;
+  }
+
   function fireGun(state, p) {
-    const { TUNING } = window.TF.config;
+    const { TUNING, HIDEOUT_ITEMS } = window.TF.config;
     const bp = state.blueprint;
     p.gunCooldown = TUNING.gunshotCooldown;
     p.aimTimer = 0.28;
@@ -1514,10 +1753,11 @@
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
       if (w.kind === "counter" || w.kind === "water" || (w.kind === "window" && w.broken)) continue;
+      if (bp.isHideout && w.kind === "yard_fence") continue;
       const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
       if (t !== null && t < endDist) {
         endDist = t;
-        hitWindow = w.kind === "window" ? w : null;
+        hitWindow = !bp.isHideout && w.kind === "window" ? w : null;
       }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
@@ -1529,48 +1769,69 @@
       }
     }
 
-    // Check active cameras, alive civilians, and alive cops along ray
+    // Check active cameras, alive civilians, alive cops, and hideout shooting targets along ray
     let hitCam = null;
     let hitCiv = null;
     let hitCop = null;
+    let hitTarget = null;
     let bestHitT = endDist;
-    for (const cam of state.cameras) {
-      if (cam.disabled) continue;
-      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cam.x, cam.y, TUNING.cameraHitRadius);
-      if (t !== null && t < bestHitT) {
-        bestHitT = t;
-        hitCam = cam;
-        hitCiv = null;
-        hitCop = null;
+    if (bp.isHideout) {
+      for (const it of state.hideoutItems || []) {
+        if (!it.placed || it.id !== "shooting_target") continue;
+        const def = HIDEOUT_ITEMS[it.id];
+        const hitR = (def && def.hitRadius) || 19;
+        const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, it.x, it.y, hitR);
+        if (t !== null && t < bestHitT) {
+          bestHitT = t;
+          hitTarget = it;
+        }
       }
-    }
-    for (const civ of state.civilians) {
-      if (civ.dead || civ.knockoutTimer > 0) continue;
-      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, civ.x, civ.y, TUNING.civHitRadius);
-      if (t !== null && t < bestHitT) {
-        bestHitT = t;
-        hitCiv = civ;
-        hitCam = null;
-        hitCop = null;
+    } else {
+      for (const cam of state.cameras) {
+        if (cam.disabled) continue;
+        const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cam.x, cam.y, TUNING.cameraHitRadius);
+        if (t !== null && t < bestHitT) {
+          bestHitT = t;
+          hitCam = cam;
+          hitCiv = null;
+          hitCop = null;
+        }
       }
-    }
-    for (const cop of state.cops) {
-      if (cop.dead) continue;
-      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
-      if (t !== null && t < bestHitT) {
-        bestHitT = t;
-        hitCop = cop;
-        hitCiv = null;
-        hitCam = null;
+      for (const civ of state.civilians) {
+        if (civ.dead || civ.knockoutTimer > 0) continue;
+        const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, civ.x, civ.y, TUNING.civHitRadius);
+        if (t !== null && t < bestHitT) {
+          bestHitT = t;
+          hitCiv = civ;
+          hitCam = null;
+          hitCop = null;
+        }
+      }
+      for (const cop of state.cops) {
+        if (cop.dead) continue;
+        const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
+        if (t !== null && t < bestHitT) {
+          bestHitT = t;
+          hitCop = cop;
+          hitCiv = null;
+          hitCam = null;
+        }
       }
     }
 
-    const witnessed = Boolean(findWitnessOfPlayer(state, p));
+    const witnessed = bp.isHideout ? false : Boolean(findWitnessOfPlayer(state, p));
     if (witnessed) {
       state.committedCrime = true;
     }
 
-    if (hitCop) {
+    if (hitTarget) {
+      endDist = bestHitT;
+      hitTarget.hitFlash = 0.35;
+      hitTarget.wobble = 1.0;
+      hitTarget.hitCount = (hitTarget.hitCount || 0) + 1;
+      addPopup(state, hitTarget.x, hitTarget.y - 22, "DING!", "#fde68a");
+      state.events.push({ type: "target_bell" });
+    } else if (hitCop) {
       endDist = bestHitT;
       hitCop.dead = true;
       hitCop.state = "dead";
@@ -1629,17 +1890,19 @@
       y1: startY,
       x2: endX,
       y2: endY,
-      hit: !!(hitCam || hitCiv || hitCop || hitWindow),
-      hitKind: hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : hitWindow ? "window" : null,
+      hit: !!(hitTarget || hitCam || hitCiv || hitCop || hitWindow),
+      hitKind: hitTarget ? "target" : hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : hitWindow ? "window" : null,
       life: 0.14,
       maxLife: 0.14
     });
 
     // Gunfire scares surviving civilians inside the line of fire
-    intimidateCiviliansInSight(state, p, endDist + 16, 0.2);
+    if (!bp.isHideout) {
+      intimidateCiviliansInSight(state, p, endDist + 16, 0.2);
+    }
 
-    // Mild gunshot sound alert radius
-    emitNoise(state, p.x, p.y, TUNING.gunshotNoiseRadius * p.stats.noiseMult, true);
+    // Mild gunshot sound alert radius (never alerts cops in Hideout)
+    emitNoise(state, p.x, p.y, TUNING.gunshotNoiseRadius * p.stats.noiseMult, !bp.isHideout);
     state.events.push({ type: "gunshot" });
   }
 
@@ -1676,14 +1939,12 @@
       p.angle = Math.atan2(my, mx);
     }
 
-    // Aim gun (right-click or F key) -> intimidates civilians silently (disabled in Hideout)
-    if (!bp.isHideout) {
+    // Aim gun (right-click or F key) & shoot (left-click or G key); suppressed while placing hideout props
+    if (!state.placement) {
       p.aiming = !!input.aim || p.aimTimer > 0;
-      if (input.aim) {
+      if (!bp.isHideout && input.aim) {
         intimidateCiviliansInSight(state, p, TUNING.aimRange, TUNING.aimHalfAngle);
       }
-
-      // Fire gunshot (left-click or G key) -> disables cameras, mild noise
       if (input.firePressed && p.gunCooldown <= 0) {
         fireGun(state, p);
       }
@@ -1735,7 +1996,36 @@
       speed *= 0.35;
     }
 
+    const prevX = p.x;
+    const prevY = p.y;
     moveEntityWithCollisions(p, mx * speed, my * speed, dt, bp, state.lockedDoors);
+    if (bp.isHideout && state.hideoutItems && state.hideoutItems.length) {
+      const { HIDEOUT_ITEMS } = window.TF.config;
+      for (const it of state.hideoutItems) {
+        if (!it.placed) continue;
+        const def = HIDEOUT_ITEMS[it.id];
+        const minR = p.radius + ((def && def.radius) || 16) * 0.85;
+        const dx = p.x - it.x;
+        const dy = p.y - it.y;
+        const d = Math.hypot(dx, dy);
+        if (d < minR) {
+          if (d > 0.001) {
+            p.x = it.x + (dx / d) * minR;
+            p.y = it.y + (dy / d) * minR;
+          } else {
+            p.y = it.y + minR;
+          }
+        }
+      }
+    }
+    const moved = dist(p.x, p.y, prevX, prevY);
+    if (moved > 0.15) {
+      const targetAmp = p.sneaking ? 0.45 : (p.sprinting || p.dashTimer > 0) ? 1.15 : 0.85;
+      p.walkPhase += moved * (p.sneaking ? 0.17 : p.sprinting ? 0.135 : 0.155);
+      p.strideAmp += (targetAmp - p.strideAmp) * clamp(dt * 14, 0, 1);
+    } else {
+      p.strideAmp += (0 - p.strideAmp) * clamp(dt * 12, 0, 1);
+    }
 
     // Footstep noise rings when sprinting (cops ignore them while clean/scoping or in Hideout)
     if (!bp.isHideout && p.sprinting && moving) {
@@ -1748,16 +2038,135 @@
       p.stepTimer = Math.min(p.stepTimer, 0.1);
     }
 
-    // Hideout contextual interactions (RV Computer, Leave to Rob zone)
+    // Hideout contextual interactions (Placement, RV Computer, RV Safe, Leave to Rob zone, Relocate Props)
     if (bp.isHideout) {
+      const { HIDEOUT_ITEMS } = window.TF.config;
       state.prompt = null;
-      const insideRv = bp.rvInteriorRect && pointInRect(p.x, p.y, bp.rvInteriorRect);
-      const nearComputer =
-        insideRv && bp.computerPoint && dist(p.x, p.y, bp.computerPoint.x, bp.computerPoint.y) <= 64;
+
+      if (state.placement) {
+        const pl = state.placement;
+        if (pl.kind === "shed") {
+          if (Number.isFinite(input.mouseWorldX) && Number.isFinite(input.mouseWorldY)) {
+            pl.x = input.mouseWorldX;
+            pl.y = input.mouseWorldY;
+          } else {
+            pl.x = p.x + Math.cos(p.angle) * 140;
+            pl.y = p.y + Math.sin(p.angle) * 140;
+          }
+          pl.valid = isValidShedPlacement(state, pl.x, pl.y);
+          p.activeAction = null;
+          if (input.cancelPlacementPressed) {
+            cancelHideoutPlacement(state);
+            return;
+          }
+          state.prompt = pl.valid
+            ? { key: "LMB / E", text: "Place Hideout Shed · RMB/Esc Cancel" }
+            : { key: "!", text: "Place Shed in Open Yard · RMB/Esc Cancel" };
+          if ((input.placePressed || input.interactPressed) && pl.valid) {
+            const sx = Math.round(pl.x);
+            const sy = Math.round(pl.y);
+            state.shedPlacementResult = { placed: true, x: sx, y: sy };
+            state.placement = null;
+            state.events.push({ type: "place_item" });
+            addPopup(state, sx, sy - 20, "SHED PLACED!", "#34d399");
+          }
+          return;
+        }
+        const def = HIDEOUT_ITEMS[pl.itemId];
+        if (Number.isFinite(input.mouseWorldX) && Number.isFinite(input.mouseWorldY)) {
+          pl.x = input.mouseWorldX;
+          pl.y = input.mouseWorldY;
+        } else {
+          pl.x = p.x + Math.cos(p.angle) * 56;
+          pl.y = p.y + Math.sin(p.angle) * 56;
+        }
+        pl.valid = isValidHideoutPlacement(state, pl.itemId, pl.x, pl.y, pl.uid);
+        p.activeAction = null;
+        if (input.cancelPlacementPressed) {
+          cancelHideoutPlacement(state);
+          return;
+        }
+        const labelName = def ? def.name : "Item";
+        state.prompt = pl.valid
+          ? { key: "LMB / E", text: `Place ${labelName} · RMB/Esc Cancel` }
+          : { key: "!", text: `Place ${labelName} in Yard · RMB/Esc Cancel` };
+        if ((input.placePressed || input.interactPressed) && pl.valid) {
+          let item = (state.hideoutItems || []).find((it) => it.uid === pl.uid);
+          if (!item) {
+            item = { uid: pl.uid, id: pl.itemId, placed: false, x: 0, y: 0, hitFlash: 0, wobble: 0, hitCount: 0 };
+            state.hideoutItems.push(item);
+          }
+          item.placed = true;
+          item.x = Math.round(pl.x);
+          item.y = Math.round(pl.y);
+          state.hideoutItemsDirty = true;
+          state.placement = null;
+          state.events.push({ type: "place_item" });
+          addPopup(state, item.x, item.y - 20, `${labelName.toUpperCase()} PLACED!`, "#34d399");
+        }
+        return;
+      }
+
+      const interiorRect = bp.shelterInteriorRect || bp.rvInteriorRect;
+      const insideShelter = interiorRect && pointInRect(p.x, p.y, interiorRect);
+      const distComputer =
+        insideShelter && bp.computerPoint ? dist(p.x, p.y, bp.computerPoint.x, bp.computerPoint.y) : Infinity;
+      const distSafe =
+        insideShelter && bp.safePoint ? dist(p.x, p.y, bp.safePoint.x, bp.safePoint.y) : Infinity;
+      const distCloset =
+        insideShelter && bp.closetPoint ? dist(p.x, p.y, bp.closetPoint.x, bp.closetPoint.y) : Infinity;
+      const nearComputer = distComputer <= 64;
+      const nearSafe = distSafe <= 58;
+      const nearCloset = distCloset <= 56;
+      const bestStationD = Math.min(
+        nearSafe ? distSafe : Infinity,
+        nearComputer ? distComputer : Infinity,
+        nearCloset ? distCloset : Infinity
+      );
+      const useSafe = nearSafe && distSafe === bestStationD;
+      const useCloset = !useSafe && nearCloset && distCloset === bestStationD;
+      const useComputer = !useSafe && !useCloset && nearComputer && distComputer === bestStationD;
       const inLeaveZone = bp.leaveZone && pointInRect(p.x, p.y, bp.leaveZone);
 
-      if (nearComputer) {
-        state.prompt = { key: "E", text: "Use Hideout Computer (Upgrades & Seed)" };
+      let nearestProp = null;
+      let nearestPropD = Infinity;
+      if (!useSafe && !useCloset && !useComputer && !inLeaveZone) {
+        for (const it of state.hideoutItems || []) {
+          if (!it.placed) continue;
+          const def = HIDEOUT_ITEMS[it.id];
+          const reach = ((def && def.radius) || 16) + p.radius + 32;
+          const d = dist(p.x, p.y, it.x, it.y);
+          if (d <= reach && d < nearestPropD) {
+            nearestPropD = d;
+            nearestProp = it;
+          }
+        }
+      }
+
+      if (useSafe) {
+        const safeLabel =
+          bp.shelterType === "luxury_rv"
+            ? "Open Coach Vault Safe (Storage)"
+            : "Open RV Safe (Storage)";
+        state.prompt = { key: "E", text: safeLabel };
+        p.activeAction = null;
+        if (input.interactPressed) {
+          state.events.push({ type: "open_safe" });
+        }
+      } else if (useCloset) {
+        state.prompt = { key: "E", text: "Open Closet (Customize Outfit)" };
+        p.activeAction = null;
+        if (input.interactPressed) {
+          state.events.push({ type: "open_closet" });
+        }
+      } else if (useComputer) {
+        const compLabel =
+          bp.shelterType === "tent"
+            ? "Use Laptop (Upgrades & Seed)"
+            : bp.shelterType === "luxury_rv"
+            ? "Use Command Terminal (Upgrades & Seed)"
+            : "Use Hideout Computer (Upgrades & Seed)";
+        state.prompt = { key: "E", text: compLabel };
         p.activeAction = null;
         if (input.interactPressed) {
           state.events.push({ type: "open_computer" });
@@ -1780,6 +2189,34 @@
           p.activeAction = null;
           state.events.push({ type: "leave_hideout" });
         }
+      } else if (nearestProp) {
+        const def = HIDEOUT_ITEMS[nearestProp.id];
+        const labelName = def ? def.name : "Prop";
+        state.prompt = { key: "Hold E", text: `Move ${labelName}` };
+        if (input.interact) {
+          if (
+            !p.activeAction ||
+            p.activeAction.kind !== "pickup_prop" ||
+            p.activeAction.targetId !== nearestProp.uid
+          ) {
+            p.activeAction = {
+              kind: "pickup_prop",
+              targetId: nearestProp.uid,
+              label: `Picking up ${labelName}...`,
+              progress: 0,
+              duration: 0.65
+            };
+          }
+          p.activeAction.progress += dt / p.activeAction.duration;
+          if (p.activeAction.progress >= 1) {
+            p.activeAction = null;
+            startHideoutPlacement(state, nearestProp.uid, { x: nearestProp.x, y: nearestProp.y });
+            state.events.push({ type: "pickup_item" });
+            addPopup(state, nearestProp.x, nearestProp.y - 20, `MOVING ${labelName.toUpperCase()}`, "#38bdf8");
+          }
+        } else {
+          p.activeAction = null;
+        }
       } else {
         p.activeAction = null;
       }
@@ -1801,7 +2238,9 @@
     }
 
     if (input.knockoutPressed && bestKnockoutCiv) {
-      bestKnockoutCiv.knockoutTimer = TUNING.civKnockoutDuration;
+      const usedKnuckles = consumeToolBeltItem(p, "brass_knuckles");
+      const koDuration = TUNING.civKnockoutDuration + (usedKnuckles ? 30 : 0);
+      bestKnockoutCiv.knockoutTimer = koDuration;
       bestKnockoutCiv.scaredTimer = 0;
       bestKnockoutCiv.calling = false;
       bestKnockoutCiv.callProgress = 0;
@@ -1812,7 +2251,13 @@
         state.committedCrime = true;
         addPopup(state, p.x, p.y - 28, "WITNESSED!", "#fb923c");
       }
-      addPopup(state, bestKnockoutCiv.x, bestKnockoutCiv.y - 20, "KNOCKED OUT! (30s)", "#38bdf8");
+      addPopup(
+        state,
+        bestKnockoutCiv.x,
+        bestKnockoutCiv.y - 20,
+        usedKnuckles ? `KNOCKED OUT! (${koDuration}s · KNUCKLES)` : `KNOCKED OUT! (${koDuration}s)`,
+        usedKnuckles ? "#f59e0b" : "#38bdf8"
+      );
       state.events.push({ type: "knockout" });
       bestKnockoutCiv = null;
     }
@@ -1924,9 +2369,13 @@
       }
     } else if (choosePanel) {
       const { ITEMS } = window.TF.config;
-      state.prompt = { key: "E", text: "Hold to disable Security Panel" };
+      const hasZapper = hasToolBeltItem(p, "zapper");
+      state.prompt = {
+        key: "E",
+        text: hasZapper ? "Hold to hack Security Panel (2× Zapper · Opens Doors)" : "Hold to disable Security Panel"
+      };
       if (input.interact) {
-        const duration = ITEMS.atm_cash.lootTime / p.stats.lootSpeedMult;
+        const duration = ITEMS.atm_cash.lootTime / (p.stats.lootSpeedMult * (hasZapper ? 2 : 1));
         if (!p.activeAction || p.activeAction.kind !== "panel" || p.activeAction.targetId !== bestPanel.id) {
           p.activeAction = {
             kind: "panel",
@@ -1935,6 +2384,8 @@
             progress: 0,
             duration
           };
+        } else {
+          p.activeAction.duration = duration;
         }
         p.activeAction.progress += dt / p.activeAction.duration;
         alertCiviliansOnTheft(state, bestPanel.lotId, p.x, p.y);
@@ -1942,7 +2393,8 @@
           if (findWitnessOfPlayer(state, p)) {
             state.committedCrime = true;
           }
-          disableSecurityPanel(state, bestPanel);
+          const usedZapper = hasZapper && consumeToolBeltItem(p, "zapper");
+          disableSecurityPanel(state, bestPanel, usedZapper);
           p.activeAction = null;
         }
       } else {
@@ -2023,7 +2475,7 @@
           p.fencedCash += payout;
           p.fenceBonusEarned += Math.max(0, payout - baseHot);
           p.itemsFenced += totals.hotCount;
-          p.bag = p.bag.filter((it) => it.kind === "cash");
+          p.bag = p.bag.filter((it) => it.kind !== "hot");
           addPopup(state, p.x, p.y - 18, `FENCED +$${payout}!`, "#34d399");
           state.events.push({ type: "fence_sell" });
           // Small risk of drawing attention while stopped at fence
@@ -2064,7 +2516,11 @@
     }
 
     if (!state.prompt && bestKnockoutCiv) {
-      state.prompt = { key: "V", text: "Knock out civilian" };
+      const hasKnuckles = hasToolBeltItem(p, "brass_knuckles");
+      state.prompt = {
+        key: "V",
+        text: hasKnuckles ? "Knock out civilian (60s · Brass Knuckles)" : "Knock out civilian"
+      };
     }
   }
 
@@ -2073,8 +2529,8 @@
     const totals = calcBagTotals(p, state.blueprint);
     const fencedCash = p.fencedCash;
     const cleanCash = totals.cash;
-    const rawHotPayout = Math.round(totals.hotRaw * TUNING.rawHotPenalty);
-    const totalPayout = fencedCash + cleanCash + rawHotPayout;
+    const rawHotPayout = 0;
+    const totalPayout = fencedCash + cleanCash;
 
     state.mode = "extracted";
     state.result = {
@@ -2617,6 +3073,14 @@
       }
       cop.prevX = cop.x;
       cop.prevY = cop.y;
+      if (moved > 0.12) {
+        const targetAmp =
+          cop.state === "chase" ? 1.1 : (cop.state === "investigate" || cop.state === "search") ? 0.9 : 0.72;
+        cop.walkPhase += moved * 0.145;
+        cop.strideAmp += (targetAmp - cop.strideAmp) * clamp(dt * 14, 0, 1);
+      } else {
+        cop.strideAmp += (0 - cop.strideAmp) * clamp(dt * 12, 0, 1);
+      }
 
       // Capture mechanic when officer closes right onto player
       if (cop.state === "chase" && dToP <= cop.radius + p.radius + 14 && canSee) {
@@ -2677,6 +3141,10 @@
     }
 
     // Update ephemeral FX
+    for (const it of state.hideoutItems || []) {
+      it.hitFlash = Math.max(0, (it.hitFlash || 0) - stepDt);
+      it.wobble = Math.max(0, (it.wobble || 0) - stepDt * 3.4);
+    }
     for (let i = state.smokeClouds.length - 1; i >= 0; i--) {
       state.smokeClouds[i].life -= stepDt;
       if (state.smokeClouds[i].life <= 0) state.smokeClouds.splice(i, 1);
@@ -2731,6 +3199,11 @@
     resolveAlertTarget,
     getCopSpeed,
     hasToolBeltItem,
-    consumeToolBeltItem
+    consumeToolBeltItem,
+    isValidHideoutPlacement,
+    startHideoutPlacement,
+    isValidShedPlacement,
+    startShedPlacement,
+    cancelHideoutPlacement
   };
 })();

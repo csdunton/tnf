@@ -167,6 +167,19 @@
       noiseBurst(0.16, 0.1);
       tone(680, 180, 0.22, "sawtooth", 0.07);
       tone(420, 140, 0.18, "triangle", 0.07, 0.09);
+    },
+    targetBell() {
+      noiseBurst(0.035, 0.07, "highpass", 3200);
+      tone(1320, 1312, 0.42, "sine", 0.13, 0);
+      tone(2640, 2628, 0.28, "sine", 0.08, 0);
+      tone(3520, 3500, 0.18, "triangle", 0.05, 0);
+    },
+    placeItem() {
+      tone(240, 360, 0.09, "triangle", 0.09);
+      tone(480, 520, 0.07, "sine", 0.06, 0.05);
+    },
+    pickupItem() {
+      tone(380, 560, 0.1, "triangle", 0.08);
     }
   };
 

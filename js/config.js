@@ -4,7 +4,7 @@
   // Loot catalog:
   // kind: "cash" banks 100% directly at extraction.
   // kind: "hot" sells at the Fence for 100% (+ hot category & Fence Rep bonus),
-  //       or 55% if extracted raw back to the hideout.
+  //       or is kept in your bag on extraction to store in the RV Safe or fence on a future run.
   const ITEMS = {
     register_cash: {
       id: "register_cash",
@@ -414,6 +414,14 @@
       maxLevel: 2,
       baseCost: 400,
       costMult: 2.0
+    },
+    {
+      id: "safe",
+      name: "RV Safe",
+      desc: "Expand your RV Safe storage grid from 3×3 up to 6×6 (9 → 16 → 25 → 36 slots).",
+      maxLevel: 3,
+      baseCost: 450,
+      costMult: 1.9
     }
   ];
 
@@ -444,10 +452,362 @@
       maxStack: 3,
       color: "#60a5fa",
       desc: "Absorb the next police bullet hit without taking damage. Consumed on hit. Stacks up to 3."
+    },
+    brass_knuckles: {
+      id: "brass_knuckles",
+      name: "Brass Knuckles",
+      shortName: "Knuckles",
+      cost: 180,
+      maxStack: 3,
+      color: "#f59e0b",
+      desc: "Your next takedown lasts 30s longer (60s total). Consumed on use. Stacks up to 3."
+    },
+    zapper: {
+      id: "zapper",
+      name: "Zapper",
+      shortName: "Zapper",
+      cost: 300,
+      maxStack: 3,
+      color: "#22d3ee",
+      desc: "Hack your next security box 2× faster and open all locked doors in that building on completion. Consumed on use. Stacks up to 3."
     }
   };
 
-  const TOOLBELT_SHOP_ORDER = ["silent_lockpick", "speed_lockpick", "armor_plate"];
+  const TOOLBELT_SHOP_ORDER = ["silent_lockpick", "speed_lockpick", "armor_plate", "brass_knuckles", "zapper"];
+
+  const HIDEOUT_ITEMS = {
+    campfire: {
+      id: "campfire",
+      name: "Campfire",
+      cost: 250,
+      radius: 20,
+      desc: "A stone-ring campfire that casts warm flickering light across your hideout yard. Place anywhere in the yard."
+    },
+    shooting_target: {
+      id: "shooting_target",
+      name: "Shooting Target",
+      cost: 300,
+      radius: 16,
+      hitRadius: 19,
+      desc: "A steel bullseye target that rings a metallic bell when shot. Practice your aim in the hideout yard."
+    },
+    lawn_chair: {
+      id: "lawn_chair",
+      name: "Lawn Chair",
+      cost: 120,
+      radius: 15,
+      desc: "A striped folding lawn chair for kicking back between heists. Place as many as you like."
+    },
+    lawn_flamingo: {
+      id: "lawn_flamingo",
+      name: "Lawn Flamingo",
+      cost: 80,
+      radius: 11,
+      desc: "A classic bright-pink plastic yard flamingo. Nothing says subtle safehouse like a whole flock."
+    }
+  };
+
+  const HIDEOUT_SHOP_ORDER = ["campfire", "shooting_target", "lawn_chair", "lawn_flamingo"];
+
+  const HIDEOUT_SHELTER_LEVELS = [
+    {
+      level: 0,
+      id: "tent",
+      name: "Camp Tent",
+      cost: 0,
+      desc: "Compact canvas tent with a sleeping bag and laptop terminal. No safe."
+    },
+    {
+      level: 1,
+      id: "rv",
+      name: "Hideout RV",
+      cost: 900,
+      desc: "Walk-in RV with desktop computer, bunk, kitchenette, and an RV Safe for storing loot & gear."
+    },
+    {
+      level: 2,
+      id: "luxury_rv",
+      name: "Luxury Coach RV",
+      cost: 2400,
+      desc: "Massive obsidian-and-gold luxury motor coach with a triple-monitor command desk, king bed, lounge sofa, granite galley, and gold-trimmed vault safe."
+    }
+  ];
+
+  const HIDEOUT_PATH_STYLES = {
+    dirt: {
+      id: "dirt",
+      name: "Dirt Path",
+      cost: 0,
+      desc: "Worn dirt track from the front gate to your shelter."
+    },
+    stone: {
+      id: "stone",
+      name: "Stone Path",
+      cost: 350,
+      desc: "Hand-laid flagstone walkway with mortar seams and mossy edges."
+    },
+    paved: {
+      id: "paved",
+      name: "Paved Path",
+      cost: 500,
+      desc: "Smooth dark asphalt walkway with crisp concrete curbing."
+    }
+  };
+
+  const HIDEOUT_PATH_ORDER = ["dirt", "stone", "paved"];
+
+  const HIDEOUT_GRASS_LEVELS = [
+    {
+      level: 0,
+      id: "patchy",
+      name: "Patchy Grass",
+      cost: 0,
+      desc: "Overgrown yard with bare dirt blotches, pebbles, and dry weeds."
+    },
+    {
+      level: 1,
+      id: "seeded",
+      name: "Filled-In Lawn",
+      cost: 300,
+      desc: "Reseeded lawn that fills in bare dirt patches and pebbles with healthy green grass."
+    },
+    {
+      level: 2,
+      id: "lush",
+      name: "Lush Turf",
+      cost: 600,
+      desc: "Manicured emerald turf with mowing stripes, soft grass tufts, and clover blossoms."
+    }
+  ];
+
+  const HIDEOUT_PATH_LIGHTS_DEF = {
+    cost: 400,
+    name: "Pathway Lights",
+    desc: "Warm driveway lamp posts spaced wide along both sides of your entrance path — plenty of clearance for a getaway vehicle."
+  };
+
+  const PLAYER_APPEARANCE_DEFAULTS = {
+    head: "#1e293b",
+    body: "#f5b942",
+    shoes: "#0f172a",
+    backpack: "#44403c"
+  };
+
+  const PLAYER_COLOR_SWATCHES = [
+    "#1e293b",
+    "#0f172a",
+    "#f5b942",
+    "#ef4444",
+    "#3b82f6",
+    "#22c55e",
+    "#a855f7",
+    "#ec4899",
+    "#f97316",
+    "#14b8a6",
+    "#6b7280",
+    "#e2e8f0",
+    "#78350f"
+  ];
+
+  function sanitizeAppearance(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const hexRe = /^#[0-9a-fA-F]{6}$/;
+    const pick = (key) =>
+      typeof src[key] === "string" && hexRe.test(src[key])
+        ? src[key].toLowerCase()
+        : PLAYER_APPEARANCE_DEFAULTS[key];
+    return {
+      head: pick("head"),
+      body: pick("body"),
+      shoes: pick("shoes"),
+      backpack: pick("backpack")
+    };
+  }
+
+  function cloneAppearance(a) {
+    return { ...sanitizeAppearance(a) };
+  }
+
+  const HIDEOUT_SHED_DEF = {
+    cost: 750,
+    size: 200,
+    wallThickness: 10,
+    name: "Hideout Shed",
+    desc: "A square wooden shed (~RV size) with doors on all 4 sides. Unlocks the Shed tab and can be repositioned anytime."
+  };
+
+  const SHED_UPGRADES = [
+    {
+      id: "metal",
+      name: "Reinforced Metal Shed",
+      cost: 950,
+      desc: "Upgrades your wooden shed to corrugated brushed steel walls, epoxy workshop flooring, diamond-plate thresholds, and corner LED sconces."
+    },
+    {
+      id: "couch",
+      name: "Comfy Couch",
+      cost: 350,
+      desc: "A plush three-seater couch tucked neatly inside your shed for kicking back between heists."
+    }
+  ];
+
+  function defaultHideoutUpgrades() {
+    return {
+      shelterLevel: 0,
+      pathUnlocked: ["dirt"],
+      pathStyle: "dirt",
+      pathLights: false,
+      grassLevel: 0,
+      shed: {
+        owned: false,
+        placed: false,
+        x: 0,
+        y: 0,
+        upgrades: {
+          metal: false,
+          couch: false
+        }
+      }
+    };
+  }
+
+  function sanitizeHideoutUpgrades(raw) {
+    const def = defaultHideoutUpgrades();
+    if (!raw || typeof raw !== "object") return def;
+
+    const maxShelter = HIDEOUT_SHELTER_LEVELS.length - 1;
+    const rawShelter = Math.floor(Number(raw.shelterLevel));
+    const shelterLevel = Number.isFinite(rawShelter)
+      ? Math.max(0, Math.min(maxShelter, rawShelter))
+      : 0;
+
+    const maxGrass = HIDEOUT_GRASS_LEVELS.length - 1;
+    const rawGrass = Math.floor(Number(raw.grassLevel));
+    const grassLevel = Number.isFinite(rawGrass)
+      ? Math.max(0, Math.min(maxGrass, rawGrass))
+      : 0;
+
+    const pathUnlocked = ["dirt"];
+    if (Array.isArray(raw.pathUnlocked)) {
+      for (const id of raw.pathUnlocked) {
+        if (HIDEOUT_PATH_STYLES[id] && !pathUnlocked.includes(id)) {
+          pathUnlocked.push(id);
+        }
+      }
+    }
+
+    const pathStyle =
+      typeof raw.pathStyle === "string" && pathUnlocked.includes(raw.pathStyle)
+        ? raw.pathStyle
+        : "dirt";
+
+    const rawShed = raw.shed && typeof raw.shed === "object" ? raw.shed : {};
+    const shedOwned = Boolean(rawShed.owned);
+    const sx = Number(rawShed.x);
+    const sy = Number(rawShed.y);
+    const shedPlaced = shedOwned && Boolean(rawShed.placed) && Number.isFinite(sx) && Number.isFinite(sy);
+    const rawShedUpgrades = rawShed.upgrades && typeof rawShed.upgrades === "object" ? rawShed.upgrades : {};
+
+    return {
+      shelterLevel,
+      pathUnlocked,
+      pathStyle,
+      pathLights: Boolean(raw.pathLights),
+      grassLevel,
+      shed: {
+        owned: shedOwned,
+        placed: shedPlaced,
+        x: shedPlaced ? Math.round(sx) : 0,
+        y: shedPlaced ? Math.round(sy) : 0,
+        upgrades: {
+          metal: shedOwned && Boolean(rawShedUpgrades.metal),
+          couch: shedOwned && Boolean(rawShedUpgrades.couch)
+        }
+      }
+    };
+  }
+
+  function cloneHideoutUpgrades(u) {
+    const clean = sanitizeHideoutUpgrades(u);
+    return {
+      shelterLevel: clean.shelterLevel,
+      pathUnlocked: clean.pathUnlocked.slice(),
+      pathStyle: clean.pathStyle,
+      pathLights: clean.pathLights,
+      grassLevel: clean.grassLevel,
+      shed: {
+        owned: clean.shed.owned,
+        placed: clean.shed.placed,
+        x: clean.shed.x,
+        y: clean.shed.y,
+        upgrades: {
+          metal: clean.shed.upgrades.metal,
+          couch: clean.shed.upgrades.couch
+        }
+      }
+    };
+  }
+
+  function createHideoutItemUid(existingItems) {
+    const used = new Set();
+    let maxNum = 0;
+    if (Array.isArray(existingItems)) {
+      for (const it of existingItems) {
+        if (it && typeof it.uid === "string" && it.uid) {
+          used.add(it.uid);
+          const m = /^hi_(\d+)$/.exec(it.uid);
+          if (m) {
+            const n = Number(m[1]);
+            if (Number.isFinite(n) && n > maxNum) maxNum = n;
+          }
+        }
+      }
+    }
+    let next = maxNum + 1;
+    while (used.has(`hi_${next}`)) next++;
+    return `hi_${next}`;
+  }
+
+  function sanitizeHideoutItems(raw) {
+    if (!Array.isArray(raw)) return [];
+    const reservedUids = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      const entry = raw[i];
+      if (entry && typeof entry === "object" && typeof entry.uid === "string" && entry.uid.trim()) {
+        reservedUids.add(entry.uid.trim());
+      }
+    }
+    const usedUids = new Set();
+    const out = [];
+    let nextSeq = 1;
+    for (let i = 0; i < raw.length; i++) {
+      const entry = raw[i];
+      if (!entry || typeof entry !== "object") continue;
+      if (!HIDEOUT_ITEMS[entry.id]) continue;
+      let uid = typeof entry.uid === "string" && entry.uid.trim() ? entry.uid.trim() : "";
+      if (!uid || usedUids.has(uid)) {
+        while (usedUids.has(`hi_${nextSeq}`) || reservedUids.has(`hi_${nextSeq}`)) nextSeq++;
+        uid = `hi_${nextSeq++}`;
+      }
+      usedUids.add(uid);
+      const wantsPlaced = Boolean(entry.placed);
+      const x = Number(entry.x);
+      const y = Number(entry.y);
+      const validCoords = wantsPlaced && Number.isFinite(x) && Number.isFinite(y);
+      out.push({
+        uid,
+        id: entry.id,
+        placed: validCoords,
+        x: validCoords ? Math.round(x) : 0,
+        y: validCoords ? Math.round(y) : 0
+      });
+    }
+    return out;
+  }
+
+  function cloneHideoutItems(items) {
+    return sanitizeHideoutItems(items).map((it) => ({ ...it }));
+  }
 
   function upgradeCost(upgradeDef, currentLevel) {
     return Math.round((upgradeDef.baseCost * Math.pow(upgradeDef.costMult, currentLevel)) / 10) * 10;
@@ -455,6 +815,235 @@
 
   function maxToolBeltSlots(upgrades) {
     return TUNING.baseToolBeltSlots + Math.min(2, Math.max(0, (upgrades && upgrades.toolbelt) || 0));
+  }
+
+  function safeGridSize(upgrades) {
+    return TUNING.baseSafeGrid + Math.min(3, Math.max(0, (upgrades && upgrades.safe) || 0));
+  }
+
+  function maxSafeSlots(upgrades) {
+    const g = safeGridSize(upgrades);
+    return g * g;
+  }
+
+  function maxBagSlots(upgrades) {
+    return TUNING.baseBagSlots + ((upgrades && upgrades.bag) || 0) * 2;
+  }
+
+  function sanitizeStorageEntry(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    if (entry.kind === "tool" && TOOLBELT_ITEMS[entry.id]) {
+      const def = TOOLBELT_ITEMS[entry.id];
+      const count = Math.floor(Number(entry.count));
+      if (!Number.isFinite(count) || count <= 0) return null;
+      return { kind: "tool", id: def.id, count: Math.min(def.maxStack, count) };
+    }
+    if (ITEMS[entry.id]) {
+      return { ...ITEMS[entry.id] };
+    }
+    return null;
+  }
+
+  function cloneStorageEntry(entry) {
+    if (!entry) return null;
+    return entry.kind === "tool"
+      ? { kind: "tool", id: entry.id, count: entry.count }
+      : { ...entry };
+  }
+
+  function cloneBag(bag) {
+    if (!Array.isArray(bag)) return [];
+    return bag.map(cloneStorageEntry).filter(Boolean);
+  }
+
+  function sanitizeBag(rawBag, maxSlots) {
+    if (!Array.isArray(rawBag)) return [];
+    const cap = Math.max(0, maxSlots || 0);
+    const out = [];
+    for (let i = 0; i < rawBag.length && out.length < cap; i++) {
+      const clean = sanitizeStorageEntry(rawBag[i]);
+      if (clean) out.push(clean);
+    }
+    return out;
+  }
+
+  function cloneSafe(safe) {
+    if (!Array.isArray(safe)) return [];
+    return safe.map((e) => (e ? cloneStorageEntry(e) : null));
+  }
+
+  function sanitizeSafe(rawSafe, maxSlots) {
+    const cap = Math.max(0, maxSlots || 0);
+    const out = new Array(cap).fill(null);
+    if (!Array.isArray(rawSafe)) return out;
+    for (let i = 0; i < rawSafe.length && i < cap; i++) {
+      out[i] = sanitizeStorageEntry(rawSafe[i]);
+    }
+    return out;
+  }
+
+  function transferStorageItem(save, from, to) {
+    if (!save || !from || !to) return false;
+    const zones = { safe: true, toolbelt: true, bag: true };
+    if (!zones[from.zone] || !zones[to.zone]) return false;
+
+    const tbMax = maxToolBeltSlots(save.upgrades);
+    const bagMax = maxBagSlots(save.upgrades);
+    const safeMax = maxSafeSlots(save.upgrades);
+
+    save.toolBelt = sanitizeToolBelt(save.toolBelt, tbMax);
+    save.bag = sanitizeBag(save.bag, bagMax);
+    save.safe = sanitizeSafe(save.safe, safeMax);
+
+    const canAccept = (zone, item) => (zone === "toolbelt" ? item.kind === "tool" : true);
+
+    const readSlot = (zone, idx) => {
+      if (!Number.isInteger(idx) || idx < 0) return null;
+      if (zone === "safe") return idx < safeMax ? save.safe[idx] : null;
+      if (zone === "toolbelt") {
+        const s = save.toolBelt[idx];
+        return s ? { kind: "tool", id: s.id, count: s.count } : null;
+      }
+      const b = save.bag[idx];
+      return b ? cloneStorageEntry(b) : null;
+    };
+
+    const writeSlot = (zone, idx, item) => {
+      if (zone === "safe") {
+        save.safe[idx] = item ? cloneStorageEntry(item) : null;
+      } else if (zone === "toolbelt") {
+        if (!item) {
+          save.toolBelt.splice(idx, 1);
+        } else if (idx < save.toolBelt.length) {
+          save.toolBelt[idx] = { id: item.id, count: item.count };
+        } else {
+          save.toolBelt.push({ id: item.id, count: item.count });
+        }
+      } else {
+        if (!item) {
+          save.bag.splice(idx, 1);
+        } else if (idx < save.bag.length) {
+          save.bag[idx] = cloneStorageEntry(item);
+        } else {
+          save.bag.push(cloneStorageEntry(item));
+        }
+      }
+    };
+
+    const srcItem = readSlot(from.zone, from.index);
+    if (!srcItem) return false;
+    if (!canAccept(to.zone, srcItem)) return false;
+
+    const zoneCap = (zone) => (zone === "safe" ? safeMax : zone === "toolbelt" ? tbMax : bagMax);
+
+    // Explicit target slot transfer (merge / swap / place)
+    if (to.index != null && Number.isInteger(to.index)) {
+      if (to.index < 0 || to.index >= zoneCap(to.zone)) return false;
+      if (from.zone === to.zone && from.index === to.index) return false;
+
+      const dstItem = readSlot(to.zone, to.index);
+      if (dstItem) {
+        if (srcItem.kind === "tool" && dstItem.kind === "tool" && srcItem.id === dstItem.id) {
+          const maxStack = TOOLBELT_ITEMS[srcItem.id].maxStack;
+          const room = maxStack - dstItem.count;
+          if (room <= 0) return false;
+          const move = Math.min(room, srcItem.count);
+          dstItem.count += move;
+          srcItem.count -= move;
+          writeSlot(to.zone, to.index, dstItem);
+          writeSlot(from.zone, from.index, srcItem.count > 0 ? srcItem : null);
+          return true;
+        }
+        // Swap
+        if (!canAccept(from.zone, dstItem)) return false;
+        writeSlot(to.zone, to.index, srcItem);
+        writeSlot(from.zone, from.index, dstItem);
+        return true;
+      }
+
+      // Target slot is empty
+      if (from.zone === to.zone && to.zone !== "safe") {
+        // Compact arrays have no meaningful empty slot at the end
+        return false;
+      }
+      if (from.zone === "safe" && to.zone === "safe") {
+        save.safe[to.index] = cloneStorageEntry(srcItem);
+        save.safe[from.index] = null;
+        return true;
+      }
+      // Cross-zone move to empty slot
+      writeSlot(from.zone, from.index, null);
+      if (to.zone === "safe") {
+        save.safe[to.index] = cloneStorageEntry(srcItem);
+      } else if (to.zone === "toolbelt") {
+        save.toolBelt.push({ id: srcItem.id, count: srcItem.count });
+      } else {
+        save.bag.push(cloneStorageEntry(srcItem));
+      }
+      return true;
+    }
+
+    // Auto-placement transfer (to.index == null)
+    if (from.zone === to.zone) return false;
+
+    let remaining = srcItem.kind === "tool" ? srcItem.count : 1;
+    let movedAny = false;
+
+    // 1. Top up matching tool stacks in destination zone
+    if (srcItem.kind === "tool") {
+      const maxStack = TOOLBELT_ITEMS[srcItem.id].maxStack;
+      const dstArr = to.zone === "safe" ? save.safe : to.zone === "toolbelt" ? save.toolBelt : save.bag;
+      for (let i = 0; i < dstArr.length && remaining > 0; i++) {
+        const entry = dstArr[i];
+        if (!entry) continue;
+        const isMatch = to.zone === "toolbelt"
+          ? entry.id === srcItem.id
+          : entry.kind === "tool" && entry.id === srcItem.id;
+        if (isMatch && entry.count < maxStack) {
+          const take = Math.min(remaining, maxStack - entry.count);
+          entry.count += take;
+          remaining -= take;
+          movedAny = true;
+        }
+      }
+    }
+
+    // 2. Place remaining item / stack into first empty slot
+    if (remaining > 0) {
+      const payload = srcItem.kind === "tool"
+        ? { kind: "tool", id: srcItem.id, count: remaining }
+        : cloneStorageEntry(srcItem);
+      if (to.zone === "safe") {
+        const emptyIdx = save.safe.findIndex((s) => s === null);
+        if (emptyIdx >= 0) {
+          save.safe[emptyIdx] = payload;
+          remaining = 0;
+          movedAny = true;
+        }
+      } else if (to.zone === "toolbelt") {
+        if (save.toolBelt.length < tbMax) {
+          save.toolBelt.push({ id: payload.id, count: payload.count });
+          remaining = 0;
+          movedAny = true;
+        }
+      } else {
+        if (save.bag.length < bagMax) {
+          save.bag.push(payload);
+          remaining = 0;
+          movedAny = true;
+        }
+      }
+    }
+
+    if (!movedAny) return false;
+
+    if (remaining <= 0) {
+      writeSlot(from.zone, from.index, null);
+    } else {
+      srcItem.count = remaining;
+      writeSlot(from.zone, from.index, srcItem);
+    }
+    return true;
   }
 
   function cloneToolBelt(toolBelt) {
@@ -521,9 +1110,15 @@
         stealth: 0,
         smoke: 0,
         fence: 0,
-        toolbelt: 0
+        toolbelt: 0,
+        safe: 0
       },
-      toolBelt: []
+      toolBelt: [],
+      bag: [],
+      safe: Array(9).fill(null),
+      hideoutItems: [],
+      hideoutUpgrades: defaultHideoutUpgrades(),
+      appearance: cloneAppearance(PLAYER_APPEARANCE_DEFAULTS)
     };
   }
 
@@ -540,7 +1135,12 @@
         ...base,
         ...parsed,
         upgrades: mergedUpgrades,
-        toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades))
+        toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades)),
+        bag: sanitizeBag(parsed.bag, maxBagSlots(mergedUpgrades)),
+        safe: sanitizeSafe(parsed.safe, maxSafeSlots(mergedUpgrades)),
+        hideoutItems: sanitizeHideoutItems(parsed.hideoutItems),
+        hideoutUpgrades: sanitizeHideoutUpgrades(parsed.hideoutUpgrades),
+        appearance: sanitizeAppearance(parsed.appearance)
       };
     } catch (_) {
       return defaultSave();
@@ -571,6 +1171,7 @@
     copRadius: 14,
     baseBagSlots: 6,
     baseToolBeltSlots: 1,
+    baseSafeGrid: 3,
     rawHotPenalty: 0.55,
     hotCategoryBonus: 0.4,
     fenceSellTime: 0.85,
@@ -621,11 +1222,39 @@
     UPGRADES,
     TOOLBELT_ITEMS,
     TOOLBELT_SHOP_ORDER,
+    HIDEOUT_ITEMS,
+    HIDEOUT_SHOP_ORDER,
+    HIDEOUT_SHELTER_LEVELS,
+    HIDEOUT_PATH_STYLES,
+    HIDEOUT_PATH_ORDER,
+    HIDEOUT_PATH_LIGHTS_DEF,
+    HIDEOUT_GRASS_LEVELS,
+    PLAYER_APPEARANCE_DEFAULTS,
+    PLAYER_COLOR_SWATCHES,
+    sanitizeAppearance,
+    cloneAppearance,
+    HIDEOUT_SHED_DEF,
+    SHED_UPGRADES,
     TUNING,
     upgradeCost,
     maxToolBeltSlots,
+    safeGridSize,
+    maxSafeSlots,
+    maxBagSlots,
+    sanitizeStorageEntry,
     cloneToolBelt,
     sanitizeToolBelt,
+    cloneBag,
+    sanitizeBag,
+    cloneSafe,
+    sanitizeSafe,
+    createHideoutItemUid,
+    sanitizeHideoutItems,
+    cloneHideoutItems,
+    defaultHideoutUpgrades,
+    sanitizeHideoutUpgrades,
+    cloneHideoutUpgrades,
+    transferStorageItem,
     canAddToolBeltItem,
     addToolBeltItem,
     defaultSave,

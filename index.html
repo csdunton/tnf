@@ -28,7 +28,7 @@
             <span id="hudRunLoot" class="accent-gold">$0</span>
           </div>
           <div class="hud-sub" id="hudBagInfo">Hot $0 · Fenced $0</div>
-          <div class="hud-sub hud-hideout-only" id="hudHideoutSub">Walk into RV for Computer · Exit North to Rob</div>
+          <div class="hud-sub hud-hideout-only" id="hudHideoutSub">Walk into RV for Computer &amp; Safe · Exit North to Rob</div>
           <div class="toolbelt-hud" id="hudToolBelt">
             <div class="toolbelt-label">TOOL BELT</div>
             <div class="toolbelt-grid" id="hudToolBeltGrid"></div>
@@ -66,7 +66,7 @@
         <div class="hud-pill" id="hudStealthPill">C Sneak</div>
         <div class="hud-pill hud-run-only">RMB/F Aim · LMB Shoot · V Knock Out</div>
         <div class="hud-pill hot-demand" id="hudHotDemand">Hot: Jewelry +40%</div>
-        <div class="hud-pill hud-hideout-only" id="hudHideoutControls">WASD Move · E Computer · Stand North to Rob</div>
+        <div class="hud-pill hud-hideout-only" id="hudHideoutControls">WASD Move · E Use / Hold E Move Prop · RMB Aim · LMB Shoot</div>
       </div>
 
       <div id="hudPrompt" class="hud-prompt hidden"></div>
@@ -124,7 +124,7 @@
       <div class="panel hideout-panel">
         <div class="panel-header">
           <div>
-            <div class="eyebrow">RV COMPUTER · SAFEHOUSE</div>
+            <div class="eyebrow" id="hideoutTerminalEyebrow">CAMP LAPTOP · SAFEHOUSE</div>
             <h2>Hideout Terminal</h2>
           </div>
           <div class="bank-badge">
@@ -136,6 +136,8 @@
         <div class="terminal-tabs" id="terminalTabs">
           <button id="tabUpgrades" class="terminal-tab active" type="button" data-tab="upgrades">Upgrades</button>
           <button id="tabShop" class="terminal-tab" type="button" data-tab="shop">Shop</button>
+          <button id="tabHideout" class="terminal-tab" type="button" data-tab="hideout">Hideout</button>
+          <button id="tabShed" class="terminal-tab hidden" type="button" data-tab="shed">Shed</button>
         </div>
 
         <div class="upgrade-grid" id="upgradeGrid"></div>
@@ -143,6 +145,24 @@
         <div class="shop-section hidden" id="shopSection">
           <div class="shop-belt-panel" id="shopBeltPanel"></div>
           <div class="shop-grid" id="shopGrid"></div>
+        </div>
+
+        <div class="hideout-shop-section hidden" id="hideoutShopSection">
+          <div class="hideout-subsection-title">PROPERTY UPGRADES</div>
+          <div class="hideout-property-grid" id="hideoutPropertyGrid"></div>
+          <div class="hideout-subsection-title">YARD ITEMS</div>
+          <div class="shop-grid" id="hideoutShopGrid"></div>
+        </div>
+
+        <div class="shed-section hidden" id="shedSection">
+          <div class="shop-belt-panel" id="shedBanner">
+            <div class="shop-belt-info">
+              <div class="shop-belt-title">HIDEOUT SHED · INTERIOR</div>
+              <div class="shop-belt-sub" id="shedStatusSub">Square wooden shed with doors on all 4 sides.</div>
+            </div>
+            <button id="btnRepositionShedFromTab" class="btn secondary small" type="button">Reposition Shed</button>
+          </div>
+          <div class="shop-grid" id="shedUpgradeGrid"></div>
         </div>
 
         <div class="hideout-footer">
@@ -154,6 +174,100 @@
           <div class="action-row">
             <button id="btnResetSave" class="btn ghost small">Reset Save</button>
             <button id="btnCloseComputer" class="btn primary large">Close Terminal (Esc)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RV Safe Storage Overlay -->
+    <div id="safeOverlay" class="overlay hidden">
+      <div class="panel safe-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">RV SAFE · STORAGE</div>
+            <h2>Safehouse Vault</h2>
+          </div>
+          <div class="safe-badge">
+            <span class="stat-k">SAFE CAPACITY</span>
+            <span class="safe-capacity" id="safeCapacityBadge">3×3 · 0/9</span>
+          </div>
+        </div>
+
+        <div class="safe-layout">
+          <div class="safe-col">
+            <div class="safe-section-head">
+              <span class="safe-section-title">RV Safe</span>
+              <span class="safe-section-sub" id="safeGridLabel">3×3 Grid</span>
+            </div>
+            <div class="safe-grid" id="safeGrid"></div>
+          </div>
+
+          <div class="safe-col">
+            <div class="safe-section">
+              <div class="safe-section-head">
+                <span class="safe-section-title">Tool Belt</span>
+                <span class="safe-section-sub">Gear only · Max 3/slot</span>
+              </div>
+              <div class="safe-sub-grid" id="safeToolBeltGrid"></div>
+            </div>
+
+            <div class="safe-section">
+              <div class="safe-section-head">
+                <span class="safe-section-title">Duffel Bag</span>
+                <span class="safe-section-sub" id="safeBagLabel">0/6 Slots</span>
+              </div>
+              <div class="safe-sub-grid bag-wrap" id="safeBagGrid"></div>
+            </div>
+
+            <div class="safe-transfer-bar" id="safeTransferBar">
+              <div class="safe-transfer-hint" id="safeTransferHint">Drag &amp; drop, click to select, or right-click to quick-move.</div>
+              <div class="safe-transfer-actions">
+                <button id="btnMoveToSafe" class="btn secondary small" type="button" disabled>Move to Safe</button>
+                <button id="btnMoveToBelt" class="btn secondary small" type="button" disabled>Move to Tool Belt</button>
+                <button id="btnMoveToBag" class="btn secondary small" type="button" disabled>Move to Bag</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hideout-footer">
+          <div class="safe-section-sub">Expand the RV Safe up to 6×6 in the Hideout Computer Upgrades tab.</div>
+          <div class="action-row">
+            <button id="btnCloseSafe" class="btn primary large" type="button">Close Safe (Esc)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RV Closet Wardrobe Overlay -->
+    <div id="closetOverlay" class="overlay hidden">
+      <div class="panel closet-panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">RV CLOSET · WARDROBE</div>
+            <h2>Customize Outfit</h2>
+          </div>
+        </div>
+
+        <div class="closet-layout">
+          <div class="closet-preview-box">
+            <svg viewBox="-32 -32 64 64" width="136" height="136" aria-label="Player outfit preview">
+              <ellipse id="closetPreviewShoeL" cx="4" cy="-9" rx="7" ry="4" fill="#0f172a" stroke="#070a13" stroke-width="1.1" />
+              <ellipse id="closetPreviewShoeR" cx="-4" cy="9" rx="7" ry="4" fill="#0f172a" stroke="#070a13" stroke-width="1.1" />
+              <rect id="closetPreviewBag" x="-16" y="-8.5" width="9" height="17" rx="1.5" fill="#44403c" stroke="#22201e" stroke-width="1.1" />
+              <ellipse id="closetPreviewBody" cx="0" cy="0" rx="8.5" ry="15.5" fill="#f5b942" stroke="#7f6022" stroke-width="1.1" />
+              <circle id="closetPreviewHead" cx="2" cy="0" r="7.0" fill="#1e293b" stroke="#10151f" stroke-width="1.1" />
+            </svg>
+            <div class="closet-preview-label">TOP-DOWN PREVIEW</div>
+          </div>
+
+          <div class="closet-controls" id="closetControls"></div>
+        </div>
+
+        <div class="hideout-footer">
+          <div class="action-row">
+            <button id="btnResetAppearance" class="btn ghost small" type="button">Reset Defaults</button>
+            <button id="btnCloseCloset" class="btn primary large" type="button">Done (Esc)</button>
           </div>
         </div>
       </div>

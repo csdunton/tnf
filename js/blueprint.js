@@ -3560,10 +3560,11 @@
     };
   }
 
-  function buildHideoutBlueprint(seedInput) {
+  function buildHideoutBlueprint(seedInput, hideoutUpgrades) {
     const { createRng } = window.TF.rng;
-    const { TUNING } = window.TF.config;
+    const { TUNING, sanitizeHideoutUpgrades, HIDEOUT_SHED_DEF } = window.TF.config;
 
+    const hu = sanitizeHideoutUpgrades(hideoutUpgrades);
     const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
     const lotSize = TUNING.lotSize; // 440 -> 2x2 = 880x880
     const yardW = lotSize * 2;
@@ -3595,6 +3596,7 @@
 
     // Deterministic patchy grass & dirt blotches inside the 880x880 yard
     const patchRng = createRng("hideout_yard_v1");
+    const flowerRng = createRng("hideout_flowers_v1");
     const grassPatches = [];
     const patchCount = 48;
     for (let i = 0; i < patchCount; i++) {
@@ -3609,25 +3611,25 @@
         : patchRng.range(yardY + pad, yardY + yardH - pad);
 
       const roll = patchRng.next();
-      let kind;
+      let rawKind;
       let rx;
       let ry;
       if (roll < 0.34) {
-        kind = "dirt";
+        rawKind = "dirt";
         rx = patchRng.range(26, 68);
         ry = patchRng.range(18, 46);
       } else if (roll < 0.62) {
-        kind = "grass_lush";
+        rawKind = "grass_lush";
         rx = patchRng.range(34, 82);
         ry = patchRng.range(24, 58);
       } else {
-        kind = "grass_dry";
+        rawKind = "grass_dry";
         rx = patchRng.range(28, 70);
         ry = patchRng.range(20, 48);
       }
 
       const tufts = [];
-      const tuftCount = kind === "dirt" ? 2 : Math.floor(patchRng.range(3, 6));
+      const tuftCount = rawKind === "dirt" ? 2 : Math.floor(patchRng.range(3, 6));
       for (let t = 0; t < tuftCount; t++) {
         tufts.push({
           ox: patchRng.range(-rx * 0.65, rx * 0.65),
@@ -3637,7 +3639,7 @@
       }
 
       const pebbles = [];
-      const pebbleCount = kind === "dirt" ? Math.floor(patchRng.range(2, 5)) : 1;
+      const pebbleCount = rawKind === "dirt" ? Math.floor(patchRng.range(2, 5)) : 1;
       for (let p = 0; p < pebbleCount; p++) {
         pebbles.push({
           ox: patchRng.range(-rx * 0.7, rx * 0.7),
@@ -3646,25 +3648,46 @@
         });
       }
 
+      const rot = Number(patchRng.range(-0.6, 0.6).toFixed(2));
+      const shade = patchRng.next() < 0.5 ? 0 : 1;
+
+      let kind = rawKind;
+      let outPebbles = pebbles;
+      let flowers = [];
+
+      if (hu.grassLevel === 1) {
+        kind = rawKind === "dirt" ? "grass_mid" : "grass_lush";
+        outPebbles = [];
+      } else if (hu.grassLevel >= 2) {
+        kind = "grass_lush";
+        outPebbles = [];
+        const flowerCount = Math.floor(flowerRng.range(1, 4));
+        const flowerColors = ["#f8fafc", "#fef08a", "#fbcfe8"];
+        for (let f = 0; f < flowerCount; f++) {
+          flowers.push({
+            ox: flowerRng.range(-rx * 0.65, rx * 0.65),
+            oy: flowerRng.range(-ry * 0.65, ry * 0.65),
+            color: flowerColors[Math.floor(flowerRng.next() * flowerColors.length)]
+          });
+        }
+      }
+
       grassPatches.push({
         x: Math.round(px),
         y: Math.round(py),
         rx: Math.round(rx),
         ry: Math.round(ry),
-        rot: Number(patchRng.range(-0.6, 0.6).toFixed(2)),
+        rot,
         kind,
-        shade: patchRng.next() < 0.5 ? 0 : 1,
+        shade,
         tufts,
-        pebbles
+        pebbles: outPebbles,
+        flowers
       });
     }
 
-    // Gravel parking pad beneath the RV
-    zones.push({ kind: "gravel_pad", x: 342, y: 566, w: 324, h: 176 });
-
-    // Dirt/gravel path from top gate opening straight to RV North door
-    zones.push({ kind: "dirt_path", x: 496, y: 26, w: 64, h: 554, orientation: "v" });
-    zones.push({ kind: "dirt_path", x: 482, y: 542, w: 92, h: 38, orientation: "pad" });
+    // Pathway from top gate opening straight to shelter North door (full exit width)
+    zones.push({ kind: "hideout_path", style: hu.pathStyle, x: openLeft, y: 26, w: openW, h: 554, orientation: "v" });
 
     // Leave to Rob zone at the top fence opening
     const leaveZone = { x: 468, y: 26, w: 120, h: 86 };
@@ -3682,90 +3705,376 @@
     walls.push({ x: openRight, y: 20, w: ft, h: yardY - 20, kind: "yard_fence", orientation: "v" });
     walls.push({ x: openLeft - ft, y: 0, w: openRight - openLeft + ft * 2, h: 20, kind: "perimeter" });
 
-    // Walk-in RV building
-    const rvX = 360;
-    const rvY = 580;
-    const rvW = 288;
-    const rvH = 148;
-    const rvWt = 12;
-    const rvDoors = [{ side: "N", x: 528, y: rvY, w: 44, variant: "single" }];
-    const rvWindows = [
-      { side: "N", x: 436, y: rvY, w: 52 },
-      { side: "N", x: 594, y: rvY, w: 40 },
-      { side: "S", x: 436, y: rvY + rvH, w: 52 },
-      { side: "S", x: 594, y: rvY + rvH, w: 40 },
-      { side: "E", x: rvX + rvW, y: rvY + rvH / 2, w: 92 }
-    ];
+    let shelterType = "tent";
+    let shelterWt = 8;
+    let shelterInteriorRect;
+    let computerPoint;
+    let safePoint = null;
+    let closetPoint = null;
 
-    const rvWalls = [];
-    addBuildingPerimeter(rvWalls, rvX, rvY, rvW, rvH, rvWt, rvDoors, rvWindows, windows, "hideout_rv");
-    for (const w of rvWalls) {
-      walls.push(w.kind === "building" ? { ...w, kind: "rv_wall" } : w);
+    if (hu.shelterLevel >= 2) {
+      shelterType = "luxury_rv";
+      // Architectural slate parking pad beneath the Luxury Coach RV
+      zones.push({ kind: "luxury_pad", x: 282, y: 564, w: 460, h: 220 });
+
+      const rvX = 304;
+      const rvY = 580;
+      const rvW = 416;
+      const rvH = 188;
+      const rvWt = 12;
+      shelterWt = rvWt;
+      const rvDoors = [{ side: "N", x: 528, y: rvY, w: 48, variant: "single" }];
+      const rvWindows = [
+        { side: "N", x: 392, y: rvY, w: 72 },
+        { side: "N", x: 644, y: rvY, w: 68 },
+        { side: "S", x: 392, y: rvY + rvH, w: 76 },
+        { side: "S", x: 528, y: rvY + rvH, w: 68 },
+        { side: "S", x: 650, y: rvY + rvH, w: 64 },
+        { side: "E", x: rvX + rvW, y: rvY + rvH / 2, w: 128 }
+      ];
+
+      const rvWalls = [];
+      addBuildingPerimeter(rvWalls, rvX, rvY, rvW, rvH, rvWt, rvDoors, rvWindows, windows, "hideout_rv");
+      for (const w of rvWalls) {
+        walls.push(w.kind === "building" ? { ...w, kind: "rv_luxury_wall" } : w);
+      }
+
+      shelterInteriorRect = {
+        x: rvX + rvWt,
+        y: rvY + rvWt,
+        w: rvW - rvWt * 2,
+        h: rvH - rvWt * 2
+      };
+      zones.push({ kind: "floor", theme: "luxury_rv", ...shelterInteriorRect });
+
+      const rvProbes = [];
+      for (const fy of [0.18, 0.5, 0.82]) {
+        for (const fx of [0.18, 0.5, 0.82]) {
+          rvProbes.push({
+            x: shelterInteriorRect.x + shelterInteriorRect.w * fx,
+            y: shelterInteriorRect.y + shelterInteriorRect.h * fy
+          });
+        }
+      }
+      rooms.push({
+        id: "room_rv",
+        lotId: "hideout_rv",
+        kind: "luxury_rv",
+        ...shelterInteriorRect,
+        probes: rvProbes
+      });
+
+      lots.push({
+        id: "hideout_rv",
+        gx: 0,
+        gy: 0,
+        spanW: 1,
+        spanH: 1,
+        gapMode: null,
+        type: "hideout_rv",
+        variant: "luxury_rv",
+        tier: 2,
+        rect: { x: rvX - 16, y: rvY - 16, w: rvW + 32, h: rvH + 32 },
+        buildingRect: { x: rvX, y: rvY, w: rvW, h: rvH },
+        doors: rvDoors,
+        windows: rvWindows,
+        isIndoor: true,
+        label: "LUXURY COACH RV"
+      });
+
+      // Triple-monitor command desk
+      walls.push({ x: 320, y: 626, w: 36, h: 92, kind: "counter" });
+      props.push({ kind: "rv_luxury_computer", x: 320, y: 626, w: 36, h: 92 });
+      computerPoint = { x: 356, y: 672 };
+
+      // Granite galley kitchen
+      walls.push({ x: 374, y: 594, w: 96, h: 24, kind: "counter" });
+      props.push({ kind: "rv_luxury_kitchen", x: 374, y: 594, w: 96, h: 24 });
+
+      // King master bed
+      walls.push({ x: 374, y: 710, w: 98, h: 42, kind: "counter" });
+      props.push({ kind: "rv_luxury_bed", x: 374, y: 710, w: 98, h: 42 });
+
+      // Cream leather lounge sofa
+      walls.push({ x: 492, y: 722, w: 72, h: 30, kind: "counter" });
+      props.push({ kind: "rv_luxury_lounge", x: 492, y: 722, w: 72, h: 30 });
+
+      // Gold-trimmed vault safe
+      walls.push({ x: 572, y: 596, w: 38, h: 30, kind: "counter" });
+      props.push({ kind: "rv_luxury_safe", x: 572, y: 596, w: 38, h: 30 });
+      safePoint = { x: 591, y: 626 };
+
+      // Outfit closet along south-east wall
+      walls.push({ x: 578, y: 724, w: 46, h: 28, kind: "counter" });
+      props.push({ kind: "rv_closet", x: 578, y: 724, w: 46, h: 28, facing: "N" });
+      closetPoint = { x: 601, y: 724 };
+
+      // Panoramic luxury captain's cockpit
+      walls.push({ x: 686, y: 604, w: 18, h: 140, kind: "counter" });
+      props.push({ kind: "rv_luxury_cab", x: 632, y: 604, w: 72, h: 140 });
+
+      // Exterior coach chassis details & dual porch lights
+      props.push({ kind: "rv_luxury_exterior", x: rvX, y: rvY, w: rvW, h: rvH, doorX: 528, doorW: 48 });
+      props.push({ kind: "rv_porch_light", x: 494, y: rvY - 4 });
+      props.push({ kind: "rv_porch_light", x: 562, y: rvY - 4 });
+    } else if (hu.shelterLevel >= 1) {
+      shelterType = "rv";
+      // Gravel parking pad beneath the RV
+      zones.push({ kind: "gravel_pad", x: 342, y: 566, w: 324, h: 176 });
+
+      // Walk-in RV building
+      const rvX = 360;
+      const rvY = 580;
+      const rvW = 288;
+      const rvH = 148;
+      const rvWt = 12;
+      shelterWt = rvWt;
+      const rvDoors = [{ side: "N", x: 528, y: rvY, w: 44, variant: "single" }];
+      const rvWindows = [
+        { side: "N", x: 436, y: rvY, w: 52 },
+        { side: "N", x: 594, y: rvY, w: 40 },
+        { side: "S", x: 436, y: rvY + rvH, w: 52 },
+        { side: "S", x: 594, y: rvY + rvH, w: 40 },
+        { side: "E", x: rvX + rvW, y: rvY + rvH / 2, w: 92 }
+      ];
+
+      const rvWalls = [];
+      addBuildingPerimeter(rvWalls, rvX, rvY, rvW, rvH, rvWt, rvDoors, rvWindows, windows, "hideout_rv");
+      for (const w of rvWalls) {
+        walls.push(w.kind === "building" ? { ...w, kind: "rv_wall" } : w);
+      }
+
+      shelterInteriorRect = {
+        x: rvX + rvWt,
+        y: rvY + rvWt,
+        w: rvW - rvWt * 2,
+        h: rvH - rvWt * 2
+      };
+      zones.push({ kind: "floor", theme: "rv", ...shelterInteriorRect });
+
+      // Pre-register RV room so lighting/room visibility helpers work smoothly
+      const rvProbes = [];
+      for (const fy of [0.18, 0.5, 0.82]) {
+        for (const fx of [0.18, 0.5, 0.82]) {
+          rvProbes.push({
+            x: shelterInteriorRect.x + shelterInteriorRect.w * fx,
+            y: shelterInteriorRect.y + shelterInteriorRect.h * fy
+          });
+        }
+      }
+      rooms.push({
+        id: "room_rv",
+        lotId: "hideout_rv",
+        kind: "rv",
+        ...shelterInteriorRect,
+        probes: rvProbes
+      });
+
+      lots.push({
+        id: "hideout_rv",
+        gx: 0,
+        gy: 0,
+        spanW: 1,
+        spanH: 1,
+        gapMode: null,
+        type: "hideout_rv",
+        variant: "starter_rv",
+        tier: 1,
+        rect: { x: rvX - 16, y: rvY - 16, w: rvW + 32, h: rvH + 32 },
+        buildingRect: { x: rvX, y: rvY, w: rvW, h: rvH },
+        doors: rvDoors,
+        windows: rvWindows,
+        isIndoor: true,
+        label: "HIDEOUT RV"
+      });
+
+      // RV interior furnishings & computer terminal
+      walls.push({ x: 374, y: 622, w: 32, h: 64, kind: "counter" });
+      props.push({ kind: "rv_computer", x: 374, y: 622, w: 32, h: 64 });
+      computerPoint = { x: 406, y: 654 };
+
+      walls.push({ x: 386, y: 594, w: 68, h: 20, kind: "counter" });
+      props.push({ kind: "rv_kitchen", x: 386, y: 594, w: 68, h: 20 });
+
+      walls.push({ x: 462, y: 594, w: 36, h: 22, kind: "counter" });
+      props.push({ kind: "rv_closet", x: 462, y: 594, w: 36, h: 22, facing: "S" });
+      closetPoint = { x: 480, y: 616 };
+
+      walls.push({ x: 416, y: 694, w: 76, h: 20, kind: "counter" });
+      props.push({ kind: "rv_bunk", x: 416, y: 694, w: 76, h: 20 });
+
+      walls.push({ x: 512, y: 686, w: 32, h: 28, kind: "counter" });
+      props.push({ kind: "rv_safe", x: 512, y: 686, w: 32, h: 28 });
+      safePoint = { x: 528, y: 686 };
+
+      walls.push({ x: 618, y: 602, w: 16, h: 104, kind: "counter" });
+      props.push({ kind: "rv_cab", x: 574, y: 598, w: 60, h: 112 });
+
+      // Exterior RV chassis details & porch light
+      props.push({ kind: "rv_exterior", x: rvX, y: rvY, w: rvW, h: rvH, doorX: 528, doorW: 44 });
+      props.push({ kind: "rv_porch_light", x: 528, y: rvY - 4 });
+    } else {
+      shelterType = "tent";
+      // Compact starter Camp Tent (~half RV size, sleeping bag + laptop, no safe)
+      const tentW = 156;
+      const tentH = 116;
+      const tentWt = 8;
+      shelterWt = tentWt;
+      const tentX = cx - tentW / 2; // 450
+      const tentY = 580;
+      const tentDoors = [{ side: "N", x: 528, y: tentY, w: 46, variant: "single" }];
+
+      const tentWalls = [];
+      addBuildingPerimeter(tentWalls, tentX, tentY, tentW, tentH, tentWt, tentDoors, [], windows, "hideout_tent");
+      for (const w of tentWalls) {
+        walls.push(w.kind === "building" ? { ...w, kind: "tent_wall" } : w);
+      }
+
+      shelterInteriorRect = {
+        x: tentX + tentWt,
+        y: tentY + tentWt,
+        w: tentW - tentWt * 2,
+        h: tentH - tentWt * 2
+      };
+      zones.push({ kind: "floor", theme: "tent", ...shelterInteriorRect });
+
+      const tentProbes = [];
+      for (const fy of [0.18, 0.5, 0.82]) {
+        for (const fx of [0.18, 0.5, 0.82]) {
+          tentProbes.push({
+            x: shelterInteriorRect.x + shelterInteriorRect.w * fx,
+            y: shelterInteriorRect.y + shelterInteriorRect.h * fy
+          });
+        }
+      }
+      rooms.push({
+        id: "room_tent",
+        lotId: "hideout_tent",
+        kind: "tent",
+        ...shelterInteriorRect,
+        probes: tentProbes
+      });
+
+      lots.push({
+        id: "hideout_tent",
+        gx: 0,
+        gy: 0,
+        spanW: 1,
+        spanH: 1,
+        gapMode: null,
+        type: "hideout_tent",
+        variant: "starter_tent",
+        tier: 1,
+        rect: { x: tentX - 16, y: tentY - 16, w: tentW + 32, h: tentH + 32 },
+        buildingRect: { x: tentX, y: tentY, w: tentW, h: tentH },
+        doors: tentDoors,
+        windows: [],
+        isIndoor: true,
+        label: "CAMP TENT"
+      });
+
+      // Tent interior furnishings: sleeping bag (walkable) + laptop crate
+      props.push({ kind: "tent_sleeping_bag", x: 468, y: 616, w: 34, h: 64 });
+
+      walls.push({ x: 556, y: 626, w: 34, h: 42, kind: "counter" });
+      props.push({ kind: "tent_laptop", x: 556, y: 626, w: 34, h: 42 });
+      computerPoint = { x: 556, y: 647 };
+      safePoint = null;
+
+      props.push({ kind: "tent_exterior", x: tentX, y: tentY, w: tentW, h: tentH, doorX: 528, doorW: 46 });
+      props.push({ kind: "tent_lantern", x: 498, y: tentY - 6 });
     }
 
-    const rvInteriorRect = {
-      x: rvX + rvWt,
-      y: rvY + rvWt,
-      w: rvW - rvWt * 2,
-      h: rvH - rvWt * 2
-    };
-    zones.push({ kind: "floor", theme: "rv", ...rvInteriorRect });
+    // Optional walk-in Hideout Shed (square with doors on all 4 sides)
+    if (hu.shed && hu.shed.owned && hu.shed.placed) {
+      const isMetalShed = Boolean(hu.shed.upgrades && hu.shed.upgrades.metal);
+      const shedSize = (HIDEOUT_SHED_DEF && HIDEOUT_SHED_DEF.size) || 200;
+      const shedWt = (HIDEOUT_SHED_DEF && HIDEOUT_SHED_DEF.wallThickness) || 10;
+      const sx = Math.round(hu.shed.x - shedSize / 2);
+      const sy = Math.round(hu.shed.y - shedSize / 2);
+      const shedDoors = [
+        { side: "N", x: sx + shedSize / 2, y: sy, w: 44, variant: "single" },
+        { side: "S", x: sx + shedSize / 2, y: sy + shedSize, w: 44, variant: "single" },
+        { side: "W", x: sx, y: sy + shedSize / 2, w: 44, variant: "single" },
+        { side: "E", x: sx + shedSize, y: sy + shedSize / 2, w: 44, variant: "single" }
+      ];
 
-    // Pre-register RV room so lighting/room visibility helpers work smoothly
-    const rvProbes = [];
-    for (const fy of [0.18, 0.5, 0.82]) {
-      for (const fx of [0.18, 0.5, 0.82]) {
-        rvProbes.push({
-          x: rvInteriorRect.x + rvInteriorRect.w * fx,
-          y: rvInteriorRect.y + rvInteriorRect.h * fy
-        });
+      const shedWalls = [];
+      addBuildingPerimeter(shedWalls, sx, sy, shedSize, shedSize, shedWt, shedDoors, [], windows, "hideout_shed");
+      for (const w of shedWalls) {
+        walls.push(w.kind === "building" ? { ...w, kind: isMetalShed ? "shed_metal_wall" : "shed_wall" } : w);
+      }
+
+      const shedInteriorRect = {
+        x: sx + shedWt,
+        y: sy + shedWt,
+        w: shedSize - shedWt * 2,
+        h: shedSize - shedWt * 2
+      };
+      zones.push({ kind: "floor", theme: isMetalShed ? "metal_shed" : "shed", ...shedInteriorRect });
+
+      const shedProbes = [];
+      for (const fy of [0.18, 0.5, 0.82]) {
+        for (const fx of [0.18, 0.5, 0.82]) {
+          shedProbes.push({
+            x: shedInteriorRect.x + shedInteriorRect.w * fx,
+            y: shedInteriorRect.y + shedInteriorRect.h * fy
+          });
+        }
+      }
+      rooms.push({
+        id: "room_shed",
+        lotId: "hideout_shed",
+        kind: isMetalShed ? "metal_shed" : "shed",
+        ...shedInteriorRect,
+        probes: shedProbes
+      });
+
+      lots.push({
+        id: "hideout_shed",
+        gx: 0,
+        gy: 0,
+        spanW: 1,
+        spanH: 1,
+        gapMode: null,
+        type: "hideout_shed",
+        variant: isMetalShed ? "metal_shed" : "wood_shed",
+        tier: isMetalShed ? 2 : 1,
+        rect: { x: sx - 16, y: sy - 16, w: shedSize + 32, h: shedSize + 32 },
+        buildingRect: { x: sx, y: sy, w: shedSize, h: shedSize },
+        doors: shedDoors,
+        windows: [],
+        isIndoor: true,
+        label: isMetalShed ? "METAL SHED" : "SHED"
+      });
+
+      props.push({
+        kind: isMetalShed ? "shed_metal_exterior" : "shed_exterior",
+        x: sx,
+        y: sy,
+        w: shedSize,
+        h: shedSize,
+        doorW: 44
+      });
+
+      if (hu.shed.upgrades && hu.shed.upgrades.couch) {
+        const couchRect = { x: sx + 14, y: sy + 14, w: 60, h: 28 };
+        walls.push({ ...couchRect, kind: "counter" });
+        props.push({ kind: "shed_couch", ...couchRect });
       }
     }
-    rooms.push({
-      id: "room_rv",
-      lotId: "hideout_rv",
-      kind: "rv",
-      ...rvInteriorRect,
-      probes: rvProbes
-    });
 
-    lots.push({
-      id: "hideout_rv",
-      gx: 0,
-      gy: 0,
-      spanW: 1,
-      spanH: 1,
-      gapMode: null,
-      type: "hideout_rv",
-      variant: "starter_rv",
-      tier: 1,
-      rect: { x: rvX - 16, y: rvY - 16, w: rvW + 32, h: rvH + 32 },
-      buildingRect: { x: rvX, y: rvY, w: rvW, h: rvH },
-      doors: rvDoors,
-      windows: rvWindows,
-      isIndoor: true,
-      label: "HIDEOUT RV"
-    });
+    // Optional wide-spaced pathway lights (156px clearance for vehicles)
+    if (hu.pathLights) {
+      for (const ly of [215, 345, 475]) {
+        props.push({ kind: "path_lamp", x: openLeft - 16, y: ly });
+        props.push({ kind: "path_lamp", x: openRight + 16, y: ly });
+      }
+    }
 
-    // RV interior furnishings & computer terminal
-    walls.push({ x: 374, y: 622, w: 32, h: 64, kind: "counter" });
-    props.push({ kind: "rv_computer", x: 374, y: 622, w: 32, h: 64 });
-    const computerPoint = { x: 406, y: 654 };
-
-    walls.push({ x: 416, y: 594, w: 68, h: 20, kind: "counter" });
-    props.push({ kind: "rv_kitchen", x: 416, y: 594, w: 68, h: 20 });
-
-    walls.push({ x: 416, y: 694, w: 76, h: 20, kind: "counter" });
-    props.push({ kind: "rv_bunk", x: 416, y: 694, w: 76, h: 20 });
-
-    walls.push({ x: 618, y: 602, w: 16, h: 104, kind: "counter" });
-    props.push({ kind: "rv_cab", x: 574, y: 598, w: 60, h: 112 });
-
-    // Exterior RV chassis details & yard lighting props
-    props.push({ kind: "rv_exterior", x: rvX, y: rvY, w: rvW, h: rvH, doorX: 528, doorW: 44 });
+    // Yard gate lamps
     props.push({ kind: "gate_lamp", x: openLeft - 6, y: yardY + 4 });
     props.push({ kind: "gate_lamp", x: openRight + 6, y: yardY + 4 });
-    props.push({ kind: "rv_porch_light", x: 528, y: rvY - 4 });
 
     const spawn = { x: 528, y: 522 };
 
@@ -3774,6 +4083,10 @@
       seed,
       isDebug: false,
       isHideout: true,
+      hideoutUpgrades: hu,
+      shelterType,
+      grassLevel: hu.grassLevel,
+      pathStyle: hu.pathStyle,
       debugRowLabels: [],
       world: {
         width: worldW,
@@ -3784,15 +4097,18 @@
         lotSize,
         sidewalkWidth: 0,
         crosswalkWidth: 0,
-        wallThickness: rvWt,
+        wallThickness: shelterWt,
         singleDoorWidth: 44,
         doubleDoorWidth: 68,
         borderWall: 20
       },
       yardRect: { x: yardX, y: yardY, w: yardW, h: yardH },
       grassPatches,
-      rvInteriorRect,
+      shelterInteriorRect,
+      rvInteriorRect: shelterInteriorRect,
       computerPoint,
+      safePoint,
+      closetPoint,
       leaveZone,
       lots,
       zones,
