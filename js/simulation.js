@@ -391,7 +391,8 @@
         y: s.y,
         def,
         taken: false,
-        onDesk: !!s.onDesk
+        onDesk: !!s.onDesk,
+        facing: s.facing != null ? s.facing : null
       };
     });
 

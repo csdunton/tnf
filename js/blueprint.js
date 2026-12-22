@@ -853,6 +853,7 @@
     const addLoot = (lotId, x, y, itemId, opts) => {
       const sock = { id: `l_${lootId++}`, lotId, x, y, itemId };
       if (opts && opts.onDesk) sock.onDesk = true;
+      if (opts && opts.facing != null) sock.facing = opts.facing;
       lootSockets.push(sock);
     };
 
@@ -3463,6 +3464,53 @@
         if (keptCameras.length >= targetCamCount) break;
         keptSet.add(c);
         keptCameras.push(c);
+      }
+    }
+
+    // Orient ATMs to face into the center/interior of their room or lot, and registers to match their counter NPC
+    const pointInRect = (px, py, r) => r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+    const facingIntoContainer = (s) => {
+      let box = rooms.find((r) => r.lotId === s.lotId && pointInRect(s.x, s.y, r));
+      if (!box) {
+        const lot = lots.find((l) => l.id === s.lotId);
+        if (lot) {
+          if (pointInRect(s.x, s.y, lot.buildingRect)) box = lot.buildingRect;
+          else if (pointInRect(s.x, s.y, lot.extraRect)) box = lot.extraRect;
+          else if (pointInRect(s.x, s.y, lot.rect)) box = lot.rect;
+          else box = lot.buildingRect || lot.rect;
+        }
+      }
+      if (!box) return Math.PI / 2;
+      const dL = s.x - box.x;
+      const dR = (box.x + box.w) - s.x;
+      const dT = s.y - box.y;
+      const dB = (box.y + box.h) - s.y;
+      const minEdge = Math.min(dL, dR, dT, dB);
+      if (minEdge === dL) return 0;            // East
+      if (minEdge === dR) return Math.PI;      // West
+      if (minEdge === dT) return Math.PI / 2;  // South
+      return -Math.PI / 2;                     // North
+    };
+    for (const sock of lootSockets) {
+      if (sock.facing != null) continue;
+      if (sock.itemId === "atm_cash") {
+        sock.facing = facingIntoContainer(sock);
+      } else if (sock.itemId === "register_cash" || sock.itemId === "cash_box") {
+        let nearest = null;
+        let nearestDist = Infinity;
+        for (const civ of civilians) {
+          if (civ.lotId !== sock.lotId) continue;
+          const d = Math.hypot(civ.x - sock.x, civ.y - sock.y);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearest = civ;
+          }
+        }
+        if (nearest && nearestDist <= 120 && nearest.facing != null) {
+          sock.facing = nearest.facing;
+        } else {
+          sock.facing = facingIntoContainer(sock);
+        }
       }
     }
 

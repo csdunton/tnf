@@ -366,7 +366,6 @@
       const nodes = bp.patrolNodes || [];
       const edges = bp.patrolEdges || [];
 
-      // Identify true intersections (active horizontal AND vertical road segments meet)
       const hasH = new Array(nodes.length).fill(false);
       const hasV = new Array(nodes.length).fill(false);
       for (const [a, b] of edges) {
@@ -383,7 +382,6 @@
       }
       const isIntersection = nodes.map((_, i) => hasH[i] && hasV[i]);
 
-      // Dashed yellow centerlines trimmed clear of intersections & crosswalk corridors
       ctx.strokeStyle = "rgba(245, 185, 66, 0.24)";
       ctx.lineWidth = 2.5;
       ctx.setLineDash([16, 18]);
@@ -410,7 +408,6 @@
       }
       ctx.setLineDash([]);
 
-      // Sidewalk-aligned zebra crosswalk bars at intersection approaches
       ctx.fillStyle = "rgba(226, 232, 240, 0.14)";
       const cwCenter = rw / 2 + cwSetback + cwLen / 2;
       const curbMargin = 10;
@@ -429,7 +426,6 @@
         if (len < cwCenter * 2 + cwLen) continue;
 
         if (Math.abs(dx) > Math.abs(dy)) {
-          // Horizontal road segment
           const dir = dx > 0 ? 1 : -1;
           if (isIntersection[a]) {
             const x = na.x + dir * cwCenter;
@@ -446,7 +442,6 @@
             }
           }
         } else {
-          // Vertical road segment
           const dir = dy > 0 ? 1 : -1;
           if (isIntersection[a]) {
             const y = na.y + dir * cwCenter;
@@ -470,7 +465,6 @@
     function drawSidewalkSlabs(x, y, w, h, view) {
       const isPerimeter = w >= 200 && h >= 200;
 
-      // Dark mortar bed underneath all individual tiles
       ctx.fillStyle = "#141416";
       ctx.fillRect(x, y, w, h);
 
@@ -613,7 +607,6 @@
         }
         if (z.kind === "perimeter_sidewalk") {
           drawSidewalkSlabs(z.x, z.y, z.w, z.h, view);
-          // Subtle inner wall shadow strip around the outer wall perimeter
           ctx.strokeStyle = "rgba(0, 0, 0, 0.32)";
           ctx.lineWidth = 4;
           ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
@@ -650,7 +643,6 @@
             ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
           }
         } else if (z.kind === "pond") {
-          // Stone embankment rim
           ctx.fillStyle = "#475569";
           ctx.beginPath();
           ctx.roundRect(z.x - 5, z.y - 5, z.w + 10, z.h + 10, 24);
@@ -659,7 +651,6 @@
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Deep teal-blue water basin
           ctx.fillStyle = "#0c3b52";
           ctx.beginPath();
           ctx.roundRect(z.x, z.y, z.w, z.h, 20);
@@ -669,7 +660,6 @@
           ctx.roundRect(z.x + 10, z.y + 10, z.w - 20, z.h - 20, 14);
           ctx.fill();
 
-          // Gentle animated water ripples
           ctx.save();
           ctx.beginPath();
           ctx.roundRect(z.x + 4, z.y + 4, z.w - 8, z.h - 8, 17);
@@ -691,7 +681,6 @@
             ctx.stroke();
           });
 
-          // Deterministic lily pads clear of the central footbridge
           const pads = [
             { px: z.x + z.w * 0.17, py: z.y + z.h * 0.28, r: 8, flower: "#f9a8d4" },
             { px: z.x + z.w * 0.24, py: z.y + z.h * 0.72, r: 9.5, flower: null },
@@ -718,10 +707,8 @@
           });
           ctx.restore();
         } else if (z.kind === "wood_bridge") {
-          // Soft drop shadow onto the water below
           ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
           ctx.fillRect(z.x + 5, z.y + 4, z.w, z.h);
-          // Timber plank deck
           ctx.fillStyle = "#5c3d28";
           ctx.fillRect(z.x, z.y, z.w, z.h);
           ctx.strokeStyle = "rgba(15, 10, 8, 0.45)";
@@ -732,11 +719,9 @@
             ctx.lineTo(z.x + z.w, py);
             ctx.stroke();
           }
-          // Subtle wood grain highlight
           ctx.fillStyle = "rgba(255, 237, 213, 0.06)";
           ctx.fillRect(z.x + 10, z.y, 12, z.h);
           ctx.fillRect(z.x + z.w - 22, z.y, 10, z.h);
-          // Raised timber side rails & posts
           ctx.fillStyle = "#7c5338";
           ctx.fillRect(z.x, z.y, 6, z.h);
           ctx.fillRect(z.x + z.w - 6, z.y, 6, z.h);
@@ -782,7 +767,6 @@
         } else if (z.kind === "hideout_outer") {
           ctx.fillStyle = "#0e1410";
           ctx.fillRect(z.x, z.y, z.w, z.h);
-          // Subtle outer brush dots beyond the yard fence
           ctx.fillStyle = "rgba(33, 55, 36, 0.28)";
           for (let ox = 24; ox < z.w; ox += 48) {
             ctx.beginPath();
@@ -794,7 +778,6 @@
           ctx.fillStyle = "#213724";
           ctx.fillRect(z.x, z.y, z.w, z.h);
 
-          // Organic patchy grass & bare dirt blotches
           const patches = bp.grassPatches || [];
           for (let i = 0; i < patches.length; i++) {
             const p = patches[i];
@@ -844,7 +827,6 @@
             ctx.restore();
           }
 
-          // Subtle worn border darkening along the perimeter fence
           ctx.strokeStyle = "rgba(10, 14, 11, 0.38)";
           ctx.lineWidth = 10;
           ctx.strokeRect(z.x + 5, z.y + 5, z.w - 10, z.h - 10);
@@ -856,7 +838,6 @@
           ctx.strokeStyle = "rgba(148, 134, 116, 0.22)";
           ctx.lineWidth = 2;
           ctx.stroke();
-          // Deterministic gravel speckles
           for (let gx = z.x + 12; gx < z.x + z.w - 10; gx += 18) {
             for (let gy = z.y + 12; gy < z.y + z.h - 10; gy += 16) {
               const hash = ((gx * 37 + gy * 17) & 7);
@@ -879,7 +860,6 @@
             ctx.fillRect(z.x, z.y, z.w, z.h);
             ctx.fillStyle = "#574a3a";
             ctx.fillRect(z.x + 9, z.y, z.w - 18, z.h);
-            // Worn gravel speckles down the path
             for (let py = z.y + 10; py < z.y + z.h - 8; py += 16) {
               const h1 = ((py * 13) % 19) - 9;
               const h2 = ((py * 29) % 34) - 17;
@@ -888,7 +868,6 @@
               ctx.fillStyle = "rgba(32, 26, 20, 0.3)";
               ctx.fillRect(z.x + z.w / 2 + h2, py + 7, 2.2, 1.8);
             }
-            // Subtle worn path shoulders
             ctx.strokeStyle = "rgba(28, 23, 17, 0.38)";
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -908,7 +887,6 @@
           ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
           ctx.setLineDash([]);
 
-          // Animated upward chevrons signaling exit
           const bob = Math.sin(time * 4.5) * 3;
           ctx.fillStyle = "#fde68a";
           ctx.font = "800 11px Segoe UI, sans-serif";
@@ -922,7 +900,6 @@
         }
       }
 
-      // Debug City row signposts painted down West Main Avenue
       if (bp.isDebug && bp.debugRowLabels && bp.debugRowLabels.length) {
         ctx.save();
         ctx.textAlign = "center";
@@ -976,7 +953,6 @@
       ctx.rect(rect.x, rect.y, rect.w, rect.h);
       ctx.clip();
 
-      // Soft wall-edge ambient shadow falloff on all 4 sides
       const depth = Math.min(42, rect.w * 0.25, rect.h * 0.25);
       const dark = `rgba(5, 8, 14, ${edgeShadowAlpha})`;
       const clear = "rgba(5, 8, 14, 0)";
@@ -1005,7 +981,6 @@
       ctx.fillStyle = gRight;
       ctx.fillRect(rect.x + rect.w - depth, rect.y, depth, rect.h);
 
-      // Overhead ceiling downlight pools
       for (const l of lights) {
         const gWide = ctx.createRadialGradient(l.cx, l.cy, 4, l.cx, l.cy, l.r);
         gWide.addColorStop(0, innerColor);
@@ -1084,7 +1059,6 @@
           ctx.fillStyle = theme.base;
           ctx.fillRect(z.x, z.y, z.w, z.h);
           if (z.theme === "rv") {
-            // Warm horizontal wood-plank laminate floor inside the RV
             ctx.strokeStyle = "rgba(20, 14, 8, 0.34)";
             ctx.lineWidth = 1;
             for (let ty = z.y + 14; ty < z.y + z.h; ty += 14) {
@@ -1101,7 +1075,6 @@
               ctx.stroke();
             }
           } else {
-            // Subtle interior floor tile grid
             ctx.strokeStyle = "rgba(255,255,255,0.035)";
             ctx.lineWidth = 1;
             for (let tx = z.x + 32; tx < z.x + z.w; tx += 32) {
@@ -1119,7 +1092,6 @@
           }
 
           if (z.w > 600) {
-            // 2x1 merged: West Wing + East Wing public floor
             const innerExtra = extraRooms.find(
               (er) => er.x >= z.x && er.x < z.x + z.w && er.y >= z.y && er.y < z.y + z.h
             );
@@ -1148,7 +1120,6 @@
               0.28
             );
           } else if (z.h > 600) {
-            // 1x2 merged: North Hall + South Showroom
             const innerExtra = extraRooms.find(
               (er) => er.x >= z.x && er.x < z.x + z.w && er.y >= z.y && er.y < z.y + z.h
             );
@@ -1173,7 +1144,6 @@
               0.28
             );
           } else {
-            // 1x1 or Walkway wing
             const innerVaults = vaults.filter(
               (v) => v.x >= z.x && v.x < z.x + z.w && v.y >= z.y && v.y < z.y + z.h
             );
@@ -1187,7 +1157,6 @@
             );
           }
         } else if (z.kind === "extra_room") {
-          // Distinct interior room spanning the former road gap
           ctx.fillStyle = "#2c384d";
           ctx.fillRect(z.x, z.y, z.w, z.h);
           ctx.fillStyle = "rgba(56, 189, 248, 0.06)";
@@ -1276,7 +1245,6 @@
         ctx.fillStyle = "#0b0f18";
         ctx.fillRect(room.x, room.y, room.w, room.h);
 
-        // Subtle architectural diagonal hatch
         ctx.strokeStyle = "rgba(148, 163, 184, 0.045)";
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -1303,7 +1271,6 @@
         return wantInterior ? isInteriorItem : !isInteriorItem;
       };
 
-      // Soft drop shadows (structural pass only, skipped for counters & windows)
       if (!wantInterior) {
         ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
         for (const w of bp.walls) {
@@ -1313,8 +1280,6 @@
           ctx.fillRect(w.x + 5, w.y + 7, w.w, w.h);
         }
 
-        // Two-pass continuous building walls (structural pass)
-        // 1) Merge all solid wall base fills seamlessly
         ctx.fillStyle = "#4b5568";
         for (const w of bp.walls) {
           if (w.kind !== "building") continue;
@@ -1322,7 +1287,6 @@
           if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
           ctx.fillRect(w.x, w.y, w.w, w.h);
         }
-        // 2) Add top bevel highlight only on horizontal runs, trimmed away from vertical wall caps
         ctx.fillStyle = "#64748b";
         for (const w of bp.walls) {
           if (w.kind !== "building" || w.w < w.h) continue;
@@ -1345,7 +1309,6 @@
           if (hw > 0) ctx.fillRect(hx, w.y, hw, Math.min(4, w.h));
         }
 
-        // Two-pass continuous hedges/bushes (extend inner fill across touching L-hedge joints)
         const isTreeTrunkBox = (w) => {
           if (w.kind !== "hedge" || Math.abs(w.w - w.h) > 4 || w.w > 46) return false;
           const wx = w.x + w.w / 2;
@@ -1381,9 +1344,8 @@
         }
       }
 
-      // Solid & glass geometry
       for (const w of bp.walls) {
-        if (w.kind === "vehicle" || w.kind === "water") continue; // van drawn in props, water drawn in zones
+        if (w.kind === "vehicle" || w.kind === "water") continue;
         if (!matchesPass(w)) continue;
         if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
         if (w.kind === "perimeter") {
@@ -1407,17 +1369,15 @@
             }
           }
         } else if (w.kind === "building") {
-          continue; // Rendered seamlessly in the two-pass block above
+          continue;
         } else if (w.kind === "window") {
           const isH = w.orientation !== "v";
           if (w.broken) {
             const stub = 5;
             if (isH) {
-              // Outer thin broken sill rails
               ctx.fillStyle = "rgba(71, 85, 105, 0.55)";
               ctx.fillRect(w.x, w.y, w.w, 1.5);
               ctx.fillRect(w.x, w.y + w.h - 1.5, w.w, 1.5);
-              // Short dark steel frame stubs at both ends
               ctx.fillStyle = "#1e293b";
               ctx.fillRect(w.x, w.y, stub, w.h);
               ctx.fillRect(w.x + w.w - stub, w.y, stub, w.h);
@@ -1426,7 +1386,6 @@
               ctx.fillRect(w.x, w.y + w.h - 2.5, stub, 2.5);
               ctx.fillRect(w.x + w.w - stub, w.y, stub, 2.5);
               ctx.fillRect(w.x + w.w - stub, w.y + w.h - 2.5, stub, 2.5);
-              // Jagged translucent cyan glass teeth sticking inward from both ends
               const teeth = [
                 { y0: w.y + 2, y1: w.y + 6.5, len: 6 },
                 { y0: w.y + w.h * 0.35, y1: w.y + w.h * 0.65, len: 4.5 },
@@ -1456,11 +1415,9 @@
                 ctx.stroke();
               }
             } else {
-              // Outer thin broken sill rails
               ctx.fillStyle = "rgba(71, 85, 105, 0.55)";
               ctx.fillRect(w.x, w.y, 1.5, w.h);
               ctx.fillRect(w.x + w.w - 1.5, w.y, 1.5, w.h);
-              // Short dark steel frame stubs at both ends
               ctx.fillStyle = "#1e293b";
               ctx.fillRect(w.x, w.y, w.w, stub);
               ctx.fillRect(w.x, w.y + w.h - stub, w.w, stub);
@@ -1469,7 +1426,6 @@
               ctx.fillRect(w.x + w.w - 2.5, w.y, 2.5, stub);
               ctx.fillRect(w.x, w.y + w.h - stub, 2.5, stub);
               ctx.fillRect(w.x + w.w - 2.5, w.y + w.h - stub, 2.5, stub);
-              // Jagged translucent cyan glass teeth sticking inward from both ends
               const teeth = [
                 { x0: w.x + 2, x1: w.x + 6.5, len: 6 },
                 { x0: w.x + w.w * 0.35, x1: w.x + w.w * 0.65, len: 4.5 },
@@ -1500,20 +1456,16 @@
               }
             }
           } else {
-            // Dark steel frame & outer stone sill
             ctx.fillStyle = "#1e293b";
             ctx.fillRect(w.x, w.y, w.w, w.h);
             ctx.fillStyle = "#475569";
             if (isH) {
               ctx.fillRect(w.x, w.y, w.w, 3);
               ctx.fillRect(w.x, w.y + w.h - 3, w.w, 3);
-              // Translucent cyan-blue glass band
               ctx.fillStyle = "rgba(125, 211, 252, 0.34)";
               ctx.fillRect(w.x + 2, w.y + 4, w.w - 4, w.h - 8);
-              // Specular glint line
               ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
               ctx.fillRect(w.x + 4, w.y + 5.5, w.w - 8, 1.8);
-              // Aluminum mullions
               ctx.fillStyle = "#1e293b";
               const panes = w.w >= 72 ? 3 : 2;
               for (let m = 1; m < panes; m++) {
@@ -1542,10 +1494,9 @@
           ctx.lineWidth = 1;
           ctx.strokeRect(w.x, w.y, w.w, w.h);
         } else if (w.kind === "hedge") {
-          continue; // Rendered seamlessly in the two-pass block above
+          continue;
         } else if (w.kind === "yard_fence") {
           const isH = w.orientation ? w.orientation === "h" : w.w >= w.h;
-          // Galvanized chain-link band with subtle diamond mesh ticks
           ctx.fillStyle = "#2e3946";
           ctx.fillRect(w.x, w.y, w.w, w.h);
           ctx.strokeStyle = "rgba(148, 163, 184, 0.36)";
@@ -1561,7 +1512,6 @@
               ctx.lineTo(mx - 3, w.y + w.h - 1);
             }
             ctx.stroke();
-            // Chunky fence posts
             for (let px = w.x; px <= w.x + w.w; px += 44) {
               const ex = Math.min(px, w.x + w.w - 4);
               ctx.fillStyle = "#334155";
@@ -1597,7 +1547,6 @@
             ctx.fillRect(w.x - 0.5, w.y + w.h - 4.5, w.w + 1, 5);
           }
         } else if (w.kind === "rv_wall") {
-          // Cream/aluminum camper shell with retro amber-ochre exterior stripe
           ctx.fillStyle = "#cbd5e1";
           ctx.fillRect(w.x, w.y, w.w, w.h);
           ctx.fillStyle = "#e2e8f0";
@@ -1637,13 +1586,11 @@
           };
           const pal = palettes[pr.style] || palettes.oak;
 
-          // Soft ground drop shadow
           ctx.fillStyle = "rgba(0, 0, 0, 0.30)";
           ctx.beginPath();
           ctx.arc(pr.x + 5, pr.y + 6, r * 0.96, 0, Math.PI * 2);
           ctx.fill();
 
-          // Subtle scalloped outer foliage lobes (dark base)
           const lobes = pr.style === "willow" ? 9 : 7;
           ctx.fillStyle = pal.dark;
           ctx.beginPath();
@@ -1658,7 +1605,6 @@
           }
           ctx.fill();
 
-          // Mid canopy puffs shifted slightly toward top-left light
           ctx.fillStyle = pal.mid;
           ctx.beginPath();
           for (let i = 0; i < lobes; i++) {
@@ -1673,7 +1619,6 @@
           ctx.arc(pr.x - 1, pr.y - 1, r * 0.56, 0, Math.PI * 2);
           ctx.fill();
 
-          // Upper sunlit foliage clusters
           ctx.fillStyle = pal.light;
           ctx.beginPath();
           ctx.arc(pr.x - r * 0.22, pr.y - r * 0.22, r * 0.44, 0, Math.PI * 2);
@@ -1681,7 +1626,6 @@
           ctx.arc(pr.x - r * 0.30, pr.y + r * 0.12, r * 0.26, 0, Math.PI * 2);
           ctx.fill();
 
-          // Crisp crown highlight speckles
           ctx.fillStyle = pal.hi;
           ctx.beginPath();
           ctx.arc(pr.x - r * 0.28, pr.y - r * 0.30, r * 0.18, 0, Math.PI * 2);
@@ -1690,7 +1634,6 @@
         } else if (pr.kind === "bench") {
           ctx.fillStyle = "rgba(0,0,0,0.34)";
           ctx.fillRect(pr.x + 2, pr.y + 3, pr.w, pr.h);
-          // Warm wooden slats
           ctx.fillStyle = "#7c4d2b";
           ctx.fillRect(pr.x + 2, pr.y, pr.w - 4, pr.h);
           ctx.strokeStyle = "#452815";
@@ -1701,12 +1644,10 @@
           ctx.moveTo(pr.x + 2, pr.y + pr.h * 0.68);
           ctx.lineTo(pr.x + pr.w - 2, pr.y + pr.h * 0.68);
           ctx.stroke();
-          // Dark slate iron end frames
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(pr.x, pr.y - 1, 3.5, pr.h + 2);
           ctx.fillRect(pr.x + pr.w - 3.5, pr.y - 1, 3.5, pr.h + 2);
         } else if (pr.kind === "flowerbed") {
-          // Stone border & dark soil bed
           ctx.fillStyle = "rgba(0,0,0,0.28)";
           ctx.fillRect(pr.x + 2, pr.y + 2, pr.w, pr.h);
           ctx.fillStyle = "#64748b";
@@ -1715,7 +1656,6 @@
           ctx.fill();
           ctx.fillStyle = "#1f2421";
           ctx.fillRect(pr.x + 3, pr.y + 3, pr.w - 6, pr.h - 6);
-          // Leafy foliage tufts
           ctx.fillStyle = "#166534";
           const cols = Math.max(3, Math.floor((pr.w - 8) / 8));
           for (let i = 0; i < cols; i++) {
@@ -1725,7 +1665,6 @@
             ctx.arc(fx, fy, 3.6, 0, Math.PI * 2);
             ctx.fill();
           }
-          // Clustered blossoms
           const colors = pr.palette === "royal"
             ? ["#dc2626", "#f59e0b", "#ef4444", "#fde047"]
             : ["#f472b6", "#c084fc", "#fef3c7", "#fb7185"];
@@ -1744,7 +1683,6 @@
           ctx.beginPath();
           ctx.arc(pr.x + 3, pr.y + 4, r, 0, Math.PI * 2);
           ctx.fill();
-          // Stepped marble pedestal
           ctx.fillStyle = "#94a3b8";
           ctx.beginPath();
           ctx.roundRect(pr.x - r * 0.85, pr.y - r * 0.85, r * 1.7, r * 1.7, 4);
@@ -1756,7 +1694,6 @@
           ctx.strokeStyle = "#e2e8f0";
           ctx.lineWidth = 1.2;
           ctx.stroke();
-          // Golden-bronze sculpted centerpiece
           ctx.fillStyle = "#d97706";
           ctx.beginPath();
           ctx.arc(pr.x, pr.y, r * 0.44, 0, Math.PI * 2);
@@ -1803,7 +1740,6 @@
           ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
           ctx.stroke();
         } else if (pr.kind === "bollard") {
-          // Pedestrian stone/steel bollard with warm amber cap
           ctx.fillStyle = "rgba(0,0,0,0.36)";
           ctx.beginPath();
           ctx.arc(pr.x + 2, pr.y + 2.5, pr.r, 0, Math.PI * 2);
@@ -1820,14 +1756,13 @@
           ctx.arc(pr.x, pr.y, pr.r * 0.35, 0, Math.PI * 2);
           ctx.fill();
         } else if (pr.kind === "desk") {
-          // Detailed reception / teller / checkout desk top surface
           const isH = pr.orientation !== "v";
           const cx = pr.x + pr.w / 2;
           const cy = pr.y + pr.h / 2;
           const styleColors = {
-            bank: { top: "#5b5563", trim: "#f5b942", mat: "#1e293b" },
+            bank: { top: "#5b5563", trim: "#8a8594", mat: "#1e293b" },
             jewelry: { top: "#4c2c42", trim: "#f472b6", mat: "#701a4e" },
-            pawn: { top: "#4a3728", trim: "#eab308", mat: "#14532d" },
+            pawn: { top: "#4a3728", trim: "#8c725e", mat: "#14532d" },
             tech: { top: "#1e293b", trim: "#38bdf8", mat: "#0f172a" },
             register: { top: "#5c4033", trim: "#a1887f", mat: "#3e2723" },
             reception: { top: "#3b475a", trim: "#94a3b8", mat: "#1e293b" }
@@ -1841,7 +1776,6 @@
 
           if (isH) {
             if (pr.style === "bank") {
-              // Brass teller divider bar & dual side terminals
               ctx.fillStyle = "#f5b942";
               ctx.fillRect(pr.x + 8, pr.y + pr.h - 5, pr.w - 16, 2);
               ctx.fillStyle = "#0f172a";
@@ -1851,7 +1785,6 @@
               ctx.fillRect(pr.x + 14, pr.y + 6, 12, 4);
               ctx.fillRect(pr.x + pr.w - 26, pr.y + 6, 12, 4);
             } else if (pr.style === "jewelry") {
-              // Velvet mat & brass tray on sides
               ctx.fillStyle = sc.mat;
               ctx.fillRect(cx - 26, pr.y + 4, 52, pr.h - 8);
               ctx.strokeStyle = "#f472b6";
@@ -1861,7 +1794,6 @@
               ctx.fillRect(pr.x + 12, pr.y + 6, 12, 8);
             } else if (pr.style === "pawn") {
               if (pr.hasRegister) {
-                // Leave center clear for the cash register icon; emerald appraisal mat & ledger on sides
                 ctx.fillStyle = sc.mat;
                 ctx.fillRect(pr.x + 10, pr.y + 5, 22, pr.h - 10);
                 ctx.strokeStyle = "#eab308";
@@ -1872,7 +1804,6 @@
                 ctx.fillStyle = "#eab308";
                 ctx.fillRect(pr.x + pr.w - 25, pr.y + 8, 12, 2.5);
               } else {
-                // Centered emerald felt appraisal mat, brass tray, and ledger
                 ctx.fillStyle = sc.mat;
                 ctx.fillRect(cx - 24, pr.y + 4, 48, pr.h - 8);
                 ctx.strokeStyle = "#eab308";
@@ -1884,7 +1815,6 @@
                 ctx.fillRect(pr.x + pr.w - 24, pr.y + 5, 14, 10);
               }
             } else if (pr.style === "tech") {
-              // Glowing cyan tech terminal & keyboard pad
               ctx.fillStyle = "#0f172a";
               ctx.fillRect(cx - 22, pr.y + 3, 20, 10);
               ctx.fillStyle = "#38bdf8";
@@ -1892,7 +1822,6 @@
               ctx.fillStyle = "#334155";
               ctx.fillRect(cx + 6, pr.y + 6, 18, 8);
             } else if (pr.hasRegister) {
-              // Leave center clear for the cash register icon; place scanner & notepad on sides
               ctx.fillStyle = "#cbd5e1";
               ctx.fillRect(pr.x + 10, pr.y + 6, 14, 10);
               ctx.fillStyle = "#1e293b";
@@ -1900,7 +1829,6 @@
               ctx.fillStyle = "#22c55e";
               ctx.fillRect(pr.x + pr.w - 23, pr.y + 8, 10, 2.5);
             } else {
-              // Standard reception mat & small monitor
               ctx.fillStyle = sc.mat;
               ctx.fillRect(pr.x + 12, pr.y + 5, 18, 10);
               ctx.fillStyle = "#38bdf8";
@@ -1909,7 +1837,6 @@
               ctx.fillRect(pr.x + pr.w - 26, pr.y + 6, 14, 9);
             }
           } else {
-            // Vertical desk (reception, jewelry showcase, pawn appraisal, tech bench)
             ctx.fillStyle = sc.mat;
             ctx.fillRect(pr.x + 4, pr.y + 12, pr.w - 8, 18);
             ctx.strokeStyle = sc.trim;
@@ -1929,34 +1856,161 @@
             }
           }
         } else if (pr.kind === "van") {
-          ctx.fillStyle = "rgba(0,0,0,0.45)";
-          ctx.fillRect(pr.x + 4, pr.y + 6, pr.w, pr.h);
+          ctx.save();
+          ctx.translate(pr.x + pr.w / 2, pr.y + pr.h / 2);
+
+          // Soft ground contact shadow
+          ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+          ctx.beginPath();
+          ctx.roundRect(-55, -21, 116, 52, 9);
+          ctx.fill();
+
+          // Four tucked rubber tires
+          ctx.fillStyle = "#0b0f17";
+          [[-34, -29], [28, -29], [-34, 23], [28, 23]].forEach(([wx, wy]) => {
+            ctx.beginPath();
+            ctx.roundRect(wx - 9, wy, 18, 6, 2.5);
+            ctx.fill();
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(wx - 5, wy + (wy < 0 ? 1 : 3.5), 10, 1.5);
+            ctx.fillStyle = "#0b0f17";
+          });
+
+          // Side mirrors
+          ctx.fillStyle = "#1e293b";
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.roundRect(31, -31, 6, 6, 1.5);
+          ctx.roundRect(31, 25, 6, 6, 1.5);
+          ctx.fill();
+          ctx.stroke();
+
+          // Main chassis body with muted slate-steel border
           ctx.fillStyle = "#1f2937";
           ctx.beginPath();
-          ctx.roundRect(pr.x, pr.y, pr.w, pr.h, 8);
+          ctx.roundRect(-58, -26, 116, 52, 8);
           ctx.fill();
-          ctx.strokeStyle = "#f5b942";
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 1.6;
           ctx.stroke();
-          // Windshield & cargo roof stripes
-          ctx.fillStyle = "#38bdf8";
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(pr.x + pr.w - 22, pr.y + 7, 14, pr.h - 14);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = "#374151";
-          ctx.fillRect(pr.x + 10, pr.y + 7, pr.w - 38, pr.h - 14);
-          // Headlight lens strips on front right edge
-          ctx.fillStyle = "#fef9c3";
-          ctx.fillRect(pr.x + pr.w - 3, pr.y + 8, 3, 8);
-          ctx.fillRect(pr.x + pr.w - 3, pr.y + pr.h - 16, 3, 8);
-          // Flashing beacon
-          const blink = Math.sin(time * 7) > 0;
-          ctx.fillStyle = blink ? "#fbbf24" : "#92400e";
+
+          // Hood panel & recessed seam
+          ctx.fillStyle = "#273244";
           ctx.beginPath();
-          ctx.arc(pr.x + pr.w - 34, pr.y + pr.h / 2, 5, 0, Math.PI * 2);
+          ctx.roundRect(41, -22, 13, 44, [2, 6, 6, 2]);
           ctx.fill();
+          ctx.strokeStyle = "#111827";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(41, -22);
+          ctx.lineTo(41, 22);
+          ctx.stroke();
+          // Hood vent slats
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(46, -12, 2.5, 24);
+          ctx.fillRect(50, -9, 2, 18);
+
+          // Tinted windshield with glare & wiper lines
+          ctx.fillStyle = "#0f172a";
+          ctx.beginPath();
+          ctx.roundRect(29, -20, 12, 40, 2.5);
+          ctx.fill();
+          ctx.fillStyle = "rgba(125, 211, 252, 0.24)";
+          ctx.beginPath();
+          ctx.roundRect(30.5, -18.5, 9, 37, 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(224, 242, 254, 0.22)";
+          ctx.beginPath();
+          ctx.moveTo(31, -16);
+          ctx.lineTo(39, -8);
+          ctx.lineTo(39, -3);
+          ctx.lineTo(31, -11);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(39, -15);
+          ctx.lineTo(35, -3);
+          ctx.moveTo(39, 3);
+          ctx.lineTo(35, 15);
+          ctx.stroke();
+
+          // Cargo roof panel with longitudinal stiffening ribs
+          ctx.fillStyle = "#2d3748";
+          ctx.beginPath();
+          ctx.roundRect(-50, -21, 76, 42, 4);
+          ctx.fill();
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+          for (let ry = -15; ry <= 15; ry += 7.5) {
+            ctx.fillRect(-46, ry - 1, 68, 2);
+          }
+
+          // Subtle matte cargo side-trim
+          ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+          ctx.fillRect(-48, -24, 72, 2);
+          ctx.fillRect(-48, 22, 72, 2);
+
+          // Roof AC / vent unit
+          ctx.fillStyle = "#1e293b";
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(-24, -10, 18, 20, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.strokeStyle = "#334155";
+          ctx.beginPath();
+          ctx.moveTo(-20, -6); ctx.lineTo(-10, -6);
+          ctx.moveTo(-20, -2); ctx.lineTo(-10, -2);
+          ctx.moveTo(-20, 2);  ctx.lineTo(-10, 2);
+          ctx.moveTo(-20, 6);  ctx.lineTo(-10, 6);
+          ctx.stroke();
+
+          // Rear double-door seam & bumpers
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-58, 0);
+          ctx.lineTo(-50, 0);
+          ctx.stroke();
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(-60, -19, 3, 38);
+          ctx.fillRect(57, -18, 3, 36);
+
+          // Rear red taillights & front warm headlights
+          ctx.fillStyle = "#ef4444";
+          ctx.fillRect(-58.5, -21, 2.2, 7);
+          ctx.fillRect(-58.5, 14, 2.2, 7);
+          ctx.fillStyle = "#fef9c3";
+          ctx.fillRect(56.5, -20, 2.5, 7);
+          ctx.fillRect(56.5, 13, 2.5, 7);
+
+          // Subtle pulsing amber roof beacon
+          const pulse = 0.5 + 0.5 * Math.sin(time * 2.8);
+          const glow = ctx.createRadialGradient(18, 0, 1, 18, 0, 14);
+          glow.addColorStop(0, `rgba(245, 158, 11, ${(0.28 + pulse * 0.28).toFixed(3)})`);
+          glow.addColorStop(1, "rgba(245, 158, 11, 0)");
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(18, 0, 14, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(18, 0, 4.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(251, 191, 36, ${(0.35 + pulse * 0.55).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(18, 0, 3.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
         } else if (pr.kind === "rv_exterior") {
-          // 4 rubber tires tucked slightly outside North & South RV walls
           const wheelXs = [pr.x + 56, pr.x + pr.w - 66];
           for (const wx of wheelXs) {
             ctx.fillStyle = "#111827";
@@ -1969,7 +2023,6 @@
             ctx.fillRect(wx - 8, pr.y + pr.h + 4, 16, 2);
           }
 
-          // Rear bumper & mounted spare tire (West end)
           ctx.fillStyle = "#334155";
           ctx.fillRect(pr.x - 6, pr.y + 8, 6, pr.h - 16);
           ctx.fillStyle = "#111827";
@@ -1980,7 +2033,6 @@
           ctx.fillRect(pr.x - 4, pr.y + 14, 4, 12);
           ctx.fillRect(pr.x - 4, pr.y + pr.h - 26, 4, 12);
 
-          // Front bumper, headlights, amber markers & side mirrors (East cab nose)
           ctx.fillStyle = "#334155";
           ctx.fillRect(pr.x + pr.w, pr.y + 6, 7, pr.h - 12);
           ctx.fillStyle = "#fef9c3";
@@ -1989,12 +2041,10 @@
           ctx.fillStyle = "#f59e0b";
           ctx.fillRect(pr.x + pr.w + 3, pr.y + 9, 4, 5);
           ctx.fillRect(pr.x + pr.w + 3, pr.y + pr.h - 14, 4, 5);
-          // Side mirrors
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(pr.x + pr.w - 28, pr.y - 11, 6, 11);
           ctx.fillRect(pr.x + pr.w - 28, pr.y + pr.h, 6, 11);
 
-          // Rolled-up striped camper awning above North door
           const awX = pr.doorX - 58;
           const awW = 116;
           ctx.fillStyle = "#b45309";
@@ -2006,7 +2056,6 @@
             ctx.fillRect(sx, pr.y - 7, 7, 6);
           }
 
-          // Ribbed metal entry step right outside North doorway
           const stepX = pr.doorX - pr.doorW / 2 + 2;
           const stepW = pr.doorW - 4;
           ctx.fillStyle = "rgba(0,0,0,0.35)";
@@ -2020,20 +2069,17 @@
           ctx.lineWidth = 1;
           ctx.strokeRect(stepX, pr.y - 12, stepW, 12);
 
-          // Crisp subtle RV label south of the camper
           ctx.textAlign = "center";
           ctx.font = "800 10px Segoe UI, sans-serif";
           ctx.fillStyle = "rgba(254, 243, 199, 0.72)";
           ctx.fillText("HIDEOUT RV", pr.x + pr.w / 2, pr.y + pr.h + 24);
         } else if (pr.kind === "rv_computer") {
-          // Workstation desk
           ctx.fillStyle = "#5c4033";
           ctx.fillRect(pr.x, pr.y, pr.w, pr.h);
           ctx.strokeStyle = "#94a3b8";
           ctx.lineWidth = 1;
           ctx.strokeRect(pr.x + 0.5, pr.y + 0.5, pr.w - 1, pr.h - 1);
 
-          // Dual glowing monitors angled toward player on the East side
           const pulse = 0.75 + Math.sin(time * 3.5) * 0.15;
           ctx.fillStyle = "#0f172a";
           ctx.fillRect(pr.x + 5, pr.y + 8, 9, 22);
@@ -2043,13 +2089,11 @@
           ctx.fillStyle = `rgba(52, 211, 153, ${pulse.toFixed(2)})`;
           ctx.fillRect(pr.x + 11, pr.y + 36, 3.2, 18);
 
-          // Animated screen indicator lines
           const scanY = (Math.floor(time * 8) % 12);
           ctx.fillStyle = "#e0f2fe";
           ctx.fillRect(pr.x + 12, pr.y + 12 + (scanY % 10), 1.5, 3);
           ctx.fillRect(pr.x + 12, pr.y + 38 + ((scanY + 5) % 10), 1.5, 3);
 
-          // Keyboard, mouse pad & coffee mug
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(pr.x + 19, pr.y + 18, 9, 24);
           ctx.fillStyle = "#475569";
@@ -2065,7 +2109,6 @@
           ctx.arc(pr.x + 22, pr.y + 9, 1.8, 0, Math.PI * 2);
           ctx.fill();
 
-          // Swivel chair tucked just east of desk
           ctx.fillStyle = "#1e293b";
           ctx.beginPath();
           ctx.arc(pr.x + pr.w + 13, pr.y + pr.h / 2, 9.5, 0, Math.PI * 2);
@@ -2084,12 +2127,10 @@
           ctx.strokeStyle = "#cbd5e1";
           ctx.lineWidth = 1;
           ctx.strokeRect(pr.x + 0.5, pr.y + 0.5, pr.w - 1, pr.h - 1);
-          // Sink basin
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(pr.x + 8, pr.y + 4, 20, pr.h - 8);
           ctx.fillStyle = "#94a3b8";
           ctx.fillRect(pr.x + 16, pr.y + 2, 4, 5);
-          // Two-burner stovetop
           ctx.fillStyle = "#111827";
           ctx.fillRect(pr.x + 36, pr.y + 3, 24, pr.h - 6);
           ctx.strokeStyle = "#f87171";
@@ -2099,7 +2140,6 @@
           ctx.arc(pr.x + 54, pr.y + pr.h / 2, 3.6, 0, Math.PI * 2);
           ctx.stroke();
         } else if (pr.kind === "rv_bunk") {
-          // Camper mattress, slate blanket & pillow
           ctx.fillStyle = "#e2e8f0";
           ctx.beginPath();
           ctx.roundRect(pr.x, pr.y, pr.w, pr.h, 3);
@@ -2113,18 +2153,15 @@
           ctx.roundRect(pr.x + 3, pr.y + 3, 13, pr.h - 6, 3);
           ctx.fill();
         } else if (pr.kind === "rv_cab") {
-          // Dashboard console along East windshield
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(pr.x + pr.w - 16, pr.y + 4, 16, pr.h - 8);
           ctx.fillStyle = "#0f172a";
           ctx.fillRect(pr.x + pr.w - 14, pr.y + 16, 10, 26);
-          // Steering wheel
           ctx.strokeStyle = "#94a3b8";
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(pr.x + pr.w - 20, pr.y + 28, 7, 0, Math.PI * 2);
           ctx.stroke();
-          // Driver & passenger bucket seats
           ctx.fillStyle = "#475569";
           ctx.beginPath();
           ctx.roundRect(pr.x + 6, pr.y + 14, 24, 28, 5);
@@ -2154,7 +2191,6 @@
         }
       }
 
-      // Subtle building labels on lot rooftops / sidewalks
       ctx.textAlign = "center";
       for (const l of bp.lots) {
         if (!l.label || (!bp.isDebug && (l.type === "extract_lot" || l.type === "fence_alley" || l.type === "hideout_rv"))) continue;
@@ -2177,7 +2213,6 @@
       for (const pr of bp.props) {
         if (pr.kind !== "streetlight") continue;
         if (view && !circleInView(pr.lampX, pr.lampY, 140, view)) continue;
-        // Subtle warm asphalt ground sheen under each lamp (primary light lives in the lightmap)
         stampLight(ctx, LIGHTS.sodium, pr.lampX, pr.lampY, 130, 0.16);
         stampLight(ctx, LIGHTS.warmCore, pr.lampX, pr.lampY, 48, 0.12);
       }
@@ -2189,13 +2224,11 @@
         if (pr.kind !== "streetlight" && pr.kind !== "crosswalk_pole") continue;
         if (view && !circleInView(pr.x, pr.y, 50, view)) continue;
 
-        // Pole shadow
         ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
         ctx.beginPath();
         ctx.arc(pr.x + 2, pr.y + 2, 4.5, 0, Math.PI * 2);
         ctx.fill();
 
-        // Dark steel pole base
         ctx.fillStyle = "#1e293b";
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, 4.2, 0, Math.PI * 2);
@@ -2204,7 +2237,6 @@
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Walk / Don't Walk indicator mounted on every intersection corner pole & streetlight
         if (pr.signalAngle != null) {
           const cycle = pr.signalCycle || 20;
           const half = cycle / 2;
@@ -2233,7 +2265,6 @@
           ctx.translate(pr.x, pr.y);
           ctx.rotate(pr.signalAngle);
 
-          // Directional signal light cone pointing down the crosswalk
           if (showCone) {
             const coneGrad = ctx.createLinearGradient(9.5, 0, 24, 0);
             coneGrad.addColorStop(0, glowInner);
@@ -2248,7 +2279,6 @@
             ctx.fill();
           }
 
-          // Short bracket stub connecting pole to signal housing
           ctx.strokeStyle = "#475569";
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -2256,21 +2286,18 @@
           ctx.lineTo(6, 0);
           ctx.stroke();
 
-          // Dark signal housing box
           ctx.fillStyle = "#0f172a";
           ctx.fillRect(4.5, -4, 5.2, 8);
           ctx.strokeStyle = "#475569";
           ctx.lineWidth = 0.9;
           ctx.strokeRect(4.5, -4, 5.2, 8);
 
-          // Illuminated front Walk/Don't Walk lens strip facing down the crosswalk
           ctx.fillStyle = lensColor;
           ctx.fillRect(8.4, -2.7, 1.8, 5.4);
           ctx.restore();
         }
 
         if (pr.kind === "streetlight") {
-          // Slim metallic mast arm overhanging the road
           ctx.strokeStyle = "#475569";
           ctx.lineWidth = 2.6;
           ctx.lineCap = "round";
@@ -2279,16 +2306,13 @@
           ctx.lineTo(pr.lampX, pr.lampY);
           ctx.stroke();
 
-          // Top-down shrouded cobra-head fixture (bulb hidden underneath hood)
           const ang = Math.atan2(pr.lampY - pr.y, pr.lampX - pr.x);
           ctx.save();
           ctx.translate(pr.lampX, pr.lampY);
           ctx.rotate(ang);
 
-          // Subtle warm under-shroud spill halo peeking around the hood edges
           stampLight(ctx, LIGHTS.warmCore, 2, 0, 12, 0.28);
 
-          // Opaque cobra-head metal shroud/hood completely concealing the bulb
           const hoodGrad = ctx.createLinearGradient(-6, 0, 9.2, 0);
           hoodGrad.addColorStop(0, "#1e293b");
           hoodGrad.addColorStop(0.55, "#293548");
@@ -2307,7 +2331,6 @@
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          // Subtle top metallic center spine highlight
           ctx.strokeStyle = "rgba(226, 232, 240, 0.26)";
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -2315,7 +2338,6 @@
           ctx.lineTo(6.8, 0);
           ctx.stroke();
 
-          // Two tiny dark cooling-fin ticks near the mast collar
           ctx.strokeStyle = "#0f172a";
           ctx.lineWidth = 1;
           ctx.beginPath();
@@ -2330,12 +2352,11 @@
       ctx.lineCap = "butt";
     }
 
-    function drawLootIcon(id, x, y, t, isHotDemand) {
+    function drawLootIcon(id, x, y, t, isHotDemand, facing) {
       ctx.save();
       ctx.translate(x, y);
 
       if (id === "register_cash") {
-        // Stack of green bills with paper currency band
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(-10, -5, 22, 13);
         ctx.fillStyle = "#166534";
@@ -2353,7 +2374,6 @@
         ctx.textBaseline = "middle";
         ctx.fillText("$", 0, -2);
       } else if (id === "atm_cash") {
-        // Thick fanned ATM cash bundle
         const angles = [-0.28, 0, 0.28];
         angles.forEach((ang, idx) => {
           ctx.save();
@@ -2373,7 +2393,6 @@
         ctx.textBaseline = "middle";
         ctx.fillText("$", 0, 0);
       } else if (id === "phone_box") {
-        // Sleek smartphone with glowing screen and camera notch
         ctx.save();
         ctx.rotate(-0.18);
         ctx.fillStyle = "rgba(0,0,0,0.38)";
@@ -2387,10 +2406,8 @@
         ctx.strokeStyle = "#94a3b8";
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        // Screen
         ctx.fillStyle = "#38bdf8";
         ctx.fillRect(-5.2, -9, 10.4, 17);
-        // Diagonal glint
         ctx.fillStyle = "rgba(255,255,255,0.45)";
         ctx.beginPath();
         ctx.moveTo(-5.2, -4);
@@ -2399,7 +2416,6 @@
         ctx.lineTo(-5.2, -1);
         ctx.closePath();
         ctx.fill();
-        // Speaker notch & home bar
         ctx.fillStyle = "#0f172a";
         ctx.fillRect(-2.2, -10.4, 4.4, 1.4);
         ctx.fillStyle = "#cbd5e1";
@@ -2411,7 +2427,7 @@
         }, t, x, isHotDemand);
         ctx.restore();
       } else if (id === "gpu_crate") {
-        // Dual-fan graphics card / tech hardware
+        // Dual-fan graphics card / tech hardware (static fans)
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.fillRect(-13, -6, 28, 15);
         ctx.fillStyle = "#0f172a";
@@ -2419,7 +2435,7 @@
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 1.2;
         ctx.strokeRect(-14, -8, 28, 16);
-        // Two spinning fan rings
+        // Two static fan rings
         [-6, 6].forEach((fx) => {
           ctx.fillStyle = "#1e293b";
           ctx.beginPath();
@@ -2430,7 +2446,6 @@
           ctx.stroke();
           ctx.save();
           ctx.translate(fx, 0);
-          ctx.rotate(t * 5);
           ctx.strokeStyle = "#7dd3fc";
           ctx.beginPath();
           ctx.moveTo(-3.5, 0);
@@ -2440,17 +2455,14 @@
           ctx.stroke();
           ctx.restore();
         });
-        // Gold PCIe edge connector tab
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(-9, 8, 14, 2.5);
         strokeWhiteGlow(() => {
           ctx.strokeRect(-14, -8, 28, 16);
         }, t, x, isHotDemand);
       } else if (id === "watch_tray") {
-        // Luxury wristwatch with strap, dial, and hands
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(-3.5, -13, 9, 28);
-        // Subtle white glowing outline around strap + dial silhouette
         strokeWhiteGlow(() => {
           ctx.beginPath();
           ctx.rect(-4, -14, 8, 28);
@@ -2459,13 +2471,11 @@
           ctx.arc(0, 0, 7.6, 0, Math.PI * 2);
           ctx.stroke();
         }, t, x, isHotDemand);
-        // Strap
         ctx.fillStyle = "#7c2d12";
         ctx.fillRect(-4, -14, 8, 28);
         ctx.strokeStyle = "#b45309";
         ctx.lineWidth = 0.8;
         ctx.strokeRect(-4, -14, 8, 28);
-        // Bezel & dial
         ctx.fillStyle = "#f472b6";
         ctx.beginPath();
         ctx.arc(0, 0, 7.6, 0, Math.PI * 2);
@@ -2474,10 +2484,8 @@
         ctx.beginPath();
         ctx.arc(0, 0, 5.6, 0, Math.PI * 2);
         ctx.fill();
-        // Crown nub
         ctx.fillStyle = "#fde68a";
         ctx.fillRect(7.4, -1.5, 2.2, 3);
-        // Hands
         ctx.strokeStyle = "#0f172a";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -2487,7 +2495,6 @@
         ctx.lineTo(3.2, 1.5);
         ctx.stroke();
       } else if (id === "diamond_case") {
-        // Faceted diamond on velvet display cushion
         ctx.fillStyle = "#1e1b2e";
         ctx.beginPath();
         ctx.roundRect(-12, -12, 24, 24, 4);
@@ -2495,7 +2502,6 @@
         ctx.strokeStyle = "#c084fc";
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        // Diamond silhouette
         ctx.fillStyle = "#e879f9";
         ctx.beginPath();
         ctx.moveTo(0, -8.5);
@@ -2505,7 +2511,6 @@
         ctx.lineTo(-8.5, -2.5);
         ctx.closePath();
         ctx.fill();
-        // Inner bright crown facet
         ctx.fillStyle = "#fae8ff";
         ctx.beginPath();
         ctx.moveTo(0, -5.5);
@@ -2514,7 +2519,6 @@
         ctx.lineTo(-4.5, -2);
         ctx.closePath();
         ctx.fill();
-        // Sparkle glint
         const sp = 0.65 + Math.sin(t * 7) * 0.35;
         ctx.strokeStyle = `rgba(255,255,255,${sp})`;
         ctx.lineWidth = 1.2;
@@ -2530,7 +2534,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "gold_bar") {
-        // Beveled trapezoidal gold bullion ingot
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.moveTo(-12, 7);
@@ -2539,7 +2542,6 @@
         ctx.lineTo(-9, -5);
         ctx.closePath();
         ctx.fill();
-        // Base side
         ctx.fillStyle = "#b45309";
         ctx.beginPath();
         ctx.moveTo(-13, 6);
@@ -2548,7 +2550,6 @@
         ctx.lineTo(-9.5, -6);
         ctx.closePath();
         ctx.fill();
-        // Shiny top face
         ctx.fillStyle = "#f5b942";
         ctx.beginPath();
         ctx.moveTo(-10.5, 3);
@@ -2557,7 +2558,6 @@
         ctx.lineTo(-7.5, -5);
         ctx.closePath();
         ctx.fill();
-        // Specular stripe
         ctx.fillStyle = "#fef08a";
         ctx.beginPath();
         ctx.moveTo(-5, 3);
@@ -2576,7 +2576,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "bearer_bonds") {
-        // Cream bond certificate folded with red wax seal
         ctx.save();
         ctx.rotate(0.12);
         ctx.fillStyle = "rgba(0,0,0,0.38)";
@@ -2586,7 +2585,6 @@
         ctx.strokeStyle = "#b45309";
         ctx.lineWidth = 1.4;
         ctx.strokeRect(-11, -8, 22, 16);
-        // Printed bond lines
         ctx.strokeStyle = "#92400e";
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -2597,7 +2595,6 @@
         ctx.moveTo(-8, 4);
         ctx.lineTo(2, 4);
         ctx.stroke();
-        // Red wax seal
         ctx.fillStyle = "#dc2626";
         ctx.beginPath();
         ctx.arc(6.5, 3.5, 3.8, 0, Math.PI * 2);
@@ -2610,29 +2607,26 @@
         }, t, x, isHotDemand);
         ctx.restore();
       } else if (id === "cash_box") {
-        // Dark slate/emerald metal lockbox with silver latch & peeking green bills
+        // Dark slate/emerald metal lockbox with darker slate outline & peeking green bills
+        ctx.save();
+        if (facing != null) ctx.rotate(facing - Math.PI / 2);
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.fillRect(-11, -6, 24, 16);
-        // Peeking bills
         ctx.fillStyle = "#4ade80";
         ctx.fillRect(-8, -10, 10, 5);
         ctx.fillStyle = "#22c55e";
         ctx.fillRect(-3, -11, 10, 5);
-        // Lockbox body
         ctx.fillStyle = "#0f172a";
         ctx.beginPath();
         ctx.roundRect(-12, -7, 24, 15, 2.5);
         ctx.fill();
-        ctx.strokeStyle = "#34d399";
+        ctx.strokeStyle = "#334155";
         ctx.lineWidth = 1.3;
         ctx.stroke();
-        // Lid seam
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-11, -6, 22, 6);
-        // Silver latch
         ctx.fillStyle = "#cbd5e1";
         ctx.fillRect(-3, -1.5, 6, 3.5);
-        // $ badge
         ctx.fillStyle = "#86efac";
         ctx.font = "900 6.5px Segoe UI, sans-serif";
         ctx.textAlign = "center";
@@ -2643,13 +2637,12 @@
           ctx.roundRect(-12, -7, 24, 15, 2.5);
           ctx.stroke();
         }, t, x, isHotDemand);
+        ctx.restore();
       } else if (id === "armored_bag") {
-        // Heavy canvas bank deposit sack tied at neck with strap & $ emblem
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.ellipse(1, 5, 11, 7.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Flared bag neck
         ctx.fillStyle = "#065f46";
         ctx.beginPath();
         ctx.moveTo(-5, -8);
@@ -2658,7 +2651,6 @@
         ctx.lineTo(-3, -13);
         ctx.closePath();
         ctx.fill();
-        // Main plump sack
         ctx.fillStyle = "#10b981";
         ctx.beginPath();
         ctx.moveTo(-4, -8);
@@ -2670,12 +2662,10 @@
         ctx.strokeStyle = "#a7f3d0";
         ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Tie strap & tag
         ctx.fillStyle = "#fbbf24";
         ctx.fillRect(-5, -8.8, 10, 2.4);
         ctx.fillStyle = "#fef3c7";
         ctx.fillRect(5, -7.2, 4.5, 3);
-        // Green $ emblem
         ctx.fillStyle = "#064e3b";
         ctx.font = "900 9px Segoe UI, sans-serif";
         ctx.textAlign = "center";
@@ -2691,10 +2681,8 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "laptop_case") {
-        // Open ultrabook laptop with glowing cyan screen & keyboard base
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.fillRect(-13, 3, 27, 7);
-        // Screen bezel
         ctx.fillStyle = "#0f172a";
         ctx.beginPath();
         ctx.moveTo(-10, -11);
@@ -2706,7 +2694,6 @@
         ctx.strokeStyle = "#0ea5e9";
         ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Glowing screen
         ctx.fillStyle = "#38bdf8";
         ctx.beginPath();
         ctx.moveTo(-8.5, -9.2);
@@ -2715,7 +2702,6 @@
         ctx.lineTo(-9.2, 0.5);
         ctx.closePath();
         ctx.fill();
-        // Glint stripe
         ctx.fillStyle = "rgba(255,255,255,0.42)";
         ctx.beginPath();
         ctx.moveTo(-8.5, -2);
@@ -2724,7 +2710,6 @@
         ctx.lineTo(-6, 0.5);
         ctx.closePath();
         ctx.fill();
-        // Keyboard base
         ctx.fillStyle = "#1e293b";
         ctx.beginPath();
         ctx.moveTo(-11, 2);
@@ -2750,12 +2735,10 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "vr_headset") {
-        // Sleek dark VR visor with curved cyan faceplate & side strap arms
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.ellipse(1, 3, 13, 8, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Side strap arms
         ctx.fillStyle = "#334155";
         ctx.fillRect(-14, -3, 5, 6);
         ctx.fillRect(9, -3, 5, 6);
@@ -2764,7 +2747,6 @@
         ctx.beginPath();
         ctx.arc(0, -1, 11.5, Math.PI, Math.PI * 2);
         ctx.stroke();
-        // Main visor shell
         ctx.fillStyle = "#0f172a";
         ctx.beginPath();
         ctx.roundRect(-11.5, -5.5, 23, 13, 5.5);
@@ -2772,12 +2754,10 @@
         ctx.strokeStyle = "#22d3ee";
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        // Curved glowing cyan faceplate
         ctx.fillStyle = "#06b6d4";
         ctx.beginPath();
         ctx.roundRect(-8.8, -3, 17.6, 8, 3.8);
         ctx.fill();
-        // Dual optical highlight lenses
         ctx.fillStyle = "rgba(224,242,254,0.65)";
         ctx.beginPath();
         ctx.ellipse(-4, 0.5, 3, 1.5, -0.25, 0, Math.PI * 2);
@@ -2791,20 +2771,17 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "pearl_necklace") {
-        // Curved U-strand of luminous pearlescent beads with a gold clasp
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.beginPath();
         ctx.arc(1, 0, 10, 0.25, Math.PI - 0.25);
         ctx.strokeStyle = "rgba(0,0,0,0.34)";
         ctx.lineWidth = 5;
         ctx.stroke();
-        // Strand cord
         ctx.strokeStyle = "#f9a8d4";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.arc(0, -1, 9.8, -0.25, Math.PI + 0.25);
         ctx.stroke();
-        // Pearls along arc
         const pearlCount = 9;
         for (let i = 0; i < pearlCount; i++) {
           const a = -0.15 + ((Math.PI + 0.3) * i) / (pearlCount - 1);
@@ -2823,7 +2800,6 @@
           ctx.arc(px - 0.8, py - 0.8, 0.9, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Gold clasp at top
         ctx.fillStyle = "#fbbf24";
         ctx.beginPath();
         ctx.roundRect(-3, -10.5, 6, 3.6, 1.2);
@@ -2837,7 +2813,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "royal_tiara") {
-        // Jeweled gold/magenta 3-peak tiara crown with bright gems & sparkle glint
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.moveTo(-11, 8);
@@ -2846,7 +2821,6 @@
         ctx.lineTo(-9, -2);
         ctx.closePath();
         ctx.fill();
-        // Crown silhouette
         ctx.fillStyle = "#f5b942";
         ctx.beginPath();
         ctx.moveTo(-12, 7);
@@ -2861,10 +2835,8 @@
         ctx.strokeStyle = "#b45309";
         ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Lower band trim
         ctx.fillStyle = "#fef08a";
         ctx.fillRect(-11, 3.6, 22, 2.2);
-        // Magenta & pink crown gems
         ctx.fillStyle = "#d946ef";
         ctx.beginPath();
         ctx.moveTo(0, -6.5);
@@ -2882,7 +2854,6 @@
         ctx.arc(-8.5, 0.5, 1.8, 0, Math.PI * 2);
         ctx.arc(8.5, 0.5, 1.8, 0, Math.PI * 2);
         ctx.fill();
-        // Animated sparkle
         const sp = 0.6 + Math.sin(t * 7.5) * 0.4;
         ctx.strokeStyle = `rgba(255,255,255,${sp})`;
         ctx.lineWidth = 1.2;
@@ -2905,7 +2876,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "silver_ingot") {
-        // Stacked pair of beveled silver bullion bars with bright specular stripes
         const drawSilverBar = (ox, oy) => {
           ctx.save();
           ctx.translate(ox, oy);
@@ -2951,7 +2921,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "mint_coins") {
-        // Overlapping stack of stamped gold sovereign coins with sparkle glint
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.ellipse(1, 7, 11, 4.8, 0, 0, Math.PI * 2);
@@ -2977,7 +2946,6 @@
           ctx.lineWidth = 0.8;
           ctx.stroke();
         }
-        // Highlight gleam on top coin
         ctx.fillStyle = "#fef9c3";
         ctx.beginPath();
         ctx.ellipse(2.5, -4.6, 2.2, 1.1, -0.2, 0, Math.PI * 2);
@@ -2997,7 +2965,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "tablet_slate") {
-        // Landscape sleek slate tablet with glowing cyan grid screen & stylus pen
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.beginPath();
         ctx.roundRect(-12, -8, 26, 18, 3);
@@ -3011,7 +2978,6 @@
         ctx.stroke();
         ctx.fillStyle = "#0284c7";
         ctx.fillRect(-10.5, -6.5, 21, 13);
-        // Subtle UI grid lines
         ctx.strokeStyle = "rgba(186,230,253,0.45)";
         ctx.lineWidth = 0.7;
         ctx.beginPath();
@@ -3020,7 +2986,6 @@
         ctx.moveTo(-10.5, 0);
         ctx.lineTo(10.5, 0);
         ctx.stroke();
-        // Diagonal glint
         ctx.fillStyle = "rgba(255,255,255,0.35)";
         ctx.beginPath();
         ctx.moveTo(-10.5, -1);
@@ -3030,7 +2995,6 @@
         ctx.lineTo(-10.5, 6.5);
         ctx.closePath();
         ctx.fill();
-        // Diagonal stylus pen
         ctx.save();
         ctx.translate(6, 3);
         ctx.rotate(-0.65);
@@ -3045,17 +3009,14 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "camera_rig") {
-        // Matte-black DSLR camera with viewfinder hump & concentric blue lens
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.roundRect(-12, -6, 26, 17, 3);
         ctx.fill();
-        // Viewfinder hump & shutter button
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-5, -11, 10, 5);
         ctx.fillStyle = "#cbd5e1";
         ctx.fillRect(7.5, -9, 4, 2.2);
-        // Body
         ctx.fillStyle = "#0f172a";
         ctx.beginPath();
         ctx.roundRect(-13, -7, 26, 16, 3);
@@ -3063,12 +3024,10 @@
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        // Red recording dot
         ctx.fillStyle = "#ef4444";
         ctx.beginPath();
         ctx.arc(-9, -3.5, 1.4, 0, Math.PI * 2);
         ctx.fill();
-        // Concentric lens
         ctx.fillStyle = "#334155";
         ctx.beginPath();
         ctx.arc(1, 1, 6.6, 0, Math.PI * 2);
@@ -3091,7 +3050,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "drone_pack") {
-        // X-frame stealth quadcopter with 4 spinning cyan-rimmed rotors
         ctx.strokeStyle = "#334155";
         ctx.lineWidth = 2.6;
         ctx.beginPath();
@@ -3120,7 +3078,6 @@
           ctx.stroke();
           ctx.restore();
         }
-        // Central stealth pod
         ctx.fillStyle = "#0f172a";
         ctx.beginPath();
         ctx.roundRect(-5.5, -4.5, 11, 9, 2.5);
@@ -3138,7 +3095,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "server_blade") {
-        // Rackmount AI server blade with gold heatpipes, cyan vents & pulsing LEDs
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.fillRect(-13, -7, 28, 17);
         ctx.fillStyle = "#0f172a";
@@ -3148,16 +3104,13 @@
         ctx.strokeStyle = "#67e8f9";
         ctx.lineWidth = 1.3;
         ctx.stroke();
-        // Gold heatpipe rails
         ctx.fillStyle = "#f59e0b";
         ctx.fillRect(-11, -5.5, 18, 1.8);
         ctx.fillRect(-11, 3.8, 18, 1.8);
-        // Cyan cooling vents
         ctx.fillStyle = "#0891b2";
         for (let vx = -10; vx <= 3; vx += 4) {
           ctx.fillRect(vx, -2.5, 2.4, 5);
         }
-        // Pulsing status LEDs
         const pulse = 0.55 + Math.sin(t * 6) * 0.45;
         ctx.fillStyle = `rgba(103,232,249,${pulse})`;
         ctx.beginPath();
@@ -3177,7 +3130,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "gold_bracelet") {
-        // Thick gold/rose-gold oval cuff bangle with pink gemstone inlays
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.beginPath();
         ctx.ellipse(1, 2, 11.5, 8.5, -0.18, 0, Math.PI * 2);
@@ -3196,7 +3148,6 @@
         ctx.beginPath();
         ctx.ellipse(0, -0.5, 10.5, 7.6, 0, Math.PI * 0.9, Math.PI * 1.75);
         ctx.stroke();
-        // Pink gemstone inlays
         ctx.fillStyle = "#f472b6";
         [[-10.2, 0], [-6.8, -6.2], [0, -7.6], [-6.8, 6.2]].forEach(([gx, gy]) => {
           ctx.beginPath();
@@ -3210,14 +3161,12 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "ruby_ring") {
-        // Gold ring band topped with bright faceted crimson ruby
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.beginPath();
         ctx.ellipse(1, 5, 8.5, 6.2, 0, 0, Math.PI * 2);
         ctx.strokeStyle = "rgba(0,0,0,0.36)";
         ctx.lineWidth = 3.6;
         ctx.stroke();
-        // Ring band
         ctx.strokeStyle = "#f5b942";
         ctx.lineWidth = 3.4;
         ctx.beginPath();
@@ -3228,7 +3177,6 @@
         ctx.beginPath();
         ctx.arc(0, 2.5, 7.8, 0.3, Math.PI - 0.3);
         ctx.stroke();
-        // Pronged crimson ruby
         ctx.fillStyle = "#e11d48";
         ctx.beginPath();
         ctx.moveTo(0, -10.5);
@@ -3264,12 +3212,10 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "emerald_brooch") {
-        // Ornate gold filigree oval brooch framing a faceted emerald gem
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.ellipse(1, 2, 11, 13, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Ornate gold oval frame
         ctx.fillStyle = "#f5b942";
         ctx.beginPath();
         ctx.ellipse(0, 0, 10.5, 12.2, 0, 0, Math.PI * 2);
@@ -3277,7 +3223,6 @@
         ctx.strokeStyle = "#b45309";
         ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Filigree dots
         ctx.fillStyle = "#fef08a";
         for (let i = 0; i < 8; i++) {
           const a = (i * Math.PI) / 4;
@@ -3285,7 +3230,6 @@
           ctx.arc(Math.cos(a) * 8.2, Math.sin(a) * 9.8, 1.3, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Faceted emerald center stone
         ctx.fillStyle = "#10b981";
         ctx.beginPath();
         ctx.moveTo(-4.8, -6.5);
@@ -3321,12 +3265,10 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "faberge_egg") {
-        // Royal purple & gold enameled Imperial Egg on golden pedestal base
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.ellipse(1, 9, 8.5, 3.6, 0, 0, Math.PI * 2);
         ctx.fill();
-        // Golden stand base
         ctx.fillStyle = "#b45309";
         ctx.beginPath();
         ctx.moveTo(-7, 10);
@@ -3335,7 +3277,6 @@
         ctx.lineTo(-4, 6);
         ctx.closePath();
         ctx.fill();
-        // Purple enameled egg body
         ctx.fillStyle = "#7e22ce";
         ctx.beginPath();
         ctx.ellipse(0, -1, 8.8, 10.8, 0, 0, Math.PI * 2);
@@ -3343,7 +3284,6 @@
         ctx.strokeStyle = "#f5b942";
         ctx.lineWidth = 1.4;
         ctx.stroke();
-        // Gold equator ribbon & lattice highlights
         ctx.fillStyle = "#f5b942";
         ctx.fillRect(-8.8, -2.2, 17.6, 3);
         ctx.fillStyle = "#fae8ff";
@@ -3352,7 +3292,6 @@
           ctx.arc(bx, -0.7, 1.15, 0, Math.PI * 2);
           ctx.fill();
         }
-        // Golden crown finial
         ctx.fillStyle = "#fde047";
         ctx.beginPath();
         ctx.moveTo(-3.2, -11);
@@ -3375,7 +3314,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "bullion_medals") {
-        // Two overlapping stamped gold medallions with velvet ribbon accent
         ctx.fillStyle = "#1e293b";
         ctx.beginPath();
         ctx.roundRect(-13, -9, 26, 18, 3);
@@ -3383,11 +3321,9 @@
         ctx.strokeStyle = "#fde047";
         ctx.lineWidth = 1.1;
         ctx.stroke();
-        // Crimson ribbon tails
         ctx.fillStyle = "#dc2626";
         ctx.fillRect(-7, -8, 4, 8);
         ctx.fillRect(3, -8, 4, 8);
-        // Overlapping medals
         [[-4.5, 1.5], [4.5, 1.5]].forEach(([mx, my]) => {
           ctx.fillStyle = "#b45309";
           ctx.beginPath();
@@ -3411,7 +3347,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "platinum_bar") {
-        // Sleek ice-white/silver-blue beveled platinum ingot
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.moveTo(-12, 7);
@@ -3454,7 +3389,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "gold_stack") {
-        // Open brushed-steel vault briefcase packed with 3 aligned gold bars
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-12, -8, 26, 19);
         ctx.fillStyle = "#334155";
@@ -3464,10 +3398,8 @@
         ctx.strokeStyle = "#f59e0b";
         ctx.lineWidth = 1.4;
         ctx.stroke();
-        // Dark interior lining
         ctx.fillStyle = "#0f172a";
         ctx.fillRect(-10.5, -6.5, 21, 13);
-        // 3 gleaming gold bars
         [-4.2, 0, 4.2].forEach((by) => {
           ctx.fillStyle = "#f5b942";
           ctx.fillRect(-8.5, by - 1.6, 17, 3.2);
@@ -3480,22 +3412,18 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else if (id === "treasury_plates") {
-        // Engraved copper-gold currency printing plates in steel holder
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-12, -8, 26, 18);
-        // Back plate
         ctx.fillStyle = "#92400e";
         ctx.fillRect(-13, -9, 22, 14);
         ctx.strokeStyle = "#fbbf24";
         ctx.lineWidth = 1;
         ctx.strokeRect(-13, -9, 22, 14);
-        // Front plate
         ctx.fillStyle = "#f59e0b";
         ctx.fillRect(-9, -5, 22, 14);
         ctx.strokeStyle = "#fef3c7";
         ctx.lineWidth = 1.1;
         ctx.strokeRect(-9, -5, 22, 14);
-        // Fine engraved bill grid
         ctx.strokeStyle = "#78350f";
         ctx.lineWidth = 0.8;
         ctx.beginPath();
@@ -3516,7 +3444,6 @@
           ctx.stroke();
         }, t, x, isHotDemand);
       } else {
-        // Fallback crisp diamond badge
         ctx.fillStyle = "#f5b942";
         ctx.beginPath();
         ctx.arc(0, 0, 8, 0, Math.PI * 2);
@@ -3526,12 +3453,11 @@
       ctx.restore();
     }
 
-    function drawLootFixture(id, x, y, taken, t) {
+    function drawLootFixture(id, x, y, taken, t, facing) {
       ctx.save();
       ctx.translate(x, y);
 
       if (id === "register_cash") {
-        // Checkout counter + cash register body
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.fillRect(-20, -11, 42, 26);
         ctx.fillStyle = "#5c4033";
@@ -3541,24 +3467,20 @@
         ctx.strokeStyle = "#8d6e63";
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        // Countertop trim
         ctx.fillStyle = "#795548";
         ctx.fillRect(-19, -11, 38, 6);
-        // Cash register housing
         ctx.fillStyle = "#1f2937";
         ctx.fillRect(-13, -7, 26, 16);
         ctx.strokeStyle = "#4b5563";
         ctx.lineWidth = 1;
         ctx.strokeRect(-13, -7, 26, 16);
         if (taken) {
-          // Popped-open empty cash drawer
           ctx.fillStyle = "#0f172a";
           ctx.fillRect(-10, 6, 20, 8);
           ctx.strokeStyle = "#64748b";
           ctx.strokeRect(-10, 6, 20, 8);
         }
       } else if (id === "atm_cash") {
-        // Brushed-steel ATM kiosk bolted to the floor
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-18, -17, 38, 36);
         ctx.fillStyle = "#334155";
@@ -3568,7 +3490,6 @@
         ctx.strokeStyle = "#64748b";
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        // Glowing ATM screen header
         ctx.fillStyle = taken ? "#0f172a" : "#0ea5e9";
         ctx.fillRect(-13, -14, 26, 12);
         if (!taken) {
@@ -3576,7 +3497,6 @@
           ctx.fillRect(-10, -11, 14, 2);
           ctx.fillRect(-10, -7, 10, 2);
         }
-        // Keypad & dispenser slot
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-12, 2, 13, 10);
         ctx.fillStyle = "#94a3b8";
@@ -3584,14 +3504,12 @@
         ctx.fillRect(-5, 4, 3, 2);
         ctx.fillRect(-10, 8, 3, 2);
         ctx.fillRect(-5, 8, 3, 2);
-        // Cash dispenser bay
         ctx.fillStyle = "#090d14";
         ctx.fillRect(4, 3, 9, 8);
         ctx.strokeStyle = taken ? "#475569" : "#22c55e";
         ctx.lineWidth = 1;
         ctx.strokeRect(4, 3, 9, 8);
       } else if (id === "phone_box") {
-        // Retail display shelf / rack
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.fillRect(-20, -13, 42, 28);
         ctx.fillStyle = "#1e293b";
@@ -3601,16 +3519,13 @@
         ctx.strokeStyle = "#475569";
         ctx.lineWidth = 1.3;
         ctx.stroke();
-        // Shelf planks / display slots
         ctx.fillStyle = "#334155";
         ctx.fillRect(-18, -11, 36, 7);
         ctx.fillRect(-18, -1, 36, 10);
-        // Phone cradle outline
         ctx.strokeStyle = taken ? "rgba(148,163,184,0.28)" : "rgba(56,189,248,0.55)";
         ctx.lineWidth = 1;
         ctx.strokeRect(-7, -10, 14, 18);
       } else if (id === "gpu_crate") {
-        // Tech display bench / hardware crate
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.fillRect(-21, -14, 44, 30);
         ctx.fillStyle = "#172033";
@@ -3620,26 +3535,21 @@
         ctx.strokeStyle = "#334155";
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        // Tech table edge light
         ctx.strokeStyle = taken ? "rgba(100,116,139,0.3)" : "rgba(56,189,248,0.6)";
         ctx.lineWidth = 1.5;
         ctx.strokeRect(-18, -12, 36, 22);
-        // Slatted pallet stripes
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-16, -9, 32, 3);
         ctx.fillRect(-16, 4, 32, 3);
       } else if (id === "watch_tray") {
-        // Glass jewelry display case
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(-18, -16, 38, 34);
         ctx.fillStyle = "#3b2333";
         ctx.beginPath();
         ctx.roundRect(-19, -18, 38, 34, 3);
         ctx.fill();
-        // Velvet display cushion inside case
         ctx.fillStyle = "#581c3f";
         ctx.fillRect(-14, -13, 28, 24);
-        // Glass frame + corner shine
         ctx.strokeStyle = taken ? "rgba(244,114,182,0.28)" : "rgba(244,114,182,0.75)";
         ctx.lineWidth = 1.5;
         ctx.strokeRect(-18, -17, 36, 32);
@@ -3650,7 +3560,6 @@
         ctx.lineTo(-4, -15);
         ctx.stroke();
       } else if (id === "diamond_case") {
-        // Marble pedestal vitrine showcase
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-18, -17, 38, 36);
         ctx.fillStyle = "#272338";
@@ -3660,16 +3569,13 @@
         ctx.strokeStyle = taken ? "#64748b" : "#c084fc";
         ctx.lineWidth = 1.6;
         ctx.stroke();
-        // Inner dark velvet square
         ctx.fillStyle = "#171324";
         ctx.fillRect(-13, -13, 26, 24);
-        // Corner glass clips
         ctx.fillStyle = "#e2e8f0";
         [[-14, -14], [11, -14], [-14, 9], [11, 9]].forEach(([cx, cy]) => {
           ctx.fillRect(cx, cy, 3, 3);
         });
       } else if (id === "gold_bar") {
-        // Heavy vault bullion rack / steel pallet
         ctx.fillStyle = "rgba(0,0,0,0.44)";
         ctx.fillRect(-20, -14, 42, 30);
         ctx.fillStyle = "#292524";
@@ -3679,7 +3585,6 @@
         ctx.strokeStyle = "#92400e";
         ctx.lineWidth = 1.6;
         ctx.stroke();
-        // Steel rack slats
         ctx.fillStyle = "#44403c";
         ctx.fillRect(-17, -11, 34, 4);
         ctx.fillRect(-17, 5, 34, 4);
@@ -3689,7 +3594,6 @@
           ctx.strokeRect(-18, -13, 36, 24);
         }
       } else if (id === "bearer_bonds") {
-        // Heavy steel safe / lockbox desk
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-19, -15, 40, 32);
         ctx.fillStyle = "#334155";
@@ -3699,10 +3603,8 @@
         ctx.strokeStyle = "#94a3b8";
         ctx.lineWidth = 1.6;
         ctx.stroke();
-        // Safe door seam
         ctx.fillStyle = taken ? "#0f172a" : "#1e293b";
         ctx.fillRect(-15, -12, 30, 22);
-        // Brass safe dial wheel
         ctx.strokeStyle = "#f5b942";
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -3716,7 +3618,8 @@
           ctx.stroke();
         }
       } else if (id === "cash_box") {
-        // Small metal cash cabinet / lockbox stand
+        ctx.save();
+        if (facing != null) ctx.rotate(facing - Math.PI / 2);
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.fillRect(-18, -13, 38, 28);
         ctx.fillStyle = "#1e293b";
@@ -3736,8 +3639,8 @@
           ctx.lineTo(12, 6);
           ctx.stroke();
         }
+        ctx.restore();
       } else if (id === "armored_bag") {
-        // Heavy steel courier drop tray / armored cart pad
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.fillRect(-20, -15, 42, 32);
         ctx.fillStyle = "#1f2937";
@@ -3754,7 +3657,6 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(-14, -7, 28, 11);
       } else if (id === "laptop_case") {
-        // Tech demo display table with cyan accent border
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.fillRect(-20, -13, 42, 28);
         ctx.fillStyle = "#172033";
@@ -3772,7 +3674,6 @@
           ctx.strokeRect(-14, -8, 28, 14);
         }
       } else if (id === "vr_headset") {
-        // Rounded dark tech demo plinth with illuminated cyan ring
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.arc(1, 2, 20, 0, Math.PI * 2);
@@ -3790,7 +3691,6 @@
         ctx.arc(0, 0, 14, 0, Math.PI * 2);
         ctx.stroke();
       } else if (id === "pearl_necklace") {
-        // Velvet jewelry display pedestal with burgundy cushion and glass rim
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.fillRect(-18, -16, 38, 34);
         ctx.fillStyle = "#2e1a28";
@@ -3805,7 +3705,6 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(-18, -17, 36, 32);
       } else if (id === "royal_tiara") {
-        // Royal purple velvet vitrine showcase with brass corner clips
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-19, -17, 40, 36);
         ctx.fillStyle = "#231433";
@@ -3822,7 +3721,6 @@
           ctx.fillRect(cx, cy, 3, 3);
         });
       } else if (id === "silver_ingot") {
-        // Brushed steel bullion rack with cool metallic slats
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-20, -14, 42, 30);
         ctx.fillStyle = "#1e293b";
@@ -3841,7 +3739,6 @@
           ctx.strokeRect(-18, -13, 36, 24);
         }
       } else if (id === "mint_coins") {
-        // Brass-trimmed vault coin tray / velvet-lined bullion chest
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-19, -15, 40, 32);
         ctx.fillStyle = "#292018";
@@ -3859,7 +3756,6 @@
           ctx.strokeRect(-15, -12, 30, 22);
         }
       } else if (id === "tablet_slate") {
-        // Retail tech table for tablet display
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.fillRect(-20, -13, 42, 28);
         ctx.fillStyle = "#172033";
@@ -3872,7 +3768,6 @@
         ctx.fillStyle = "#243247";
         ctx.fillRect(-17, -11, 34, 20);
       } else if (id === "camera_rig") {
-        // Dark tech display plinth for camera gear
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.fillRect(-19, -14, 40, 30);
         ctx.fillStyle = "#111827";
@@ -3885,7 +3780,6 @@
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-15, -11, 30, 20);
       } else if (id === "drone_pack") {
-        // Illuminated circular tech landing pad
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.beginPath();
         ctx.arc(1, 2, 21, 0, Math.PI * 2);
@@ -3903,7 +3797,6 @@
         ctx.arc(0, 0, 15, 0, Math.PI * 2);
         ctx.stroke();
       } else if (id === "server_blade") {
-        // Steel server rack tray
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-21, -14, 44, 30);
         ctx.fillStyle = "#0f172a";
@@ -3917,7 +3810,6 @@
         ctx.fillRect(-18, -11, 36, 4);
         ctx.fillRect(-18, 5, 36, 4);
       } else if (id === "gold_bracelet") {
-        // Velvet jewelry display tray
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.fillRect(-18, -16, 38, 34);
         ctx.fillStyle = "#3b2333";
@@ -3930,7 +3822,6 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(-18, -17, 36, 32);
       } else if (id === "ruby_ring") {
-        // Boutique crimson-velvet glass ring case
         ctx.fillStyle = "rgba(0,0,0,0.36)";
         ctx.fillRect(-18, -16, 38, 34);
         ctx.fillStyle = "#2b1620";
@@ -3943,7 +3834,6 @@
         ctx.lineWidth = 1.5;
         ctx.strokeRect(-18, -17, 36, 32);
       } else if (id === "emerald_brooch") {
-        // Deep emerald-lined boutique showcase
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.fillRect(-18, -17, 38, 36);
         ctx.fillStyle = "#162a24";
@@ -3956,7 +3846,6 @@
         ctx.fillStyle = "#064e3b";
         ctx.fillRect(-13, -13, 26, 24);
       } else if (id === "faberge_egg") {
-        // Royal purple pedestal vitrine with gold corner clips
         ctx.fillStyle = "rgba(0,0,0,0.44)";
         ctx.fillRect(-19, -17, 40, 36);
         ctx.fillStyle = "#231433";
@@ -3973,7 +3862,6 @@
           ctx.fillRect(cx, cy, 3, 3);
         });
       } else if (id === "bullion_medals") {
-        // Vault medallion display tray
         ctx.fillStyle = "rgba(0,0,0,0.4)";
         ctx.fillRect(-19, -14, 40, 30);
         ctx.fillStyle = "#292018";
@@ -3986,7 +3874,6 @@
         ctx.fillStyle = "#1e293b";
         ctx.fillRect(-15, -11, 30, 20);
       } else if (id === "platinum_bar") {
-        // Cool brushed-steel platinum rack
         ctx.fillStyle = "rgba(0,0,0,0.42)";
         ctx.fillRect(-20, -14, 42, 30);
         ctx.fillStyle = "#1e293b";
@@ -4000,7 +3887,6 @@
         ctx.fillRect(-17, -11, 34, 4);
         ctx.fillRect(-17, 5, 34, 4);
       } else if (id === "gold_stack") {
-        // Heavy vault briefcase stand
         ctx.fillStyle = "rgba(0,0,0,0.44)";
         ctx.fillRect(-20, -15, 42, 32);
         ctx.fillStyle = "#292524";
@@ -4013,7 +3899,6 @@
         ctx.fillStyle = "#1c1917";
         ctx.fillRect(-15, -11, 30, 20);
       } else if (id === "treasury_plates") {
-        // Heavy steel vault safe tray for printing plates
         ctx.fillStyle = "rgba(0,0,0,0.44)";
         ctx.fillRect(-20, -15, 42, 32);
         ctx.fillStyle = "#334155";
@@ -4030,32 +3915,43 @@
       ctx.restore();
     }
 
-    function drawCashMachineLoot(id, x, y, taken, isHotDemand, t) {
+    function drawCashMachineLoot(id, x, y, taken, isHotDemand, t, facing) {
       ctx.save();
       ctx.translate(x, y);
 
       if (id === "register_cash") {
+        ctx.save();
+        if (facing != null) ctx.rotate(facing + Math.PI / 2);
         if (!taken) {
-          // Drop shadow
           ctx.fillStyle = "rgba(0,0,0,0.38)";
           ctx.fillRect(-13, -9, 28, 20);
 
-          // Intact cash register body (28x20)
+          // Intact cash register body (28x20) — bottom half muted like busted (#475569)
           ctx.fillStyle = "#0f172a";
           ctx.beginPath();
           ctx.roundRect(-14, -10, 28, 20, 3);
           ctx.fill();
-          ctx.strokeStyle = "#4ade80";
-          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.3;
           ctx.stroke();
 
-          // White paper receipt tab sticking out top-left
+          // Clean top-half bright green border (#4ade80), no glow
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(-16, -12, 32, 12);
+          ctx.clip();
+          ctx.strokeStyle = "#4ade80";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(-14, -10, 28, 20, 3);
+          ctx.stroke();
+          ctx.restore();
+
           ctx.fillStyle = "#f1f5f9";
           ctx.fillRect(-11, -14, 7, 5);
           ctx.fillStyle = "#94a3b8";
           ctx.fillRect(-9.5, -12.5, 4, 1);
 
-          // Bright green LCD screen showing $
           ctx.fillStyle = "#166534";
           ctx.fillRect(-10, -7, 16, 7);
           ctx.fillStyle = "#86efac";
@@ -4064,7 +3960,6 @@
           ctx.textBaseline = "middle";
           ctx.fillText("$", -2, -3.5);
 
-          // Crisp keypad button dots
           ctx.fillStyle = "#cbd5e1";
           for (let row = 0; row < 2; row++) {
             for (let col = 0; col < 3; col++) {
@@ -4072,26 +3967,16 @@
             }
           }
 
-          // Closed steel cash drawer strip + green ready LED
           ctx.fillStyle = "#334155";
           ctx.fillRect(-11, 3, 22, 5);
           ctx.fillStyle = "#4ade80";
           ctx.beginPath();
           ctx.arc(8, 5.5, 1.6, 0, Math.PI * 2);
           ctx.fill();
-
-          // Subtle white glowing outline hugging the register silhouette
-          strokeWhiteGlow(() => {
-            ctx.beginPath();
-            ctx.roundRect(-14, -10, 28, 20, 3);
-            ctx.stroke();
-          }, t, x, isHotDemand);
         } else {
-          // Broken/robbed cash register — ZERO glow
           ctx.fillStyle = "rgba(0,0,0,0.34)";
           ctx.fillRect(-13, -9, 28, 20);
 
-          // Crooked pried-open empty cash drawer jutting out front
           ctx.save();
           ctx.rotate(0.08);
           ctx.fillStyle = "#111827";
@@ -4099,7 +3984,6 @@
           ctx.strokeStyle = "#475569";
           ctx.lineWidth = 1;
           ctx.strokeRect(-11, 5, 22, 9);
-          // Empty bill compartments
           ctx.strokeStyle = "#334155";
           ctx.beginPath();
           ctx.moveTo(-4, 5);
@@ -4109,7 +3993,6 @@
           ctx.stroke();
           ctx.restore();
 
-          // Muted dull charcoal housing
           ctx.fillStyle = "#1e293b";
           ctx.beginPath();
           ctx.roundRect(-14, -10, 28, 18, 3);
@@ -4118,7 +4001,6 @@
           ctx.lineWidth = 1.3;
           ctx.stroke();
 
-          // Torn/bent receipt stub
           ctx.save();
           ctx.translate(-8, -11);
           ctx.rotate(-0.35);
@@ -4126,7 +4008,6 @@
           ctx.fillRect(-3, -3, 6, 4);
           ctx.restore();
 
-          // Dead dark LCD screen with jagged crack
           ctx.fillStyle = "#090d14";
           ctx.fillRect(-10, -7, 16, 7);
           ctx.strokeStyle = "#64748b";
@@ -4138,27 +4019,288 @@
           ctx.lineTo(4, -1);
           ctx.stroke();
 
-          // Missing/dimmed keypad dots
           ctx.fillStyle = "#475569";
           ctx.fillRect(8, -6, 1.4, 1.8);
           ctx.fillRect(10, -3, 1.4, 1.8);
         }
+        ctx.restore();
       } else if (id === "atm_cash") {
-        if (!taken) {
-          // Shadow
+        const ang = facing != null ? facing : Math.PI / 2;
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang);
+        const isSide = Math.abs(dx) > Math.abs(dy);
+        const isBack = !isSide && dy < 0;
+
+        if (isBack) {
+          // Back view (facing North)
+          if (!taken) {
+            ctx.fillStyle = "rgba(0,0,0,0.42)";
+            ctx.fillRect(-16, -14, 34, 32);
+
+            // Subtle cyan screen light peek at top edge
+            ctx.fillStyle = "rgba(14, 165, 233, 0.28)";
+            ctx.fillRect(-11, -16.5, 22, 1.5);
+
+            // Steel ATM cabinet (34x32)
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.roundRect(-17, -16, 34, 32, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Clean top-half bright green border (#4ade80), visible on back view
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(-19, -18, 38, 18);
+            ctx.clip();
+            ctx.strokeStyle = "#4ade80";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.roundRect(-17, -16, 34, 32, 4);
+            ctx.stroke();
+            ctx.restore();
+
+            // Steel top cap bevel
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(-14, -14, 28, 5);
+
+            // Recessed rear service access panel
+            ctx.fillStyle = "#0f172a";
+            ctx.fillRect(-12, -6, 24, 17);
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-12, -6, 24, 17);
+
+            // 3 horizontal cooling vent slats
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(-8, -3, 14, 1.6);
+            ctx.fillRect(-8, 0, 14, 1.6);
+            ctx.fillRect(-8, 3, 14, 1.6);
+
+            // Two left hinge tabs
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(-13.5, -3.5, 2.5, 4);
+            ctx.fillRect(-13.5, 4.5, 2.5, 4);
+
+            // Small right-side key-lock cylinder
+            ctx.fillStyle = "#64748b";
+            ctx.beginPath();
+            ctx.arc(8.5, 2, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(8, 0.8, 1, 2.4);
+
+            // Small rear power/status LED
+            ctx.fillStyle = "#4ade80";
+            ctx.beginPath();
+            ctx.arc(8.5, 7.5, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "rgba(0,0,0,0.38)";
+            ctx.fillRect(-16, -14, 34, 32);
+
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.roundRect(-17, -16, 34, 32, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Steel top cap bevel
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(-14, -14, 28, 5);
+
+            // Open dark rear service cavity
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(-12, -6, 24, 17);
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-12, -6, 24, 17);
+
+            // Bent/hanging rear access panel tilted off its hinge
+            ctx.save();
+            ctx.translate(-12, 11);
+            ctx.rotate(0.32);
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(0, -11, 18, 11);
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(0, -11, 18, 11);
+            ctx.restore();
+
+            // Red cut wire and yellow spark
+            ctx.strokeStyle = "#ef4444";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(4, -2);
+            ctx.quadraticCurveTo(8, 3, 10, 7);
+            ctx.stroke();
+            ctx.fillStyle = "#facc15";
+            ctx.beginPath();
+            ctx.arc(10, 7, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (isSide) {
+          // Side view (East faces right; West mirrors horizontally to face left)
+          ctx.save();
+          if (dx < 0) ctx.scale(-1, 1);
+
+          if (!taken) {
+            ctx.fillStyle = "rgba(0,0,0,0.42)";
+            ctx.fillRect(-13, -14, 28, 32);
+
+            // Cabinet profile (28x32)
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.roundRect(-14, -16, 28, 32, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Left/body side panel
+            ctx.fillStyle = "#162032";
+            ctx.fillRect(-11, -11, 12, 22);
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-11, -11, 12, 22);
+
+            // 3 small cooling vent slots on upper-rear side
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(-9, -8, 8, 1.4);
+            ctx.fillRect(-9, -5.5, 8, 1.4);
+            ctx.fillRect(-9, -3, 8, 1.4);
+
+            // Vertical cabinet seam
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(4, -14);
+            ctx.lineTo(4, 14);
+            ctx.stroke();
+
+            // Right-facing front fascia: recessed dark hood
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(5, -12, 8, 12);
+
+            // Glowing cyan screen edge
+            ctx.fillStyle = "#0ea5e9";
+            ctx.fillRect(8, -11, 4.5, 10);
+            ctx.fillStyle = "#bae6fd";
+            ctx.fillRect(10.5, -9.5, 1.4, 7);
+
+            // Green inverted-U arch wrapping only the upper front fascia / screen hood
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(3, -18, 13, 18.5);
+            ctx.clip();
+            ctx.strokeStyle = "#4ade80";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.roundRect(4.5, -16, 9.5, 19, 4);
+            ctx.stroke();
+            ctx.restore();
+
+            // Sloped keypad shelf with key edge ticks
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(5, 1, 9, 4);
+            ctx.fillStyle = "#cbd5e1";
+            ctx.fillRect(6.5, 2, 1.6, 1.4);
+            ctx.fillRect(9.2, 2, 1.6, 1.4);
+            ctx.fillRect(11.8, 2, 1.6, 1.4);
+
+            // Lower dispenser/card bezel
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(6, 7, 7, 6);
+          } else {
+            ctx.fillStyle = "rgba(0,0,0,0.38)";
+            ctx.fillRect(-13, -14, 28, 32);
+
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.roundRect(-14, -16, 28, 32, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Left/body side panel
+            ctx.fillStyle = "#162032";
+            ctx.fillRect(-11, -11, 12, 22);
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(-11, -11, 12, 22);
+
+            // Dark shattered screen hood with crack lines
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(5, -12, 8, 12);
+            ctx.strokeStyle = "#94a3b8";
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(6, -11);
+            ctx.lineTo(10, -6);
+            ctx.lineTo(12.5, -2);
+            ctx.moveTo(10, -6);
+            ctx.lineTo(6.5, -3);
+            ctx.stroke();
+
+            // Pried-open lower cavity
+            ctx.fillStyle = "#090d14";
+            ctx.fillRect(5, 3, 9, 10);
+
+            // Tilted hanging hatch
+            ctx.save();
+            ctx.translate(6, 13);
+            ctx.rotate(0.45);
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(0, -1, 10, 3.5);
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(0, -1, 10, 3.5);
+            ctx.restore();
+
+            // Red wire and yellow spark protruding right
+            ctx.strokeStyle = "#ef4444";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(8, 5);
+            ctx.quadraticCurveTo(13, 6, 16, 9);
+            ctx.stroke();
+            ctx.fillStyle = "#facc15";
+            ctx.beginPath();
+            ctx.arc(16, 9, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.restore();
+        } else if (!taken) {
           ctx.fillStyle = "rgba(0,0,0,0.42)";
           ctx.fillRect(-16, -14, 34, 32);
 
-          // Intact steel ATM body (34x32)
+          // Intact steel ATM body (34x32) — bottom half muted like busted (#475569)
           ctx.fillStyle = "#1e293b";
           ctx.beginPath();
           ctx.roundRect(-17, -16, 34, 32, 4);
           ctx.fill();
-          ctx.strokeStyle = "#4ade80";
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.4;
           ctx.stroke();
 
-          // Cyan/green screen with $
+          // Clean top-half bright green border (#4ade80), no glow
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(-19, -18, 38, 18);
+          ctx.clip();
+          ctx.strokeStyle = "#4ade80";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(-17, -16, 34, 32, 4);
+          ctx.stroke();
+          ctx.restore();
+
           ctx.fillStyle = "#0ea5e9";
           ctx.fillRect(-12, -12, 24, 11);
           ctx.fillStyle = "#dcfce7";
@@ -4166,12 +4308,10 @@
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText("$", -6, -6.5);
-          // UI bars on screen
           ctx.fillStyle = "#bae6fd";
           ctx.fillRect(1, -9, 9, 2);
           ctx.fillRect(1, -5.5, 6, 2);
 
-          // Illuminated keypad grid
           ctx.fillStyle = "#0f172a";
           ctx.fillRect(-12, 2, 12, 10);
           ctx.fillStyle = "#cbd5e1";
@@ -4181,7 +4321,6 @@
             }
           }
 
-          // Green card reader & cash dispenser slot
           ctx.fillStyle = "#090d14";
           ctx.fillRect(3, 2, 9, 3.5);
           ctx.strokeStyle = "#22c55e";
@@ -4192,19 +4331,10 @@
           ctx.fillRect(3, 8, 9, 4.5);
           ctx.strokeStyle = "#4ade80";
           ctx.strokeRect(3, 8, 9, 4.5);
-
-          // Subtle white glowing outline hugging the ATM silhouette
-          strokeWhiteGlow(() => {
-            ctx.beginPath();
-            ctx.roundRect(-17, -16, 34, 32, 4);
-            ctx.stroke();
-          }, t, x, isHotDemand);
         } else {
-          // Broken/robbed ATM — ZERO glow
           ctx.fillStyle = "rgba(0,0,0,0.38)";
           ctx.fillRect(-16, -14, 34, 32);
 
-          // Muted dull steel body
           ctx.fillStyle = "#1e293b";
           ctx.beginPath();
           ctx.roundRect(-17, -16, 34, 32, 4);
@@ -4213,7 +4343,6 @@
           ctx.lineWidth = 1.4;
           ctx.stroke();
 
-          // Shattered black screen with jagged crack lines
           ctx.fillStyle = "#090d14";
           ctx.fillRect(-12, -12, 24, 11);
           ctx.strokeStyle = "#94a3b8";
@@ -4227,7 +4356,6 @@
           ctx.lineTo(-6, -1.5);
           ctx.stroke();
 
-          // Pried-open crooked lower safe hatch showing dark empty cavity
           ctx.fillStyle = "#090d14";
           ctx.fillRect(-12, 2, 24, 11);
           ctx.save();
@@ -4240,7 +4368,6 @@
           ctx.strokeRect(0, -1, 18, 4.5);
           ctx.restore();
 
-          // Loose severed red/yellow spark wire
           ctx.strokeStyle = "#ef4444";
           ctx.lineWidth = 1.2;
           ctx.beginPath();
@@ -4273,21 +4400,18 @@
         if (isPointHiddenInRoom(state, item.x, item.y, isTitleBackdrop)) continue;
         const isHotDemand = item.def.category === bp.hotCategory;
 
-        // Registers and ATMs render as dedicated glowing -> broken machine icons
-        // (no separate floating cash stack icon on top).
         if (item.def.id === "register_cash" || item.def.id === "atm_cash") {
-          drawCashMachineLoot(item.def.id, item.x, item.y, item.taken, isHotDemand, t);
+          drawCashMachineLoot(item.def.id, item.x, item.y, item.taken, isHotDemand, t, item.facing);
           continue;
         }
 
-        // Other loot types sit on their matching shop fixture (unless placed directly on a desk)
         if (!item.onDesk) {
-          drawLootFixture(item.def.id, item.x, item.y, item.taken, t);
+          drawLootFixture(item.def.id, item.x, item.y, item.taken, t, item.facing);
         }
 
         if (item.taken) continue;
 
-        drawLootIcon(item.def.id, item.x, item.y, t, isHotDemand);
+        drawLootIcon(item.def.id, item.x, item.y, t, isHotDemand, item.facing);
 
         if (isHotDemand) {
           ctx.fillStyle = "#fde68a";
@@ -4323,7 +4447,6 @@
           }
           ctx.restore();
 
-          // Disabled X badge
           ctx.strokeStyle = "#f87171";
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -4440,13 +4563,11 @@
         }
         if (civ.knockoutTimer > 0) {
           const pct = Math.max(0, Math.min(1, civ.knockoutTimer / TUNING.civKnockoutDuration));
-          // Shadow
           ctx.fillStyle = "rgba(0,0,0,0.3)";
           ctx.beginPath();
           ctx.ellipse(civ.x + 1, civ.y + 2, civ.radius + 2, civ.radius - 1, 0.25, 0, Math.PI * 2);
           ctx.fill();
 
-          // 30s knockout countdown ring
           ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
           ctx.lineWidth = 3;
           ctx.beginPath();
@@ -4459,7 +4580,6 @@
           ctx.arc(civ.x, civ.y, civ.radius + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
           ctx.stroke();
 
-          // Collapsed body
           ctx.save();
           ctx.translate(civ.x, civ.y);
           ctx.rotate(civ.angle + 0.5);
@@ -4471,7 +4591,6 @@
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Closed eyes
           ctx.strokeStyle = "#bae6fd";
           ctx.lineWidth = 1.6;
           ctx.beginPath();
@@ -4482,7 +4601,6 @@
           ctx.stroke();
           ctx.restore();
 
-          // Above-head KO countdown
           ctx.font = "800 10px Segoe UI, sans-serif";
           ctx.textAlign = "center";
           ctx.fillStyle = "#38bdf8";
@@ -4492,13 +4610,11 @@
         const scared = civ.scaredTimer > 0;
         const calling = civ.calling;
 
-        // Shadow
         ctx.fillStyle = "rgba(0,0,0,0.34)";
         ctx.beginPath();
         ctx.arc(civ.x + 2, civ.y + 3, civ.radius, 0, Math.PI * 2);
         ctx.fill();
 
-        // Scared 10s countdown ring
         if (scared) {
           const pct = Math.max(0, Math.min(1, civ.scaredTimer / TUNING.civScaredDuration));
           ctx.strokeStyle = "rgba(253, 230, 138, 0.28)";
@@ -4526,12 +4642,10 @@
           ctx.stroke();
         }
 
-        // Body
         ctx.save();
         ctx.translate(civ.x, civ.y);
         ctx.rotate(civ.angle);
 
-        // Raised hands when intimidated
         if (scared) {
           ctx.fillStyle = "#fcd34d";
           ctx.beginPath();
@@ -4548,14 +4662,12 @@
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Apron / facing indicator
         ctx.fillStyle = scared ? "#fde68a" : "#e2e8f0";
         ctx.beginPath();
         ctx.arc(5, 0, 2.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // Status label above head
         ctx.font = "800 10px Segoe UI, sans-serif";
         ctx.textAlign = "center";
         if (scared) {
@@ -4570,7 +4682,6 @@
 
     function drawDoorOpening(x, y, w, h, orientation, variant, inwardDir, showLeaves = true) {
       const isDouble = variant === "double";
-      // Threshold strip across the wall opening
       ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
       ctx.fillRect(x, y, w, h);
       ctx.strokeStyle = "rgba(203, 213, 225, 0.22)";
@@ -4583,7 +4694,6 @@
         ctx.lineTo(x + w, y + h - 0.5);
         ctx.stroke();
 
-        // Dark-steel jamb end-caps
         const capW = 3;
         ctx.fillStyle = "#334155";
         ctx.fillRect(x, y, capW, h);
@@ -4594,7 +4704,6 @@
         ctx.strokeRect(x + w - capW, y, capW, h);
 
         if (showLeaves) {
-          // Subtle open door leaf indicator(s) tucked inside the jamb edge
           const leafLen = Math.min(18, isDouble ? w * 0.24 : w * 0.42);
           const leafThick = 3.2;
           const leafY = inwardDir < 0 ? y - leafLen : y + h;
@@ -4608,7 +4717,6 @@
             ctx.fillRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
             ctx.strokeStyle = "#cbd5e1";
             ctx.strokeRect(x + w - leafThick - 0.5, leafY, leafThick, leafLen);
-            // Faint center threshold seam tick
             ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -4625,7 +4733,6 @@
         ctx.lineTo(x + w - 0.5, y + h);
         ctx.stroke();
 
-        // Dark-steel jamb end-caps
         const capH = 3;
         ctx.fillStyle = "#334155";
         ctx.fillRect(x, y, w, capH);
@@ -4636,7 +4743,6 @@
         ctx.strokeRect(x, y + h - capH, w, capH);
 
         if (showLeaves) {
-          // Subtle open door leaf indicator(s) tucked inside the jamb edge
           const leafLen = Math.min(18, isDouble ? h * 0.24 : h * 0.42);
           const leafThick = 3.2;
           const leafX = inwardDir < 0 ? x - leafLen : x + w;
@@ -4650,7 +4756,6 @@
             ctx.fillRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
             ctx.strokeStyle = "#cbd5e1";
             ctx.strokeRect(leafX, y + h - leafThick - 0.5, leafLen, leafThick);
-            // Faint center threshold seam tick
             ctx.strokeStyle = "rgba(226, 232, 240, 0.3)";
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -4711,7 +4816,6 @@
         const cy = d.y + d.h / 2;
         const isDouble = d.variant === "double";
         if (!d.locked) {
-          // Subtle unlocked threshold indicator
           ctx.strokeStyle = "rgba(52, 211, 153, 0.42)";
           ctx.lineWidth = 2;
           ctx.setLineDash([5, 5]);
@@ -4720,7 +4824,6 @@
           continue;
         }
 
-        // Steel/amber locked door slab
         ctx.fillStyle = "#451a03";
         ctx.fillRect(d.x, d.y, d.w, d.h);
         ctx.strokeStyle = "#f59e0b";
@@ -4728,7 +4831,6 @@
         ctx.strokeRect(d.x + 1, d.y + 1, d.w - 2, d.h - 2);
 
         if (isDouble) {
-          // Center split seam dividing the two door panels + twin handle bars
           ctx.strokeStyle = "#92400e";
           ctx.lineWidth = 1.6;
           ctx.beginPath();
@@ -4750,7 +4852,6 @@
             ctx.fillRect(cx + 10, cy - 2, 5, 4);
           }
         } else {
-          // Single-door handle tick on one side
           ctx.fillStyle = "#fcd34d";
           if (d.orientation === "v") {
             ctx.fillRect(cx - 2, cy + 10, 4, 4);
@@ -4759,7 +4860,6 @@
           }
         }
 
-        // Lock badge sized neatly for single vs double door slabs
         const badgeR = isDouble ? 8 : 6.5;
         ctx.fillStyle = "#f59e0b";
         ctx.beginPath();
@@ -4772,7 +4872,6 @@
         ctx.fillText("L", cx, cy + 0.5);
         ctx.textBaseline = "alphabetic";
 
-        // Armed exterior alarm LED indicator (disappears once the building's security panel is disabled)
         if (d.isExterior && !window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, cx, cy)) {
           const pulse = 0.55 + Math.sin(state.time * 7) * 0.45;
           const ledX = d.orientation === "v" ? d.x + d.w - 3 : d.x + 4;
@@ -4875,7 +4974,6 @@
           ctx.stroke();
         }
 
-        // Siren flash aura when chasing
         if (chasing) {
           const redOn = Math.sin(cop.sirenPhase) > 0;
           ctx.fillStyle = redOn ? "rgba(239, 68, 68, 0.26)" : "rgba(59, 130, 246, 0.26)";
@@ -4884,7 +4982,6 @@
           ctx.fill();
         }
 
-        // Aim laser while winding up a shot
         if (cop.aiming) {
           const laserD = castVisionRay(
             cop.x,
@@ -4907,7 +5004,6 @@
           ctx.restore();
         }
 
-        // Body
         ctx.save();
         ctx.translate(cop.x, cop.y);
         ctx.rotate(cop.angle);
@@ -4925,7 +5021,6 @@
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // Cap visor facing forward
         ctx.fillStyle = "#0f172a";
         ctx.fillRect(4, -7, 8, 14);
         ctx.fillStyle = "#fbbf24";
@@ -4934,7 +5029,6 @@
         ctx.fill();
         ctx.restore();
 
-        // Suspicion / state / breach badge
         if (cop.breachDoorId && cop.breachProgress > 0) {
           ctx.strokeStyle = "#38bdf8";
           ctx.lineWidth = 3.5;
@@ -4971,7 +5065,6 @@
       const { TUNING } = window.TF.config;
       const { castVisionRay } = window.TF.geom;
 
-      // Laser sightline when aiming gun
       if (p.aiming) {
         const d = castVisionRay(p.x, p.y, p.angle, TUNING.aimRange, state.blueprint.walls, [], state.lockedDoors);
         ctx.save();
@@ -4986,13 +5079,11 @@
         ctx.restore();
       }
 
-      // Shadow
       ctx.fillStyle = "rgba(0,0,0,0.4)";
       ctx.beginPath();
       ctx.arc(p.x + 2, p.y + 4, p.radius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Dash afterimage
       if (p.dashTimer > 0) {
         ctx.fillStyle = "rgba(245, 185, 66, 0.3)";
         ctx.beginPath();
@@ -5004,7 +5095,6 @@
       ctx.translate(p.x, p.y);
       ctx.rotate(p.angle);
 
-      // Duffel bag on back
       if (p.bag.length > 0) {
         ctx.fillStyle = "#92400e";
         ctx.beginPath();
@@ -5015,7 +5105,6 @@
         ctx.stroke();
       }
 
-      // Gun silhouette when aiming
       if (p.aiming) {
         ctx.fillStyle = "#e2e8f0";
         ctx.fillRect(p.radius - 2, 3, 13, 3.6);
@@ -5023,7 +5112,6 @@
         ctx.fillRect(p.radius + 4, 3.3, 6, 3);
       }
 
-      // Main silhouette
       ctx.fillStyle = p.sneaking ? "#334155" : "#f5b942";
       ctx.beginPath();
       ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
@@ -5032,14 +5120,12 @@
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // Facing notch
       ctx.fillStyle = "#0f172a";
       ctx.beginPath();
       ctx.arc(7, 0, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // Active hold-action progress ring
       if (p.activeAction) {
         ctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
         ctx.lineWidth = 6;
@@ -5069,7 +5155,6 @@
     }
 
     function drawFx(state) {
-      // Noise rings
       for (const n of state.noiseRings) {
         const a = Math.max(0, n.life / n.maxLife) * 0.45;
         ctx.strokeStyle = `rgba(226, 232, 240, ${a})`;
@@ -5079,7 +5164,6 @@
         ctx.stroke();
       }
 
-      // Smoke clouds
       for (const s of state.smokeClouds) {
         const fade = Math.min(1, s.life / 1.1);
         const grad = ctx.createRadialGradient(s.x, s.y, s.r * 0.15, s.x, s.y, s.r);
@@ -5092,7 +5176,6 @@
         ctx.fill();
       }
 
-      // Bullet tracers & sparks
       for (const tr of state.tracers || []) {
         const a = Math.max(0, tr.life / tr.maxLife);
         const isCrimson = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player";
@@ -5127,7 +5210,6 @@
         ctx.fill();
       }
 
-      // Popups
       ctx.textAlign = "center";
       ctx.font = "800 13px Segoe UI, sans-serif";
       for (const pop of state.popups) {
@@ -5296,7 +5378,6 @@
           );
         }
       } else {
-        // Lots & zones
         for (const l of bp.lots) {
           let color = "#273041";
           if (l.type === "park") color = "#1f4733";
@@ -5317,7 +5398,6 @@
           }
         }
 
-        // Fence marker
         if (bp.fenceZone) {
           ctx.fillStyle = "#34d399";
           ctx.fillRect(
@@ -5327,7 +5407,6 @@
             Math.max(5, bp.fenceZone.h * scale)
           );
         }
-        // Extract marker
         if (bp.extractZone) {
           ctx.fillStyle = "#f5b942";
           ctx.fillRect(
@@ -5338,7 +5417,6 @@
           );
         }
 
-        // Remaining loot dots
         for (const it of state.loot) {
           if (it.taken) continue;
           if (isPointHiddenInRoom(state, it.x, it.y, false)) continue;
@@ -5346,7 +5424,6 @@
           ctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
         }
 
-        // Civilians
         for (const civ of state.civilians || []) {
           if (civ.dead) continue;
           if (isPointHiddenInRoom(state, civ.x, civ.y, false)) continue;
@@ -5354,13 +5431,11 @@
           ctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
         }
 
-        // Locked back doors
         for (const d of state.lockedDoors || []) {
           ctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
           ctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(4, d.w * scale), Math.max(2.5, d.h * scale));
         }
 
-        // Cops
         for (const cop of state.cops) {
           if (cop.dead) continue;
           ctx.fillStyle = cop.state === "chase" ? "#ef4444" : "#60a5fa";
@@ -5370,7 +5445,6 @@
         }
       }
 
-      // Player
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(p.x * scale, p.y * scale, 3.6, 0, Math.PI * 2);
@@ -5378,7 +5452,6 @@
 
       ctx.restore();
 
-      // Subtle vertical scroll-position thumb for tall Debug City minimap
       if (isDebug && bp.world.height > viewWorldH) {
         const trackH = size - 8;
         const thumbH = Math.max(12, (viewWorldH / bp.world.height) * trackH);
@@ -5477,20 +5550,17 @@
         lightCanvas.height = lh;
       }
 
-      // 1. Fill offscreen lightmap with cool moonlit-night ambient (brighter in Hideout yard)
       lightCtx.setTransform(1, 0, 0, 1, 0, 0);
       lightCtx.globalCompositeOperation = "source-over";
       lightCtx.fillStyle = bp.isHideout ? "rgb(126, 140, 170)" : "rgb(104, 120, 154)";
       lightCtx.fillRect(0, 0, lw, lh);
 
-      // Exact world-to-lightmap transform (aligns 1:1 with main canvas translate)
       const scaleX = lw / w;
       const scaleY = lh / h;
       const tx = Math.round(w / 2 - camX);
       const ty = Math.round(h / 2 - camY);
       lightCtx.setTransform(scaleX, 0, 0, scaleY, tx * scaleX, ty * scaleY);
 
-      // 2. Exterior lights (additive)
       lightCtx.globalCompositeOperation = "lighter";
 
       for (const pr of bp.props) {
@@ -5515,7 +5585,6 @@
           }
         } else if (pr.kind === "van") {
           if (rectInView(pr.x - 20, pr.y - 40, pr.w + 170, pr.h + 80, view)) {
-            // Twin warm forward headlight beams
             const hx = pr.x + pr.w;
             const beamLen = 135;
             [pr.y + 12, pr.y + pr.h - 12].forEach((hy) => {
@@ -5532,9 +5601,8 @@
               lightCtx.closePath();
               lightCtx.fill();
             });
-            // Pulsing amber roof beacon
-            const blink = Math.sin(t * 7) > 0;
-            stampLight(lightCtx, LIGHTS.sodium, pr.x + pr.w - 34, pr.y + pr.h / 2, 68, blink ? 0.55 : 0.22);
+            const pulse = 0.5 + 0.5 * Math.sin(t * 2.8);
+            stampLight(lightCtx, LIGHTS.sodium, pr.x + pr.w - 34, pr.y + pr.h / 2, 68, 0.22 + pulse * 0.28);
           }
         } else if (pr.kind === "gate_lamp") {
           if (circleInView(pr.x, pr.y, 130, view)) {
@@ -5548,7 +5616,6 @@
           }
         }
 
-        // Crosswalk pedestrian signal bounce
         if ((pr.kind === "streetlight" || pr.kind === "crosswalk_pole") && pr.signalAngle != null) {
           if (circleInView(pr.x, pr.y, 44, view)) {
             const sig = getSignalState(pr, t);
@@ -5561,7 +5628,6 @@
         }
       }
 
-      // Unlocked exterior doorway light wedges
       for (const l of bp.lots) {
         if (!l.isIndoor || !l.doors) continue;
         if (!rectInView(l.rect.x - 100, l.rect.y - 100, l.rect.w + 200, l.rect.h + 200, view)) continue;
@@ -5578,7 +5644,6 @@
         }
       }
 
-      // Leave to Rob exit glow in Hideout
       if (bp.leaveZone) {
         const lz = bp.leaveZone;
         const lcx = lz.x + lz.w / 2;
@@ -5588,7 +5653,6 @@
         }
       }
 
-      // Fence Alley neon glow
       if (bp.fenceZone) {
         const fz = bp.fenceZone;
         const fx = fz.x + fz.w / 2;
@@ -5598,7 +5662,6 @@
         }
       }
 
-      // Intact outdoor ATMs (indoor ones stamped after interior reset)
       const indoorAtms = [];
       for (const item of state.loot) {
         if (item.taken || item.def.id !== "atm_cash") continue;
@@ -5610,7 +5673,6 @@
         }
       }
 
-      // 3. Wall-bounded interior illumination (reset inner floor so streetlights don't bleed through walls)
       lightCtx.globalCompositeOperation = "source-over";
       lightCtx.fillStyle = "rgb(112, 120, 140)";
       for (const l of bp.lots) {
@@ -5638,7 +5700,6 @@
         stampLight(lightCtx, LIGHTS.cyan, item.x, item.y, 46, 0.35);
       }
 
-      // RV computer screen cyan glow inside the Hideout RV
       if (bp.isHideout && bp.computerPoint) {
         const cp = bp.computerPoint;
         if (circleInView(cp.x, cp.y, 110, view)) {
@@ -5665,7 +5726,6 @@
         lightCtx.globalCompositeOperation = "lighter";
       }
 
-      // 4. Dynamic gameplay lights (cop flashlights, sirens, cameras, player aura/aim cone, muzzle flashes)
       for (const cop of state.cops) {
         if (cop.dead) continue;
         if (isPointHiddenInRoom(state, cop.x, cop.y, isTitleBackdrop)) continue;
@@ -5751,7 +5811,6 @@
         stampLight(lightCtx, LIGHTS.orange, sp.x, sp.y, 34, 0.52);
       }
 
-      // 5. Composite lightmap onto main canvas in screen space via multiply
       ctx.save();
       ctx.globalCompositeOperation = "multiply";
       ctx.drawImage(lightCanvas, 0, 0, lw, lh, 0, 0, w, h);
@@ -5786,8 +5845,8 @@
           const bx = pr.x + pr.w - 34;
           const by = pr.y + pr.h / 2;
           if (circleInView(bx, by, 50, view)) {
-            const blink = Math.sin(t * 7) > 0;
-            stampLight(ctx, LIGHTS.sodium, bx, by, 38, blink ? 0.18 : 0.06);
+            const pulse = 0.5 + 0.5 * Math.sin(t * 2.8);
+            stampLight(ctx, LIGHTS.sodium, bx, by, 38, 0.06 + pulse * 0.12);
           }
           const hx = pr.x + pr.w;
           if (circleInView(hx, by, 40, view)) {
@@ -5850,7 +5909,6 @@
         ctx.translate(sh.x, sh.y);
         ctx.rotate(sh.rot);
 
-        // Subtle contact shadow
         ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
         ctx.beginPath();
         ctx.moveTo(pts[0].x + 1, pts[0].y + 1.5);
@@ -5860,7 +5918,6 @@
         ctx.closePath();
         ctx.fill();
 
-        // Translucent shard polygon with crisp edge glint
         ctx.globalAlpha = sh.alpha;
         ctx.fillStyle = sh.tint;
         ctx.strokeStyle = `rgba(240, 249, 255, ${(sh.alpha * 0.85).toFixed(3)})`;
@@ -5884,7 +5941,6 @@
       const bp = state.blueprint;
       const p = state.players[0];
 
-      // Camera target (gentle slow pan on title screen, smooth follow in play)
       const targetX = isTitleBackdrop
         ? bp.world.width / 2 + Math.sin(state.time * 0.25) * 140
         : p.x;
@@ -5901,7 +5957,6 @@
         cam.y += (targetY - cam.y) * 0.14;
       }
 
-      // Clamp camera cleanly when viewport is smaller than world
       if (w < bp.world.width) {
         cam.x = Math.max(w / 2 - 40, Math.min(bp.world.width - w / 2 + 40, cam.x));
       } else {
@@ -5915,7 +5970,6 @@
 
       const view = getViewBounds(w, h, 240);
 
-      // Compute raycast vision polygons ONCE per visible camera & cop; shared by cone overlay & lightmap
       const camPolys = new Map();
       for (const c of state.cameras) {
         if (c.disabled || !circleInView(c.x, c.y, c.range, view)) continue;
@@ -5977,7 +6031,6 @@
 
       ctx.restore();
 
-      // 2-pass lighting: multiply half-res lightmap, then subtle screen atmospheric bloom + crisp FX
       applyLightingPass(state, w, h, cam.x, cam.y, view, isTitleBackdrop, copPolys, camPolys);
 
       ctx.save();
@@ -5986,7 +6039,6 @@
       drawFx(state);
       ctx.restore();
 
-      // Subtle neo-noir dusk vignette (softened so it complements the night ambient)
       const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.72);
       vig.addColorStop(0, "rgba(0,0,0,0)");
       vig.addColorStop(1, "rgba(5,8,14,0.36)");
