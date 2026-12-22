@@ -496,7 +496,22 @@
     gunshotNoiseRadius: 210,
     gunshotCooldown: 0.36,
     gunRange: 390,
-    cameraHitRadius: 18
+    cameraHitRadius: 18,
+    playerMaxHp: 100,
+    copBulletDamage: 25,
+    copGunRange: 290,
+    copFireCooldown: 0.95,
+    copAimWindup: 0.35,
+    copAimSpread: 0.08,
+    copHitRadius: 16,
+    copDoorOpenTime: 0.55,
+    copPatrolSpeed: 96,
+    copPatrolHeatSpeed: 16,
+    copInvestigateSpeed: 132,
+    copInvestigateHeatSpeed: 22,
+    copChaseSpeed: 164,
+    copChaseHeatSpeed: 28,
+    copSearchDuration: 1.0
   };
 
   window.TF.config = {

@@ -151,7 +151,8 @@
       electronics: "125, 211, 252",
       jewelry: "244, 180, 224",
       pawn_shop: "253, 224, 152",
-      bank: "254, 232, 165"
+      bank: "254, 232, 165",
+      hideout_rv: "255, 236, 190"
     };
 
     function stampLight(targetCtx, sprite, x, y, r, alpha = 1) {
@@ -726,6 +727,146 @@
           ctx.fillText("EXTRACT", z.x + z.w / 2, z.y + z.h - 22);
           ctx.font = "600 9px Segoe UI, sans-serif";
           ctx.fillText("GETAWAY VAN", z.x + z.w / 2, z.y + z.h - 10);
+        } else if (z.kind === "hideout_outer") {
+          ctx.fillStyle = "#0e1410";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          // Subtle outer brush dots beyond the yard fence
+          ctx.fillStyle = "rgba(33, 55, 36, 0.28)";
+          for (let ox = 24; ox < z.w; ox += 48) {
+            ctx.beginPath();
+            ctx.arc(ox, 42, 14, 0, Math.PI * 2);
+            ctx.arc(ox + 16, z.h - 38, 16, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (z.kind === "hideout_ground") {
+          ctx.fillStyle = "#213724";
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+
+          // Organic patchy grass & bare dirt blotches
+          const patches = bp.grassPatches || [];
+          for (let i = 0; i < patches.length; i++) {
+            const p = patches[i];
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot || 0);
+            if (p.kind === "dirt") {
+              ctx.fillStyle = p.shade ? "#382f23" : "#423729";
+            } else if (p.kind === "grass_lush") {
+              ctx.fillStyle = p.shade ? "#26432a" : "#2b492f";
+            } else {
+              ctx.fillStyle = p.shade ? "#2b3822" : "#313f26";
+            }
+            ctx.beginPath();
+            ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (p.kind === "dirt") {
+              ctx.fillStyle = "rgba(30, 23, 16, 0.35)";
+              ctx.beginPath();
+              ctx.ellipse(0, 0, p.rx * 0.62, p.ry * 0.62, 0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            if (p.pebbles && p.pebbles.length) {
+              ctx.fillStyle = "#5c5247";
+              for (const peb of p.pebbles) {
+                ctx.beginPath();
+                ctx.arc(peb.ox, peb.oy, peb.r, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+
+            if (p.tufts && p.tufts.length) {
+              ctx.strokeStyle = p.kind === "dirt" ? "rgba(74, 108, 62, 0.55)" : "rgba(82, 128, 76, 0.5)";
+              ctx.lineWidth = 1.2;
+              ctx.lineCap = "round";
+              for (const tuft of p.tufts) {
+                ctx.beginPath();
+                ctx.moveTo(tuft.ox, tuft.oy);
+                ctx.lineTo(tuft.ox - 2.5, tuft.oy - tuft.h);
+                ctx.moveTo(tuft.ox, tuft.oy);
+                ctx.lineTo(tuft.ox + 2.2, tuft.oy - tuft.h * 0.85);
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }
+
+          // Subtle worn border darkening along the perimeter fence
+          ctx.strokeStyle = "rgba(10, 14, 11, 0.38)";
+          ctx.lineWidth = 10;
+          ctx.strokeRect(z.x + 5, z.y + 5, z.w - 10, z.h - 10);
+        } else if (z.kind === "gravel_pad") {
+          ctx.fillStyle = "#2f2b26";
+          ctx.beginPath();
+          ctx.roundRect(z.x, z.y, z.w, z.h, 12);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(148, 134, 116, 0.22)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          // Deterministic gravel speckles
+          for (let gx = z.x + 12; gx < z.x + z.w - 10; gx += 18) {
+            for (let gy = z.y + 12; gy < z.y + z.h - 10; gy += 16) {
+              const hash = ((gx * 37 + gy * 17) & 7);
+              ctx.fillStyle = hash < 3 ? "rgba(168, 156, 140, 0.2)" : "rgba(20, 17, 14, 0.28)";
+              ctx.fillRect(gx + (hash % 5) - 2, gy + ((hash * 3) % 5) - 2, 2.2, 1.8);
+            }
+          }
+        } else if (z.kind === "dirt_path") {
+          if (z.orientation === "pad") {
+            ctx.fillStyle = "#463b2e";
+            ctx.beginPath();
+            ctx.roundRect(z.x, z.y, z.w, z.h, 10);
+            ctx.fill();
+            ctx.fillStyle = "#574a3a";
+            ctx.beginPath();
+            ctx.roundRect(z.x + 8, z.y + 6, z.w - 16, z.h - 12, 8);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "#463b2e";
+            ctx.fillRect(z.x, z.y, z.w, z.h);
+            ctx.fillStyle = "#574a3a";
+            ctx.fillRect(z.x + 9, z.y, z.w - 18, z.h);
+            // Worn gravel speckles down the path
+            for (let py = z.y + 10; py < z.y + z.h - 8; py += 16) {
+              const h1 = ((py * 13) % 19) - 9;
+              const h2 = ((py * 29) % 34) - 17;
+              ctx.fillStyle = "rgba(186, 172, 150, 0.22)";
+              ctx.fillRect(z.x + z.w / 2 + h1, py, 2.5, 2);
+              ctx.fillStyle = "rgba(32, 26, 20, 0.3)";
+              ctx.fillRect(z.x + z.w / 2 + h2, py + 7, 2.2, 1.8);
+            }
+            // Subtle worn path shoulders
+            ctx.strokeStyle = "rgba(28, 23, 17, 0.38)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(z.x + 1, z.y);
+            ctx.lineTo(z.x + 1, z.y + z.h);
+            ctx.moveTo(z.x + z.w - 1, z.y);
+            ctx.lineTo(z.x + z.w - 1, z.y + z.h);
+            ctx.stroke();
+          }
+        } else if (z.kind === "leave_to_rob") {
+          const pulse = 0.16 + Math.sin(time * 4) * 0.06;
+          ctx.fillStyle = `rgba(245, 185, 66, ${pulse.toFixed(3)})`;
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.strokeStyle = "#f5b942";
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([10, 7]);
+          ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+          ctx.setLineDash([]);
+
+          // Animated upward chevrons signaling exit
+          const bob = Math.sin(time * 4.5) * 3;
+          ctx.fillStyle = "#fde68a";
+          ctx.font = "800 11px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("▲  ▲", z.x + z.w / 2, z.y + 22 + bob);
+          ctx.font = "800 11.5px Segoe UI, sans-serif";
+          ctx.fillText("LEAVE TO ROB", z.x + z.w / 2, z.y + z.h / 2 + 6);
+          ctx.font = "700 8.5px Segoe UI, sans-serif";
+          ctx.fillStyle = "#f5b942";
+          ctx.fillText("START HEIST", z.x + z.w / 2, z.y + z.h / 2 + 20);
         }
       }
 
@@ -867,6 +1008,11 @@
           base: "#343944",
           inner: "rgba(254, 249, 231, 0.24)",
           mid: "rgba(245, 185, 66, 0.08)"
+        },
+        rv: {
+          base: "#463a2e",
+          inner: "rgba(255, 244, 214, 0.28)",
+          mid: "rgba(251, 191, 36, 0.10)"
         }
       };
       const defaultTheme = {
@@ -885,20 +1031,39 @@
           const theme = floorThemes[z.theme] || defaultTheme;
           ctx.fillStyle = theme.base;
           ctx.fillRect(z.x, z.y, z.w, z.h);
-          // Subtle interior floor tile grid
-          ctx.strokeStyle = "rgba(255,255,255,0.035)";
-          ctx.lineWidth = 1;
-          for (let tx = z.x + 32; tx < z.x + z.w; tx += 32) {
-            ctx.beginPath();
-            ctx.moveTo(tx, z.y);
-            ctx.lineTo(tx, z.y + z.h);
-            ctx.stroke();
-          }
-          for (let ty = z.y + 32; ty < z.y + z.h; ty += 32) {
-            ctx.beginPath();
-            ctx.moveTo(z.x, ty);
-            ctx.lineTo(z.x + z.w, ty);
-            ctx.stroke();
+          if (z.theme === "rv") {
+            // Warm horizontal wood-plank laminate floor inside the RV
+            ctx.strokeStyle = "rgba(20, 14, 8, 0.34)";
+            ctx.lineWidth = 1;
+            for (let ty = z.y + 14; ty < z.y + z.h; ty += 14) {
+              ctx.beginPath();
+              ctx.moveTo(z.x, ty);
+              ctx.lineTo(z.x + z.w, ty);
+              ctx.stroke();
+            }
+            ctx.strokeStyle = "rgba(255, 232, 196, 0.06)";
+            for (let ty = z.y + 15; ty < z.y + z.h; ty += 14) {
+              ctx.beginPath();
+              ctx.moveTo(z.x, ty);
+              ctx.lineTo(z.x + z.w, ty);
+              ctx.stroke();
+            }
+          } else {
+            // Subtle interior floor tile grid
+            ctx.strokeStyle = "rgba(255,255,255,0.035)";
+            ctx.lineWidth = 1;
+            for (let tx = z.x + 32; tx < z.x + z.w; tx += 32) {
+              ctx.beginPath();
+              ctx.moveTo(tx, z.y);
+              ctx.lineTo(tx, z.y + z.h);
+              ctx.stroke();
+            }
+            for (let ty = z.y + 32; ty < z.y + z.h; ty += 32) {
+              ctx.beginPath();
+              ctx.moveTo(z.x, ty);
+              ctx.lineTo(z.x + z.w, ty);
+              ctx.stroke();
+            }
           }
 
           if (z.w > 600) {
@@ -1176,6 +1341,74 @@
           ctx.strokeStyle = "#2d704e";
           ctx.lineWidth = 2;
           ctx.strokeRect(w.x, w.y, w.w, w.h);
+        } else if (w.kind === "yard_fence") {
+          const isH = w.orientation ? w.orientation === "h" : w.w >= w.h;
+          // Galvanized chain-link band with subtle diamond mesh ticks
+          ctx.fillStyle = "#2e3946";
+          ctx.fillRect(w.x, w.y, w.w, w.h);
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.36)";
+          ctx.lineWidth = 1;
+          if (isH) {
+            ctx.fillStyle = "#94a3b8";
+            ctx.fillRect(w.x, w.y + w.h / 2 - 1.5, w.w, 3);
+            ctx.beginPath();
+            for (let mx = w.x + 6; mx < w.x + w.w - 4; mx += 10) {
+              ctx.moveTo(mx - 3, w.y + 1);
+              ctx.lineTo(mx + 3, w.y + w.h - 1);
+              ctx.moveTo(mx + 3, w.y + 1);
+              ctx.lineTo(mx - 3, w.y + w.h - 1);
+            }
+            ctx.stroke();
+            // Chunky fence posts
+            for (let px = w.x; px <= w.x + w.w; px += 44) {
+              const ex = Math.min(px, w.x + w.w - 4);
+              ctx.fillStyle = "#334155";
+              ctx.fillRect(ex - 2, w.y - 2, 8, w.h + 4);
+              ctx.fillStyle = "#64748b";
+              ctx.fillRect(ex - 0.5, w.y - 0.5, 5, w.h + 1);
+            }
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(w.x + w.w - 6, w.y - 2, 8, w.h + 4);
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(w.x + w.w - 4.5, w.y - 0.5, 5, w.h + 1);
+          } else {
+            ctx.fillStyle = "#94a3b8";
+            ctx.fillRect(w.x + w.w / 2 - 1.5, w.y, 3, w.h);
+            ctx.beginPath();
+            for (let my = w.y + 6; my < w.y + w.h - 4; my += 10) {
+              ctx.moveTo(w.x + 1, my - 3);
+              ctx.lineTo(w.x + w.w - 1, my + 3);
+              ctx.moveTo(w.x + w.w - 1, my - 3);
+              ctx.lineTo(w.x + 1, my + 3);
+            }
+            ctx.stroke();
+            for (let py = w.y; py <= w.y + w.h; py += 44) {
+              const ey = Math.min(py, w.y + w.h - 4);
+              ctx.fillStyle = "#334155";
+              ctx.fillRect(w.x - 2, ey - 2, w.w + 4, 8);
+              ctx.fillStyle = "#64748b";
+              ctx.fillRect(w.x - 0.5, ey - 0.5, w.w + 1, 5);
+            }
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(w.x - 2, w.y + w.h - 6, w.w + 4, 8);
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(w.x - 0.5, w.y + w.h - 4.5, w.w + 1, 5);
+          }
+        } else if (w.kind === "rv_wall") {
+          // Cream/aluminum camper shell with retro amber-ochre exterior stripe
+          ctx.fillStyle = "#cbd5e1";
+          ctx.fillRect(w.x, w.y, w.w, w.h);
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(w.x, w.y, w.w, Math.min(4, w.h));
+          ctx.fillStyle = "#d97706";
+          if (w.w >= w.h) {
+            ctx.fillRect(w.x, w.y + Math.floor(w.h / 2) - 1, w.w, 2.5);
+          } else {
+            ctx.fillRect(w.x + Math.floor(w.w / 2) - 1, w.y, 2.5, w.h);
+          }
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1);
         } else {
           ctx.fillStyle = "#64748b";
           ctx.fillRect(w.x, w.y, w.w, w.h);
@@ -1186,10 +1419,10 @@
     function drawProps(bp, time, view) {
       for (const pr of bp.props) {
         if (view) {
-          if (pr.kind === "tree" || pr.kind === "fountain" || pr.kind === "bollard" || pr.kind === "statue" || pr.kind === "park_lamp") {
-            if (!circleInView(pr.x, pr.y, (pr.r || 20) + 12, view)) continue;
-          } else if (pr.kind === "desk" || pr.kind === "van" || pr.kind === "bench" || pr.kind === "flowerbed") {
-            if (!rectInView(pr.x, pr.y, pr.w + 8, pr.h + 8, view)) continue;
+          if (pr.kind === "tree" || pr.kind === "fountain" || pr.kind === "bollard" || pr.kind === "statue" || pr.kind === "park_lamp" || pr.kind === "gate_lamp" || pr.kind === "rv_porch_light") {
+            if (!circleInView(pr.x, pr.y, (pr.r || 20) + 16, view)) continue;
+          } else if (pr.kind === "desk" || pr.kind === "van" || pr.kind === "bench" || pr.kind === "flowerbed" || pr.kind === "rv_exterior" || pr.kind === "rv_computer" || pr.kind === "rv_kitchen" || pr.kind === "rv_bunk" || pr.kind === "rv_cab") {
+            if (!rectInView(pr.x - 20, pr.y - 24, pr.w + 40, pr.h + 48, view)) continue;
           }
         }
         if (pr.kind === "tree") {
@@ -1503,13 +1736,209 @@
           ctx.beginPath();
           ctx.arc(pr.x + pr.w - 34, pr.y + pr.h / 2, 5, 0, Math.PI * 2);
           ctx.fill();
+        } else if (pr.kind === "rv_exterior") {
+          // 4 rubber tires tucked slightly outside North & South RV walls
+          const wheelXs = [pr.x + 56, pr.x + pr.w - 66];
+          for (const wx of wheelXs) {
+            ctx.fillStyle = "#111827";
+            ctx.beginPath();
+            ctx.roundRect(wx - 15, pr.y - 7, 30, 8, 3);
+            ctx.roundRect(wx - 15, pr.y + pr.h - 1, 30, 8, 3);
+            ctx.fill();
+            ctx.fillStyle = "#475569";
+            ctx.fillRect(wx - 8, pr.y - 6, 16, 2);
+            ctx.fillRect(wx - 8, pr.y + pr.h + 4, 16, 2);
+          }
+
+          // Rear bumper & mounted spare tire (West end)
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(pr.x - 6, pr.y + 8, 6, pr.h - 16);
+          ctx.fillStyle = "#111827";
+          ctx.beginPath();
+          ctx.roundRect(pr.x - 14, pr.y + pr.h / 2 - 18, 11, 36, 4);
+          ctx.fill();
+          ctx.fillStyle = "#ef4444";
+          ctx.fillRect(pr.x - 4, pr.y + 14, 4, 12);
+          ctx.fillRect(pr.x - 4, pr.y + pr.h - 26, 4, 12);
+
+          // Front bumper, headlights, amber markers & side mirrors (East cab nose)
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(pr.x + pr.w, pr.y + 6, 7, pr.h - 12);
+          ctx.fillStyle = "#fef9c3";
+          ctx.fillRect(pr.x + pr.w + 3, pr.y + 16, 4, 14);
+          ctx.fillRect(pr.x + pr.w + 3, pr.y + pr.h - 30, 4, 14);
+          ctx.fillStyle = "#f59e0b";
+          ctx.fillRect(pr.x + pr.w + 3, pr.y + 9, 4, 5);
+          ctx.fillRect(pr.x + pr.w + 3, pr.y + pr.h - 14, 4, 5);
+          // Side mirrors
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(pr.x + pr.w - 28, pr.y - 11, 6, 11);
+          ctx.fillRect(pr.x + pr.w - 28, pr.y + pr.h, 6, 11);
+
+          // Rolled-up striped camper awning above North door
+          const awX = pr.doorX - 58;
+          const awW = 116;
+          ctx.fillStyle = "#b45309";
+          ctx.beginPath();
+          ctx.roundRect(awX, pr.y - 8, awW, 8, 3);
+          ctx.fill();
+          ctx.fillStyle = "#fef3c7";
+          for (let sx = awX + 6; sx < awX + awW - 6; sx += 16) {
+            ctx.fillRect(sx, pr.y - 7, 7, 6);
+          }
+
+          // Ribbed metal entry step right outside North doorway
+          const stepX = pr.doorX - pr.doorW / 2 + 2;
+          const stepW = pr.doorW - 4;
+          ctx.fillStyle = "rgba(0,0,0,0.35)";
+          ctx.fillRect(stepX + 2, pr.y - 11, stepW, 13);
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(stepX, pr.y - 12, stepW, 12);
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(stepX + 3, pr.y - 10, stepW - 6, 2);
+          ctx.fillRect(stepX + 3, pr.y - 6, stepW - 6, 2);
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(stepX, pr.y - 12, stepW, 12);
+
+          // Crisp subtle RV label south of the camper
+          ctx.textAlign = "center";
+          ctx.font = "800 10px Segoe UI, sans-serif";
+          ctx.fillStyle = "rgba(254, 243, 199, 0.72)";
+          ctx.fillText("HIDEOUT RV", pr.x + pr.w / 2, pr.y + pr.h + 24);
+        } else if (pr.kind === "rv_computer") {
+          // Workstation desk
+          ctx.fillStyle = "#5c4033";
+          ctx.fillRect(pr.x, pr.y, pr.w, pr.h);
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(pr.x + 0.5, pr.y + 0.5, pr.w - 1, pr.h - 1);
+
+          // Dual glowing monitors angled toward player on the East side
+          const pulse = 0.75 + Math.sin(time * 3.5) * 0.15;
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(pr.x + 5, pr.y + 8, 9, 22);
+          ctx.fillRect(pr.x + 5, pr.y + 34, 9, 22);
+          ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
+          ctx.fillRect(pr.x + 11, pr.y + 10, 3.2, 18);
+          ctx.fillStyle = `rgba(52, 211, 153, ${pulse.toFixed(2)})`;
+          ctx.fillRect(pr.x + 11, pr.y + 36, 3.2, 18);
+
+          // Animated screen indicator lines
+          const scanY = (Math.floor(time * 8) % 12);
+          ctx.fillStyle = "#e0f2fe";
+          ctx.fillRect(pr.x + 12, pr.y + 12 + (scanY % 10), 1.5, 3);
+          ctx.fillRect(pr.x + 12, pr.y + 38 + ((scanY + 5) % 10), 1.5, 3);
+
+          // Keyboard, mouse pad & coffee mug
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(pr.x + 19, pr.y + 18, 9, 24);
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(pr.x + 21, pr.y + 20, 5, 20);
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(pr.x + 20, pr.y + 46, 7, 7);
+          ctx.fillStyle = "#f8fafc";
+          ctx.beginPath();
+          ctx.arc(pr.x + 22, pr.y + 9, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#78350f";
+          ctx.beginPath();
+          ctx.arc(pr.x + 22, pr.y + 9, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Swivel chair tucked just east of desk
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.arc(pr.x + pr.w + 13, pr.y + pr.h / 2, 9.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.textAlign = "center";
+          ctx.font = "800 8px Segoe UI, sans-serif";
+          ctx.fillStyle = "rgba(125, 211, 252, 0.85)";
+          ctx.fillText("PC", pr.x + 16, pr.y - 4);
+        } else if (pr.kind === "rv_kitchen") {
+          ctx.fillStyle = "#6b7280";
+          ctx.fillRect(pr.x, pr.y, pr.w, pr.h);
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(pr.x + 0.5, pr.y + 0.5, pr.w - 1, pr.h - 1);
+          // Sink basin
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(pr.x + 8, pr.y + 4, 20, pr.h - 8);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(pr.x + 16, pr.y + 2, 4, 5);
+          // Two-burner stovetop
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(pr.x + 36, pr.y + 3, 24, pr.h - 6);
+          ctx.strokeStyle = "#f87171";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(pr.x + 43, pr.y + pr.h / 2, 3.6, 0, Math.PI * 2);
+          ctx.arc(pr.x + 54, pr.y + pr.h / 2, 3.6, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (pr.kind === "rv_bunk") {
+          // Camper mattress, slate blanket & pillow
+          ctx.fillStyle = "#e2e8f0";
+          ctx.beginPath();
+          ctx.roundRect(pr.x, pr.y, pr.w, pr.h, 3);
+          ctx.fill();
+          ctx.fillStyle = "#334155";
+          ctx.beginPath();
+          ctx.roundRect(pr.x + 18, pr.y + 1, pr.w - 19, pr.h - 2, 2);
+          ctx.fill();
+          ctx.fillStyle = "#f8fafc";
+          ctx.beginPath();
+          ctx.roundRect(pr.x + 3, pr.y + 3, 13, pr.h - 6, 3);
+          ctx.fill();
+        } else if (pr.kind === "rv_cab") {
+          // Dashboard console along East windshield
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(pr.x + pr.w - 16, pr.y + 4, 16, pr.h - 8);
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(pr.x + pr.w - 14, pr.y + 16, 10, 26);
+          // Steering wheel
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(pr.x + pr.w - 20, pr.y + 28, 7, 0, Math.PI * 2);
+          ctx.stroke();
+          // Driver & passenger bucket seats
+          ctx.fillStyle = "#475569";
+          ctx.beginPath();
+          ctx.roundRect(pr.x + 6, pr.y + 14, 24, 28, 5);
+          ctx.roundRect(pr.x + 6, pr.y + pr.h - 42, 24, 28, 5);
+          ctx.fill();
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(pr.x + 10, pr.y + 18, 16, 20);
+          ctx.fillRect(pr.x + 10, pr.y + pr.h - 38, 16, 20);
+        } else if (pr.kind === "gate_lamp") {
+          ctx.fillStyle = "rgba(0,0,0,0.34)";
+          ctx.beginPath();
+          ctx.arc(pr.x + 2, pr.y + 3, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#3b2f23";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#fde68a";
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (pr.kind === "rv_porch_light") {
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(pr.x - 10, pr.y - 4, 20, 6);
+          ctx.fillStyle = "#fef3c7";
+          ctx.fillRect(pr.x - 7, pr.y - 2, 14, 3);
         }
       }
 
       // Subtle building labels on lot rooftops / sidewalks
       ctx.textAlign = "center";
       for (const l of bp.lots) {
-        if (!l.label || (!bp.isDebug && (l.type === "extract_lot" || l.type === "fence_alley"))) continue;
+        if (!l.label || (!bp.isDebug && (l.type === "extract_lot" || l.type === "fence_alley" || l.type === "hideout_rv"))) continue;
         if (view && !rectInView(l.rect.x, l.rect.y, l.rect.w, 48, view)) continue;
         const cx = l.rect.x + l.rect.w / 2;
         const ty = l.rect.y + 18;
@@ -4072,12 +4501,71 @@
         ctx.textBaseline = "middle";
         ctx.fillText("L", cx, cy + 0.5);
         ctx.textBaseline = "alphabetic";
+
+        // Armed exterior alarm LED indicator (disappears once the building's security panel is disabled)
+        if (d.isExterior && !window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, cx, cy)) {
+          const pulse = 0.55 + Math.sin(state.time * 7) * 0.45;
+          const ledX = d.orientation === "v" ? d.x + d.w - 3 : d.x + 4;
+          const ledY = d.orientation === "v" ? d.y + 4 : d.y + 3;
+          ctx.fillStyle = `rgba(239, 68, 68, ${pulse.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(ledX, ledY, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#7f1d1d";
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+    }
+
+    function drawSecurityPanels(state, view) {
+      for (const sp of state.securityPanels || []) {
+        const size = sp.size || 14;
+        const x0 = sp.x - size / 2;
+        const y0 = sp.y - size / 2;
+        if (view && !rectInView(x0 - 4, y0 - 4, size + 8, size + 8, view)) continue;
+
+        ctx.fillStyle = sp.disabled ? "#64748b" : "#f97316";
+        ctx.fillRect(x0, y0, size, size);
+
+        ctx.fillStyle = sp.disabled ? "#475569" : "#fb923c";
+        ctx.fillRect(x0 + 3, y0 + 3, size - 6, size - 6);
+
+        ctx.strokeStyle = sp.disabled ? "#334155" : "#9a3412";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x0, y0, size, size);
       }
     }
 
     function drawCops(state, copPolys, isTitleBackdrop) {
+      const { TUNING } = window.TF.config;
+      const { castVisionRay } = window.TF.geom;
       for (const cop of state.cops) {
         if (isPointHiddenInRoom(state, cop.x, cop.y, isTitleBackdrop)) continue;
+        if (cop.dead) {
+          ctx.fillStyle = "rgba(153, 27, 27, 0.55)";
+          ctx.beginPath();
+          ctx.ellipse(cop.x, cop.y + 1, cop.radius + 6, cop.radius + 2, 0.15, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#172554";
+          ctx.beginPath();
+          ctx.arc(cop.x, cop.y, cop.radius - 1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#7f1d1d";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.strokeStyle = "#ef4444";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cop.x - 4.5, cop.y - 4.5);
+          ctx.lineTo(cop.x + 4.5, cop.y + 4.5);
+          ctx.moveTo(cop.x + 4.5, cop.y - 4.5);
+          ctx.lineTo(cop.x - 4.5, cop.y + 4.5);
+          ctx.stroke();
+          continue;
+        }
         const chasing = cop.state === "chase";
         const inv = cop.state === "investigate" || cop.state === "search";
         const cleanMode = !state.committedCrime && state.heat <= 0;
@@ -4126,10 +4614,39 @@
           ctx.fill();
         }
 
+        // Aim laser while winding up a shot
+        if (cop.aiming) {
+          const laserD = castVisionRay(
+            cop.x,
+            cop.y,
+            cop.angle,
+            TUNING.copGunRange,
+            state.blueprint.walls,
+            [],
+            state.lockedDoors
+          );
+          ctx.save();
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.45)";
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(cop.x + Math.cos(cop.angle) * (cop.radius + 6), cop.y + Math.sin(cop.angle) * (cop.radius + 6));
+          ctx.lineTo(cop.x + Math.cos(cop.angle) * laserD, cop.y + Math.sin(cop.angle) * laserD);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
         // Body
         ctx.save();
         ctx.translate(cop.x, cop.y);
         ctx.rotate(cop.angle);
+        if (cop.aiming) {
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(cop.radius - 2, 3, 12, 3.4);
+          ctx.fillStyle = "#0f172a";
+          ctx.fillRect(cop.radius + 4, 3.3, 5, 2.8);
+        }
         ctx.fillStyle = "#1e3a8a";
         ctx.beginPath();
         ctx.arc(0, 0, cop.radius, 0, Math.PI * 2);
@@ -4147,8 +4664,24 @@
         ctx.fill();
         ctx.restore();
 
-        // Suspicion / state badge
-        if (cop.captureProgress > 0.02) {
+        // Suspicion / state / breach badge
+        if (cop.breachDoorId && cop.breachProgress > 0) {
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(
+            cop.x,
+            cop.y,
+            cop.radius + 7,
+            -Math.PI / 2,
+            -Math.PI / 2 + Math.PI * 2 * Math.min(1, cop.breachProgress)
+          );
+          ctx.stroke();
+          ctx.font = "900 10px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillText("BREACH", cop.x, cop.y - 23);
+        } else if (cop.captureProgress > 0.02) {
           ctx.strokeStyle = "#ef4444";
           ctx.lineWidth = 3.5;
           ctx.beginPath();
@@ -4225,7 +4758,7 @@
       ctx.beginPath();
       ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = p.sneaking ? "#60a5fa" : "#fef3c7";
+      ctx.strokeStyle = p.hitFlashTimer > 0 ? "#ef4444" : p.sneaking ? "#60a5fa" : "#fef3c7";
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
@@ -4249,6 +4782,8 @@
             ? "#34d399"
             : p.activeAction.kind === "lockpick"
             ? "#38bdf8"
+            : p.activeAction.kind === "panel"
+            ? "#fb923c"
             : "#f5b942";
         ctx.lineWidth = 4;
         ctx.beginPath();
@@ -4290,9 +4825,12 @@
       // Bullet tracers & sparks
       for (const tr of state.tracers || []) {
         const a = Math.max(0, tr.life / tr.maxLife);
-        ctx.strokeStyle =
-          tr.hitKind === "civ"
-            ? `rgba(239, 68, 68, ${a})`
+        const isCrimson = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player";
+        const isCopShot = tr.hitKind === "cop_shot";
+        ctx.strokeStyle = isCrimson
+          ? `rgba(239, 68, 68, ${a})`
+          : isCopShot
+            ? `rgba(251, 146, 60, ${a})`
             : tr.hit
               ? `rgba(52, 211, 153, ${a})`
               : `rgba(253, 224, 71, ${a})`;
@@ -4302,9 +4840,10 @@
         ctx.lineTo(tr.x2, tr.y2);
         ctx.stroke();
 
-        ctx.fillStyle =
-          tr.hitKind === "civ"
-            ? `rgba(248, 113, 113, ${a})`
+        ctx.fillStyle = isCrimson
+          ? `rgba(248, 113, 113, ${a})`
+          : isCopShot
+            ? `rgba(253, 186, 116, ${a})`
             : tr.hit
               ? `rgba(110, 231, 183, ${a})`
               : `rgba(254, 240, 138, ${a})`;
@@ -4333,21 +4872,40 @@
       const totals = window.TF.sim.calcBagTotals(p, bp);
 
       const targets = [];
-      if (bp.fenceZone && totals.hotCount > 0) {
-        targets.push({
-          x: bp.fenceZone.x + bp.fenceZone.w / 2,
-          y: bp.fenceZone.y + bp.fenceZone.h / 2,
-          label: "FENCE",
-          color: "#34d399"
-        });
-      }
-      if (bp.extractZone) {
-        targets.push({
-          x: bp.extractZone.x + bp.extractZone.w / 2,
-          y: bp.extractZone.y + bp.extractZone.h / 2,
-          label: "VAN",
-          color: "#f5b942"
-        });
+      if (bp.isHideout) {
+        if (bp.leaveZone) {
+          targets.push({
+            x: bp.leaveZone.x + bp.leaveZone.w / 2,
+            y: bp.leaveZone.y + bp.leaveZone.h / 2,
+            label: "ROB",
+            color: "#f5b942"
+          });
+        }
+        if (bp.computerPoint) {
+          targets.push({
+            x: bp.computerPoint.x,
+            y: bp.computerPoint.y,
+            label: "RV",
+            color: "#38bdf8"
+          });
+        }
+      } else {
+        if (bp.fenceZone && totals.hotCount > 0) {
+          targets.push({
+            x: bp.fenceZone.x + bp.fenceZone.w / 2,
+            y: bp.fenceZone.y + bp.fenceZone.h / 2,
+            label: "FENCE",
+            color: "#34d399"
+          });
+        }
+        if (bp.extractZone) {
+          targets.push({
+            x: bp.extractZone.x + bp.extractZone.w / 2,
+            y: bp.extractZone.y + bp.extractZone.h / 2,
+            label: "VAN",
+            color: "#f5b942"
+          });
+        }
       }
 
       for (const t of targets) {
@@ -4412,76 +4970,129 @@
       ctx.save();
       if (scrollY > 0) ctx.translate(0, -scrollY * scale);
 
-      // Lots & zones
-      for (const l of bp.lots) {
-        let color = "#273041";
-        if (l.type === "park") color = "#1f4733";
-        else if (l.type === "bank") color = "#544323";
-        else if (l.type === "pawn_shop") color = "#4f3a24";
-        else if (l.type === "fence_alley") color = "#144234";
-        else if (l.type === "extract_lot") color = "#3b3520";
-        ctx.fillStyle = color;
-        ctx.fillRect(l.rect.x * scale, l.rect.y * scale, l.rect.w * scale, l.rect.h * scale);
-        if (l.walkwayRect) {
-          ctx.fillStyle = "#475569";
+      if (bp.isHideout) {
+        if (bp.yardRect) {
+          ctx.fillStyle = "#1f3a24";
           ctx.fillRect(
-            l.walkwayRect.x * scale,
-            l.walkwayRect.y * scale,
-            Math.max(2, l.walkwayRect.w * scale),
-            Math.max(2, l.walkwayRect.h * scale)
+            bp.yardRect.x * scale,
+            bp.yardRect.y * scale,
+            bp.yardRect.w * scale,
+            bp.yardRect.h * scale
+          );
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(
+            bp.yardRect.x * scale,
+            bp.yardRect.y * scale,
+            bp.yardRect.w * scale,
+            bp.yardRect.h * scale
           );
         }
-      }
+        for (const z of bp.zones) {
+          if (z.kind === "dirt_path") {
+            ctx.fillStyle = "#5c4e3d";
+            ctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          }
+        }
+        for (const l of bp.lots) {
+          if (l.type === "hideout_rv" && l.buildingRect) {
+            ctx.fillStyle = "#cbd5e1";
+            ctx.fillRect(
+              l.buildingRect.x * scale,
+              l.buildingRect.y * scale,
+              l.buildingRect.w * scale,
+              l.buildingRect.h * scale
+            );
+          }
+        }
+        if (bp.computerPoint) {
+          ctx.fillStyle = "#38bdf8";
+          ctx.beginPath();
+          ctx.arc(bp.computerPoint.x * scale, bp.computerPoint.y * scale, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (bp.leaveZone) {
+          ctx.fillStyle = "#f5b942";
+          ctx.fillRect(
+            bp.leaveZone.x * scale,
+            bp.leaveZone.y * scale,
+            Math.max(5, bp.leaveZone.w * scale),
+            Math.max(5, bp.leaveZone.h * scale)
+          );
+        }
+      } else {
+        // Lots & zones
+        for (const l of bp.lots) {
+          let color = "#273041";
+          if (l.type === "park") color = "#1f4733";
+          else if (l.type === "bank") color = "#544323";
+          else if (l.type === "pawn_shop") color = "#4f3a24";
+          else if (l.type === "fence_alley") color = "#144234";
+          else if (l.type === "extract_lot") color = "#3b3520";
+          ctx.fillStyle = color;
+          ctx.fillRect(l.rect.x * scale, l.rect.y * scale, l.rect.w * scale, l.rect.h * scale);
+          if (l.walkwayRect) {
+            ctx.fillStyle = "#475569";
+            ctx.fillRect(
+              l.walkwayRect.x * scale,
+              l.walkwayRect.y * scale,
+              Math.max(2, l.walkwayRect.w * scale),
+              Math.max(2, l.walkwayRect.h * scale)
+            );
+          }
+        }
 
-      // Fence marker
-      if (bp.fenceZone) {
-        ctx.fillStyle = "#34d399";
-        ctx.fillRect(
-          bp.fenceZone.x * scale,
-          bp.fenceZone.y * scale,
-          Math.max(5, bp.fenceZone.w * scale),
-          Math.max(5, bp.fenceZone.h * scale)
-        );
-      }
-      // Extract marker
-      if (bp.extractZone) {
-        ctx.fillStyle = "#f5b942";
-        ctx.fillRect(
-          bp.extractZone.x * scale,
-          bp.extractZone.y * scale,
-          Math.max(5, bp.extractZone.w * scale),
-          Math.max(5, bp.extractZone.h * scale)
-        );
-      }
+        // Fence marker
+        if (bp.fenceZone) {
+          ctx.fillStyle = "#34d399";
+          ctx.fillRect(
+            bp.fenceZone.x * scale,
+            bp.fenceZone.y * scale,
+            Math.max(5, bp.fenceZone.w * scale),
+            Math.max(5, bp.fenceZone.h * scale)
+          );
+        }
+        // Extract marker
+        if (bp.extractZone) {
+          ctx.fillStyle = "#f5b942";
+          ctx.fillRect(
+            bp.extractZone.x * scale,
+            bp.extractZone.y * scale,
+            Math.max(5, bp.extractZone.w * scale),
+            Math.max(5, bp.extractZone.h * scale)
+          );
+        }
 
-      // Remaining loot dots
-      for (const it of state.loot) {
-        if (it.taken) continue;
-        if (isPointHiddenInRoom(state, it.x, it.y, false)) continue;
-        ctx.fillStyle = it.def.color;
-        ctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
-      }
+        // Remaining loot dots
+        for (const it of state.loot) {
+          if (it.taken) continue;
+          if (isPointHiddenInRoom(state, it.x, it.y, false)) continue;
+          ctx.fillStyle = it.def.color;
+          ctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
+        }
 
-      // Civilians
-      for (const civ of state.civilians || []) {
-        if (civ.dead) continue;
-        if (isPointHiddenInRoom(state, civ.x, civ.y, false)) continue;
-        ctx.fillStyle = civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
-        ctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
-      }
+        // Civilians
+        for (const civ of state.civilians || []) {
+          if (civ.dead) continue;
+          if (isPointHiddenInRoom(state, civ.x, civ.y, false)) continue;
+          ctx.fillStyle = civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
+          ctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
+        }
 
-      // Locked back doors
-      for (const d of state.lockedDoors || []) {
-        ctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
-        ctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(4, d.w * scale), Math.max(2.5, d.h * scale));
-      }
+        // Locked back doors
+        for (const d of state.lockedDoors || []) {
+          ctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
+          ctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(4, d.w * scale), Math.max(2.5, d.h * scale));
+        }
 
-      // Cops
-      for (const cop of state.cops) {
-        ctx.fillStyle = cop.state === "chase" ? "#ef4444" : "#60a5fa";
-        ctx.beginPath();
-        ctx.arc(cop.x * scale, cop.y * scale, cop.state === "chase" ? 3.2 : 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        // Cops
+        for (const cop of state.cops) {
+          if (cop.dead) continue;
+          ctx.fillStyle = cop.state === "chase" ? "#ef4444" : "#60a5fa";
+          ctx.beginPath();
+          ctx.arc(cop.x * scale, cop.y * scale, cop.state === "chase" ? 3.2 : 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       // Player
@@ -4591,10 +5202,10 @@
         lightCanvas.height = lh;
       }
 
-      // 1. Fill offscreen lightmap with cool moonlit-night ambient
+      // 1. Fill offscreen lightmap with cool moonlit-night ambient (brighter in Hideout yard)
       lightCtx.setTransform(1, 0, 0, 1, 0, 0);
       lightCtx.globalCompositeOperation = "source-over";
-      lightCtx.fillStyle = "rgb(104, 120, 154)";
+      lightCtx.fillStyle = bp.isHideout ? "rgb(126, 140, 170)" : "rgb(104, 120, 154)";
       lightCtx.fillRect(0, 0, lw, lh);
 
       // Exact world-to-lightmap transform (aligns 1:1 with main canvas translate)
@@ -4650,6 +5261,16 @@
             const blink = Math.sin(t * 7) > 0;
             stampLight(lightCtx, LIGHTS.sodium, pr.x + pr.w - 34, pr.y + pr.h / 2, 68, blink ? 0.55 : 0.22);
           }
+        } else if (pr.kind === "gate_lamp") {
+          if (circleInView(pr.x, pr.y, 130, view)) {
+            stampLight(lightCtx, LIGHTS.sodium, pr.x, pr.y, 120, 0.56);
+            stampLight(lightCtx, LIGHTS.warmCore, pr.x, pr.y, 44, 0.48);
+          }
+        } else if (pr.kind === "rv_porch_light") {
+          if (circleInView(pr.x, pr.y, 140, view)) {
+            stampLight(lightCtx, LIGHTS.sodium, pr.x, pr.y - 16, 125, 0.54);
+            stampLight(lightCtx, LIGHTS.warmCore, pr.x, pr.y - 8, 52, 0.52);
+          }
         }
 
         // Crosswalk pedestrian signal bounce
@@ -4679,6 +5300,16 @@
         for (const win of l.windows || []) {
           if (!circleInView(win.x, win.y, 80, view)) continue;
           drawDoorWedge(lightCtx, win, 52, 18, rgb, 0.42);
+        }
+      }
+
+      // Leave to Rob exit glow in Hideout
+      if (bp.leaveZone) {
+        const lz = bp.leaveZone;
+        const lcx = lz.x + lz.w / 2;
+        const lcy = lz.y + lz.h / 2;
+        if (circleInView(lcx, lcy, 150, view)) {
+          stampLight(lightCtx, LIGHTS.sodium, lcx, lcy, 140, 0.52);
         }
       }
 
@@ -4732,6 +5363,14 @@
         stampLight(lightCtx, LIGHTS.cyan, item.x, item.y, 46, 0.35);
       }
 
+      // RV computer screen cyan glow inside the Hideout RV
+      if (bp.isHideout && bp.computerPoint) {
+        const cp = bp.computerPoint;
+        if (circleInView(cp.x, cp.y, 110, view)) {
+          stampLight(lightCtx, LIGHTS.cyan, cp.x + 8, cp.y, 92, 0.65);
+        }
+      }
+
       if (!isTitleBackdrop && !(bp && bp.isDebug)) {
         lightCtx.globalCompositeOperation = "source-over";
         const rooms = bp.rooms || [];
@@ -4753,6 +5392,7 @@
 
       // 4. Dynamic gameplay lights (cop flashlights, sirens, cameras, player aura/aim cone, muzzle flashes)
       for (const cop of state.cops) {
+        if (cop.dead) continue;
         if (isPointHiddenInRoom(state, cop.x, cop.y, isTitleBackdrop)) continue;
         const pts = copPolys.get(cop);
         if (pts) {
@@ -4825,8 +5465,15 @@
 
       for (const tr of state.tracers || []) {
         const a = Math.max(0, tr.life / tr.maxLife);
+        const redImpact = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player" || tr.hitKind === "cop_shot";
         stampLight(lightCtx, LIGHTS.warmCore, tr.x1, tr.y1, 145, 0.85 * a);
-        stampLight(lightCtx, tr.hitKind === "civ" ? LIGHTS.sirenRed : LIGHTS.warmCore, tr.x2, tr.y2, 75, 0.6 * a);
+        stampLight(lightCtx, redImpact ? LIGHTS.sirenRed : LIGHTS.warmCore, tr.x2, tr.y2, 75, 0.6 * a);
+      }
+
+      for (const sp of state.securityPanels || []) {
+        if (sp.disabled) continue;
+        if (!circleInView(sp.x, sp.y, 44, view)) continue;
+        stampLight(lightCtx, LIGHTS.orange, sp.x, sp.y, 34, 0.52);
       }
 
       // 5. Composite lightmap onto main canvas in screen space via multiply
@@ -4848,6 +5495,18 @@
           if (circleInView(pr.lampX, pr.lampY, 96, view)) {
             stampLight(ctx, LIGHTS.sodium, pr.lampX, pr.lampY, 92, 0.13);
           }
+        } else if (pr.kind === "gate_lamp") {
+          if (circleInView(pr.x, pr.y, 64, view)) {
+            stampLight(ctx, LIGHTS.sodium, pr.x, pr.y, 58, 0.16);
+          }
+        } else if (pr.kind === "rv_porch_light") {
+          if (circleInView(pr.x, pr.y, 68, view)) {
+            stampLight(ctx, LIGHTS.warmCore, pr.x, pr.y - 6, 62, 0.16);
+          }
+        } else if (pr.kind === "rv_computer") {
+          if (circleInView(pr.x + 14, pr.y + pr.h / 2, 54, view)) {
+            stampLight(ctx, LIGHTS.cyan, pr.x + 14, pr.y + pr.h / 2, 48, 0.18);
+          }
         } else if (pr.kind === "van") {
           const bx = pr.x + pr.w - 34;
           const by = pr.y + pr.h / 2;
@@ -4863,6 +5522,14 @@
         }
       }
 
+      if (bp.leaveZone) {
+        const lcx = bp.leaveZone.x + bp.leaveZone.w / 2;
+        const lcy = bp.leaveZone.y + bp.leaveZone.h / 2;
+        if (circleInView(lcx, lcy, 96, view)) {
+          stampLight(ctx, LIGHTS.sodium, lcx, lcy, 90, 0.12);
+        }
+      }
+
       if (bp.fenceZone) {
         const fcx = bp.fenceZone.x + bp.fenceZone.w / 2;
         const fcy = bp.fenceZone.y + bp.fenceZone.h / 2;
@@ -4872,7 +5539,7 @@
       }
 
       for (const cop of state.cops) {
-        if (cop.state !== "chase") continue;
+        if (cop.dead || cop.state !== "chase") continue;
         if (!circleInView(cop.x, cop.y, 86, view)) continue;
         const redOn = Math.sin(cop.sirenPhase) > 0;
         stampLight(ctx, redOn ? LIGHTS.sirenRed : LIGHTS.sirenBlue, cop.x, cop.y, 82, 0.2);
@@ -4880,10 +5547,11 @@
 
       for (const tr of state.tracers || []) {
         const a = Math.max(0, tr.life / tr.maxLife);
+        const redImpact = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player" || tr.hitKind === "cop_shot";
         stampLight(ctx, LIGHTS.warmCore, tr.x1, tr.y1, 70, 0.32 * a);
         stampLight(
           ctx,
-          tr.hitKind === "civ" ? LIGHTS.sirenRed : tr.hit ? LIGHTS.emerald : LIGHTS.sodium,
+          redImpact ? LIGHTS.sirenRed : tr.hit ? LIGHTS.emerald : LIGHTS.sodium,
           tr.x2,
           tr.y2,
           42,
@@ -4943,6 +5611,7 @@
       const copPolys = new Map();
       const rangeMult = state.heatLevel >= 3 ? 1.12 : 1;
       for (const cop of state.cops) {
+        if (cop.dead) continue;
         const range = cop.viewRange * rangeMult;
         if (!circleInView(cop.x, cop.y, range, view)) continue;
         copPolys.set(
@@ -4983,6 +5652,7 @@
       drawWalls(bp, view, "structural");
       drawDoorways(state, view);
       drawLockedDoors(state, view);
+      drawSecurityPanels(state, view);
       drawCops(state, copPolys, isTitleBackdrop);
       if (!isTitleBackdrop) drawPlayer(state);
       drawStreetlights(bp, state.time, view);
@@ -5004,6 +5674,15 @@
       vig.addColorStop(1, "rgba(5,8,14,0.36)");
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
+
+      if (!isTitleBackdrop && p.hitFlashTimer > 0) {
+        const hitAlpha = Math.min(1, p.hitFlashTimer / 0.24) * 0.38;
+        const hitVig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.7);
+        hitVig.addColorStop(0, "rgba(239, 68, 68, 0)");
+        hitVig.addColorStop(1, `rgba(239, 68, 68, ${hitAlpha.toFixed(3)})`);
+        ctx.fillStyle = hitVig;
+        ctx.fillRect(0, 0, w, h);
+      }
 
       if (!isTitleBackdrop && !(bp && bp.isDebug)) {
         drawEdgeWaypoints(state, w, h);

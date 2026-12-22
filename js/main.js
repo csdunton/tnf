@@ -7,6 +7,7 @@
   let save = config.loadSave();
   let screen = "title"; // "title" | "hideout" | "playing" | "result"
   let blueprintModalOpen = false;
+  let computerModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
   let activeDebug = false;
   let runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
@@ -16,10 +17,72 @@
   let smokePressed = false;
   let dashPressed = false;
   let firePressed = false;
+  let interactPressed = false;
   let rightMouseDown = false;
   let mouseX = 0;
   let mouseY = 0;
   let hasMouseMoved = false;
+
+  function startHeistRun(seed) {
+    audio.unlock();
+    blueprintModalOpen = false;
+    computerModalOpen = false;
+    ui.setBlueprintModal(false);
+    ui.setComputerModal(false);
+    activeDebug = false;
+    activeSeed = String(seed == null ? "" : seed).trim() || rng.randomSeedString();
+    save.lastSeed = activeSeed;
+    config.persistSave(save);
+    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+    renderer.resetCamera();
+    smokePressed = false;
+    dashPressed = false;
+    firePressed = false;
+    interactPressed = false;
+    rightMouseDown = false;
+    screen = "playing";
+    ui.showScreen("playing");
+    ui.updateHUD(runState, save, activeSeed);
+  }
+
+  function enterHideout() {
+    audio.unlock();
+    blueprintModalOpen = false;
+    computerModalOpen = false;
+    ui.setBlueprintModal(false);
+    ui.setComputerModal(false);
+    activeDebug = false;
+    keys.clear();
+    smokePressed = false;
+    dashPressed = false;
+    firePressed = false;
+    interactPressed = false;
+    rightMouseDown = false;
+    runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed), save);
+    renderer.resetCamera();
+    screen = "hideout";
+    ui.refreshHideout(save);
+    ui.showScreen("hideout");
+    ui.setComputerModal(false);
+    ui.updateHUD(runState, save, activeSeed);
+  }
+
+  function openComputerModal() {
+    computerModalOpen = true;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    audio.computer();
+    ui.setComputerModal(true, save);
+  }
+
+  function closeComputerModal() {
+    computerModalOpen = false;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    ui.setComputerModal(false);
+  }
 
   const ui = createUI({
     onPreviewSeed(seed) {
@@ -30,24 +93,24 @@
       runState = sim.createRunState(blueprint.buildCityBlueprint(seed), save);
       renderer.resetCamera();
     },
-    onStartRun(seed) {
-      audio.unlock();
+    onSelectSeed(seed) {
       activeDebug = false;
-      activeSeed = seed;
-      save.lastSeed = seed;
+      activeSeed = String(seed == null ? "" : seed).trim() || "48219";
+      save.lastSeed = activeSeed;
       config.persistSave(save);
-      runState = sim.createRunState(blueprint.buildCityBlueprint(seed), save);
-      renderer.resetCamera();
-      smokePressed = false;
-      dashPressed = false;
-      firePressed = false;
-      rightMouseDown = false;
-      screen = "playing";
-      ui.showScreen("playing");
-      ui.updateHUD(runState, save);
+      if (screen === "hideout") {
+        ui.updateHUD(runState, save, activeSeed);
+      }
+    },
+    onStartRun(seed) {
+      startHeistRun(seed);
     },
     onStartDebugCity(seed) {
       audio.unlock();
+      blueprintModalOpen = false;
+      computerModalOpen = false;
+      ui.setBlueprintModal(false);
+      ui.setComputerModal(false);
       activeDebug = true;
       activeSeed = seed;
       runState = sim.createRunState(blueprint.buildDebugCityBlueprint(seed), save);
@@ -55,18 +118,33 @@
       smokePressed = false;
       dashPressed = false;
       firePressed = false;
+      interactPressed = false;
       rightMouseDown = false;
       screen = "playing";
       ui.showScreen("playing");
-      ui.updateHUD(runState, save);
+      ui.updateHUD(runState, save, activeSeed);
     },
     onOpenHideout() {
-      audio.unlock();
-      blueprintModalOpen = false;
-      ui.setBlueprintModal(false);
-      screen = "hideout";
-      ui.refreshHideout(save);
-      ui.showScreen("hideout");
+      enterHideout();
+    },
+    onCloseComputer() {
+      closeComputerModal();
+    },
+    onAbort() {
+      if (screen === "hideout") {
+        blueprintModalOpen = false;
+        computerModalOpen = false;
+        ui.setBlueprintModal(false);
+        ui.setComputerModal(false);
+        keys.clear();
+        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+        renderer.resetCamera();
+        screen = "title";
+        ui.refreshTitle(save);
+        ui.showScreen("title");
+      } else {
+        enterHideout();
+      }
     },
     onBuyUpgrade(id) {
       const def = config.UPGRADES.find((u) => u.id === id);
@@ -79,6 +157,12 @@
       save.upgrades[id] = lvl + 1;
       config.persistSave(save);
       audio.upgrade();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        const p = runState.players[0];
+        p.stats = sim.computePlayerStats(save.upgrades);
+        p.smokes = p.stats.smokeCharges;
+        ui.updateHUD(runState, save, activeSeed);
+      }
       ui.refreshHideout(save);
       ui.refreshTitle(save);
     },
@@ -91,26 +175,22 @@
       renderer.resetCamera();
       screen = "playing";
       ui.showScreen("playing");
-      ui.updateHUD(runState, save);
+      ui.updateHUD(runState, save, activeSeed);
     },
     onNewSeedRun() {
-      activeDebug = false;
-      const nextSeed = rng.randomSeedString();
-      activeSeed = nextSeed;
-      save.lastSeed = nextSeed;
-      config.persistSave(save);
-      runState = sim.createRunState(blueprint.buildCityBlueprint(nextSeed), save);
-      renderer.resetCamera();
-      screen = "playing";
-      ui.showScreen("playing");
-      ui.updateHUD(runState, save);
+      startHeistRun(rng.randomSeedString());
     },
     onResetSave() {
       activeDebug = false;
       save = config.defaultSave();
       activeSeed = save.lastSeed;
       config.persistSave(save);
-      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      if (screen === "hideout") {
+        runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed), save);
+        ui.updateHUD(runState, save, activeSeed);
+      } else {
+        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      }
       renderer.resetCamera();
       ui.refreshHideout(save);
       ui.refreshTitle(save);
@@ -131,7 +211,7 @@
 
     if (
       ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code) &&
-      screen === "playing"
+      (screen === "playing" || screen === "hideout")
     ) {
       e.preventDefault();
     }
@@ -140,9 +220,14 @@
       if (code === "KeyQ") smokePressed = true;
       if (code === "Space") dashPressed = true;
       if (code === "KeyG") firePressed = true;
-      if (code === "Escape" && blueprintModalOpen) {
-        blueprintModalOpen = false;
-        ui.setBlueprintModal(false);
+      if (code === "KeyE") interactPressed = true;
+      if (code === "Escape") {
+        if (blueprintModalOpen) {
+          blueprintModalOpen = false;
+          ui.setBlueprintModal(false);
+        } else if (computerModalOpen) {
+          closeComputerModal();
+        }
       }
       if (code === "KeyM") {
         const muted = audio.toggleMute();
@@ -202,7 +287,17 @@
       else if (ev.type === "cam_break") audio.camBreak();
       else if (ev.type === "intimidate") audio.intimidate();
       else if (ev.type === "civ_kill") audio.civKill();
+      else if (ev.type === "cop_gunshot") audio.copGunshot();
+      else if (ev.type === "player_hit") audio.playerHit();
+      else if (ev.type === "cop_kill") audio.copKill();
       else if (ev.type === "unlock") audio.unlock();
+      else if (ev.type === "panel_disable") audio.panelDisable();
+      else if (ev.type === "open_computer") {
+        openComputerModal();
+      } else if (ev.type === "leave_hideout") {
+        startHeistRun(activeSeed);
+        break;
+      }
     }
   }
 
@@ -237,7 +332,7 @@
     const dt = Math.min((ts - lastTs) / 1000, 0.05);
     lastTs = ts;
 
-    if (screen === "playing" && !blueprintModalOpen) {
+    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen) {
       const p = runState.players[0];
       let aimAngle = p.angle;
       if (hasMouseMoved) {
@@ -253,6 +348,7 @@
         sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
         sneak: keys.has("KeyC") || keys.has("ControlLeft"),
         interact: keys.has("KeyE"),
+        interactPressed,
         aim: rightMouseDown || keys.has("KeyF"),
         hasAim: hasMouseMoved,
         aimAngle,
@@ -263,14 +359,19 @@
       smokePressed = false;
       dashPressed = false;
       firePressed = false;
+      interactPressed = false;
 
       sim.stepSimulation(runState, input, dt);
       consumeAudioEvents();
-      ui.updateHUD(runState, save);
+      ui.updateHUD(runState, save, activeSeed);
 
-      if (runState.mode === "extracted" || runState.mode === "busted") {
+      if (screen === "playing" && (runState.mode === "extracted" || runState.mode === "busted")) {
         handleRunFinished();
       }
+      renderer.render(runState, false);
+    } else if (screen === "hideout") {
+      // Keep camera centered on player inside RV when terminal/blueprint modal is open
+      runState.time += dt;
       renderer.render(runState, false);
     } else {
       // Gentle living city preview behind overlays

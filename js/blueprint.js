@@ -933,7 +933,7 @@
       return { doors: finalDoors, windows: finalWindows };
     };
 
-    const addLockedDoor = (lotId, x, y, w, h, orientation = "h", pickTime = 2.4, label = "Back Door", variant = "single") => {
+    const addLockedDoor = (lotId, x, y, w, h, orientation = "h", pickTime = 2.4, label = "Back Door", variant = "single", isExterior = true) => {
       lockedDoors.push({
         id: `ld_${lockDoorId++}`,
         lotId,
@@ -944,7 +944,8 @@
         orientation,
         pickTime,
         label,
-        variant
+        variant,
+        isExterior: Boolean(isExterior)
       });
     };
 
@@ -959,7 +960,7 @@
       if (rightEdge > gapEnd) {
         walls.push({ x: gapEnd, y: partY, w: rightEdge - gapEnd, h: partH, kind: "building" });
       }
-      addLockedDoor(lotId, gapStart, partY, doorW, partH, "h", pickTime, label, variant);
+      addLockedDoor(lotId, gapStart, partY, doorW, partH, "h", pickTime, label, variant, false);
     };
 
     const addVerticalPartitionWithLockedDoor = (lotId, by, bh, wallT, partX, partW, doorCenterY, doorH, pickTime, label, variant = "single") => {
@@ -973,7 +974,7 @@
       if (botEdge > gapEnd) {
         walls.push({ x: partX, y: gapEnd, w: partW, h: botEdge - gapEnd, kind: "building" });
       }
-      addLockedDoor(lotId, partX, gapStart, partW, doorH, "v", pickTime, label, variant);
+      addLockedDoor(lotId, partX, gapStart, partW, doorH, "v", pickTime, label, variant, false);
     };
 
     const pickByRarity = (pool) => {
@@ -1093,6 +1094,7 @@
             addLoot(lotId, bx1 + wt + 18, by1 + 168, "atm_cash");
           }
           addThemedLoot(lotId, bx1 + 48, by1 + bh1 - 44, cfg.wing1Loot[0]);
+          addCam(lotId, bx1 + bw1 - 26, by1 + 148, Math.PI * 0.72, 0.65, 200);
 
           const rawDoors2 = [
             { side: "W", x: bx2, y: by2 + 244, w: dwDouble, variant: "double" },
@@ -1542,6 +1544,7 @@
             addLoot(lotId, bx1 + wt + 18, by1 + 172, "atm_cash");
           }
           addThemedLoot(lotId, bx1 + 48, by1 + bh1 - 44, cfg.wing1Loot[0]);
+          addCam(lotId, bx1 + bw1 - 26, by1 + 148, Math.PI * 0.72, 0.65, 200);
 
           const rawDoors2 = [
             { side: "N", x: cx, y: by2, w: dwDouble, variant: "double" },
@@ -2596,6 +2599,7 @@
 
           // Floor loot tucked closer to South-West wall
           addLoot(lotId, bx + 68, by + bh - 42, pickByRarity(["phone_box", "tablet_slate", "laptop_case", "camera_rig"]));
+          addCam(lotId, bx + 26, by + 148, Math.PI * 0.25, 0.65, 195);
         } else if (isWild) {
           // Wild: Flipped South stockroom, North entrance, clerks facing North toward entrance, wide fisheye cam
           const stockY = by + bh - wt - 100;
@@ -3341,30 +3345,126 @@
       spawn = { x: roadCentersX[0], y: borderOffset + roadW + lotSize / 2 };
     }
 
-    // Halve total security cameras in normal runs; keep ALL cameras in Debug City
+    const hotCategory = rng.pick(HOT_CATEGORIES);
+
+    // Place one exterior security panel flush against a solid outside wall of every indoor structure
+    const securityPanels = [];
+    const panelRng = createRng(`${seed}_panels`);
+    let panelId = 0;
+    const panelSize = 14;
+    const panelHalf = panelSize / 2;
+
+    for (const lot of lots) {
+      if (!lot.isIndoor) continue;
+      const rects = [];
+      if (lot.buildingRect) rects.push(lot.buildingRect);
+      if (lot.extraRect) rects.push(lot.extraRect);
+
+      for (const rect of rects) {
+        const bx = rect.x;
+        const by = rect.y;
+        const bw = rect.w;
+        const bh = rect.h;
+
+        const segsBySide = { N: [], S: [], W: [], E: [] };
+        for (const w of walls) {
+          if (w.kind !== "building") continue;
+          if (Math.abs(w.y - by) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
+            segsBySide.N.push({ side: "N", start: w.x, end: w.x + w.w, len: w.w });
+          } else if (Math.abs(w.y - (by + bh - wt)) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
+            segsBySide.S.push({ side: "S", start: w.x, end: w.x + w.w, len: w.w });
+          } else if (Math.abs(w.x - bx) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
+            segsBySide.W.push({ side: "W", start: w.y, end: w.y + w.h, len: w.h });
+          } else if (Math.abs(w.x - (bx + bw - wt)) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
+            segsBySide.E.push({ side: "E", start: w.y, end: w.y + w.h, len: w.h });
+          }
+        }
+
+        const preferredSides = ["N", "W", "E"];
+        let candidates = preferredSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= 40);
+        if (!candidates.length) {
+          candidates = segsBySide.S.filter((seg) => seg.len >= 40);
+        }
+        if (!candidates.length) {
+          candidates = preferredSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= 24);
+        }
+        if (!candidates.length) {
+          candidates = segsBySide.S.filter((seg) => seg.len >= 24);
+        }
+        if (!candidates.length) {
+          const allSegs = [...segsBySide.N, ...segsBySide.W, ...segsBySide.E, ...segsBySide.S];
+          if (allSegs.length) {
+            allSegs.sort((a, b) => b.len - a.len);
+            candidates = [allSegs[0]];
+          }
+        }
+        if (!candidates.length) continue;
+
+        const chosen = panelRng.pick(candidates);
+        const mid = (chosen.start + chosen.end) / 2;
+        let px = mid;
+        let py = by - panelHalf;
+        if (chosen.side === "N") {
+          px = mid;
+          py = by - panelHalf;
+        } else if (chosen.side === "S") {
+          px = mid;
+          py = by + bh + panelHalf;
+        } else if (chosen.side === "W") {
+          px = bx - panelHalf;
+          py = mid;
+        } else if (chosen.side === "E") {
+          px = bx + bw + panelHalf;
+          py = mid;
+        }
+
+        securityPanels.push({
+          id: `sp_${panelId++}`,
+          lotId: lot.id,
+          side: chosen.side,
+          x: px,
+          y: py,
+          size: panelSize,
+          structureRect: { x: bx, y: by, w: bw, h: bh }
+        });
+      }
+    }
+
+    // Ensure every structure with a security panel has at least one camera
+    const camInRect = (c, r) => c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h;
+    for (const sp of securityPanels) {
+      const r = sp.structureRect;
+      const hasCam = cameras.some((c) => c.lotId === sp.lotId && camInRect(c, r));
+      if (!hasCam) {
+        addCam(sp.lotId, r.x + r.w - wt - 12, r.y + r.h - wt - 12, Math.PI * 1.25, 0.6, 195);
+      }
+    }
+
+    // Keep ALL cameras in Debug City; in normal runs guarantee >= 1 camera per security panel, then fill up to half
     let keptCameras;
     if (isDebug) {
       keptCameras = cameras.slice();
     } else {
-      const targetCamCount = Math.max(1, Math.floor(cameras.length / 2));
-      const bankCams = cameras.filter((c) => {
-        const lot = lots.find((l) => l.id === c.lotId);
-        return lot && lot.type === "bank";
-      });
       keptCameras = [];
-      let pickedBankCam = null;
-      if (bankCams.length > 0 && keptCameras.length < targetCamCount) {
-        pickedBankCam = rng.pick(bankCams);
-        keptCameras.push(pickedBankCam);
+      const keptSet = new Set();
+      for (const sp of securityPanels) {
+        const structCams = cameras.filter((c) => c.lotId === sp.lotId && camInRect(c, sp.structureRect));
+        if (structCams.length > 0) {
+          const picked = rng.pick(structCams);
+          if (!keptSet.has(picked)) {
+            keptSet.add(picked);
+            keptCameras.push(picked);
+          }
+        }
       }
-      const remainingPool = rng.shuffle(cameras.filter((c) => c !== pickedBankCam));
+      const targetCamCount = Math.max(keptCameras.length, Math.floor(cameras.length / 2));
+      const remainingPool = rng.shuffle(cameras.filter((c) => !keptSet.has(c)));
       for (const c of remainingPool) {
         if (keptCameras.length >= targetCamCount) break;
+        keptSet.add(c);
         keptCameras.push(c);
       }
     }
-
-    const hotCategory = rng.pick(HOT_CATEGORIES);
 
     return {
       version: 2,
@@ -3391,6 +3491,7 @@
       props,
       lootSockets,
       cameras: keptCameras,
+      securityPanels,
       civilians,
       lockedDoors,
       interiorDoors,
@@ -3411,16 +3512,279 @@
     };
   }
 
+  function buildHideoutBlueprint(seedInput) {
+    const { createRng } = window.TF.rng;
+    const { TUNING } = window.TF.config;
+
+    const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
+    const lotSize = TUNING.lotSize; // 440 -> 2x2 = 880x880
+    const yardW = lotSize * 2;
+    const yardH = lotSize * 2;
+    const marginX = 88;
+    const marginTop = 108;
+    const marginBottom = 88;
+    const worldW = yardW + marginX * 2; // 1056
+    const worldH = yardH + marginTop + marginBottom; // 1076
+    const yardX = marginX; // 88
+    const yardY = marginTop; // 108
+    const cx = yardX + yardW / 2; // 528
+    const cy = yardY + yardH / 2; // 548
+    const ft = 12;
+    const openW = 124;
+    const openLeft = cx - openW / 2; // 466
+    const openRight = cx + openW / 2; // 590
+
+    const zones = [];
+    const walls = [];
+    const lots = [];
+    const rooms = [];
+    const windows = [];
+    const props = [];
+
+    // Outer world ground & 2x2 fenced yard
+    zones.push({ kind: "hideout_outer", x: 0, y: 0, w: worldW, h: worldH });
+    zones.push({ kind: "hideout_ground", x: yardX, y: yardY, w: yardW, h: yardH });
+
+    // Deterministic patchy grass & dirt blotches inside the 880x880 yard
+    const patchRng = createRng("hideout_yard_v1");
+    const grassPatches = [];
+    const patchCount = 48;
+    for (let i = 0; i < patchCount; i++) {
+      const qx = i % 2;
+      const qy = Math.floor(i / 2) % 2;
+      const pad = 28;
+      const px = i < 40
+        ? yardX + pad + (qx * 0.5 + patchRng.range(0, 0.5)) * (yardW - pad * 2)
+        : patchRng.range(yardX + pad, yardX + yardW - pad);
+      const py = i < 40
+        ? yardY + pad + (qy * 0.5 + patchRng.range(0, 0.5)) * (yardH - pad * 2)
+        : patchRng.range(yardY + pad, yardY + yardH - pad);
+
+      const roll = patchRng.next();
+      let kind;
+      let rx;
+      let ry;
+      if (roll < 0.34) {
+        kind = "dirt";
+        rx = patchRng.range(26, 68);
+        ry = patchRng.range(18, 46);
+      } else if (roll < 0.62) {
+        kind = "grass_lush";
+        rx = patchRng.range(34, 82);
+        ry = patchRng.range(24, 58);
+      } else {
+        kind = "grass_dry";
+        rx = patchRng.range(28, 70);
+        ry = patchRng.range(20, 48);
+      }
+
+      const tufts = [];
+      const tuftCount = kind === "dirt" ? 2 : Math.floor(patchRng.range(3, 6));
+      for (let t = 0; t < tuftCount; t++) {
+        tufts.push({
+          ox: patchRng.range(-rx * 0.65, rx * 0.65),
+          oy: patchRng.range(-ry * 0.65, ry * 0.65),
+          h: patchRng.range(5, 10)
+        });
+      }
+
+      const pebbles = [];
+      const pebbleCount = kind === "dirt" ? Math.floor(patchRng.range(2, 5)) : 1;
+      for (let p = 0; p < pebbleCount; p++) {
+        pebbles.push({
+          ox: patchRng.range(-rx * 0.7, rx * 0.7),
+          oy: patchRng.range(-ry * 0.7, ry * 0.7),
+          r: patchRng.range(1.2, 2.6)
+        });
+      }
+
+      grassPatches.push({
+        x: Math.round(px),
+        y: Math.round(py),
+        rx: Math.round(rx),
+        ry: Math.round(ry),
+        rot: Number(patchRng.range(-0.6, 0.6).toFixed(2)),
+        kind,
+        shade: patchRng.next() < 0.5 ? 0 : 1,
+        tufts,
+        pebbles
+      });
+    }
+
+    // Gravel parking pad beneath the RV
+    zones.push({ kind: "gravel_pad", x: 342, y: 566, w: 324, h: 176 });
+
+    // Dirt/gravel path from top gate opening straight to RV North door
+    zones.push({ kind: "dirt_path", x: 496, y: 26, w: 64, h: 554, orientation: "v" });
+    zones.push({ kind: "dirt_path", x: 482, y: 542, w: 92, h: 38, orientation: "pad" });
+
+    // Leave to Rob zone at the top fence opening
+    const leaveZone = { x: 468, y: 26, w: 120, h: 86 };
+    zones.push({ kind: "leave_to_rob", ...leaveZone });
+
+    // Perimeter fence around the 2x2 yard with opening at the top center
+    walls.push({ x: yardX, y: yardY - ft / 2, w: openLeft - yardX, h: ft, kind: "yard_fence", orientation: "h" });
+    walls.push({ x: openRight, y: yardY - ft / 2, w: yardX + yardW - openRight, h: ft, kind: "yard_fence", orientation: "h" });
+    walls.push({ x: yardX, y: yardY + yardH - ft / 2, w: yardW, h: ft, kind: "yard_fence", orientation: "h" });
+    walls.push({ x: yardX - ft / 2, y: yardY, w: ft, h: yardH, kind: "yard_fence", orientation: "v" });
+    walls.push({ x: yardX + yardW - ft / 2, y: yardY, w: ft, h: yardH, kind: "yard_fence", orientation: "v" });
+
+    // Exit driveway apron containment so player walks cleanly into leaveZone
+    walls.push({ x: openLeft - ft, y: 20, w: ft, h: yardY - 20, kind: "yard_fence", orientation: "v" });
+    walls.push({ x: openRight, y: 20, w: ft, h: yardY - 20, kind: "yard_fence", orientation: "v" });
+    walls.push({ x: openLeft - ft, y: 0, w: openRight - openLeft + ft * 2, h: 20, kind: "perimeter" });
+
+    // Walk-in RV building
+    const rvX = 360;
+    const rvY = 580;
+    const rvW = 288;
+    const rvH = 148;
+    const rvWt = 12;
+    const rvDoors = [{ side: "N", x: 528, y: rvY, w: 44, variant: "single" }];
+    const rvWindows = [
+      { side: "N", x: 436, y: rvY, w: 52 },
+      { side: "N", x: 594, y: rvY, w: 40 },
+      { side: "S", x: 436, y: rvY + rvH, w: 52 },
+      { side: "S", x: 594, y: rvY + rvH, w: 40 },
+      { side: "E", x: rvX + rvW, y: rvY + rvH / 2, w: 92 }
+    ];
+
+    const rvWalls = [];
+    addBuildingPerimeter(rvWalls, rvX, rvY, rvW, rvH, rvWt, rvDoors, rvWindows, windows, "hideout_rv");
+    for (const w of rvWalls) {
+      walls.push(w.kind === "building" ? { ...w, kind: "rv_wall" } : w);
+    }
+
+    const rvInteriorRect = {
+      x: rvX + rvWt,
+      y: rvY + rvWt,
+      w: rvW - rvWt * 2,
+      h: rvH - rvWt * 2
+    };
+    zones.push({ kind: "floor", theme: "rv", ...rvInteriorRect });
+
+    // Pre-register RV room so lighting/room visibility helpers work smoothly
+    const rvProbes = [];
+    for (const fy of [0.18, 0.5, 0.82]) {
+      for (const fx of [0.18, 0.5, 0.82]) {
+        rvProbes.push({
+          x: rvInteriorRect.x + rvInteriorRect.w * fx,
+          y: rvInteriorRect.y + rvInteriorRect.h * fy
+        });
+      }
+    }
+    rooms.push({
+      id: "room_rv",
+      lotId: "hideout_rv",
+      kind: "rv",
+      ...rvInteriorRect,
+      probes: rvProbes
+    });
+
+    lots.push({
+      id: "hideout_rv",
+      gx: 0,
+      gy: 0,
+      spanW: 1,
+      spanH: 1,
+      gapMode: null,
+      type: "hideout_rv",
+      variant: "starter_rv",
+      tier: 1,
+      rect: { x: rvX - 16, y: rvY - 16, w: rvW + 32, h: rvH + 32 },
+      buildingRect: { x: rvX, y: rvY, w: rvW, h: rvH },
+      doors: rvDoors,
+      windows: rvWindows,
+      isIndoor: true,
+      label: "HIDEOUT RV"
+    });
+
+    // RV interior furnishings & computer terminal
+    walls.push({ x: 374, y: 622, w: 32, h: 64, kind: "counter" });
+    props.push({ kind: "rv_computer", x: 374, y: 622, w: 32, h: 64 });
+    const computerPoint = { x: 406, y: 654 };
+
+    walls.push({ x: 416, y: 594, w: 68, h: 20, kind: "counter" });
+    props.push({ kind: "rv_kitchen", x: 416, y: 594, w: 68, h: 20 });
+
+    walls.push({ x: 416, y: 694, w: 76, h: 20, kind: "counter" });
+    props.push({ kind: "rv_bunk", x: 416, y: 694, w: 76, h: 20 });
+
+    walls.push({ x: 618, y: 602, w: 16, h: 104, kind: "counter" });
+    props.push({ kind: "rv_cab", x: 574, y: 598, w: 60, h: 112 });
+
+    // Exterior RV chassis details & yard lighting props
+    props.push({ kind: "rv_exterior", x: rvX, y: rvY, w: rvW, h: rvH, doorX: 528, doorW: 44 });
+    props.push({ kind: "gate_lamp", x: openLeft - 6, y: yardY + 4 });
+    props.push({ kind: "gate_lamp", x: openRight + 6, y: yardY + 4 });
+    props.push({ kind: "rv_porch_light", x: 528, y: rvY - 4 });
+
+    const spawn = { x: 528, y: 522 };
+
+    return {
+      version: 2,
+      seed,
+      isDebug: false,
+      isHideout: true,
+      debugRowLabels: [],
+      world: {
+        width: worldW,
+        height: worldH,
+        gridCols: 2,
+        gridRows: 2,
+        roadWidth: 0,
+        lotSize,
+        sidewalkWidth: 0,
+        crosswalkWidth: 0,
+        wallThickness: rvWt,
+        singleDoorWidth: 44,
+        doubleDoorWidth: 68,
+        borderWall: 20
+      },
+      yardRect: { x: yardX, y: yardY, w: yardW, h: yardH },
+      grassPatches,
+      rvInteriorRect,
+      computerPoint,
+      leaveZone,
+      lots,
+      zones,
+      walls,
+      props,
+      lootSockets: [],
+      cameras: [],
+      securityPanels: [],
+      civilians: [],
+      lockedDoors: [],
+      interiorDoors: [],
+      rooms,
+      windows,
+      patrolNodes: [],
+      patrolEdges: [],
+      sidewalkNodes: [],
+      sidewalkEdges: [],
+      roadCentersX: [],
+      roadCentersY: [],
+      spawn,
+      fenceZone: null,
+      extractZone: null,
+      hotCategory: "jewelry",
+      hotCategoryName: "Jewelry",
+      hotCategoryColor: "#e879f9"
+    };
+  }
+
   function exportBlueprint(bp) {
     return {
       version: bp.version,
       seed: bp.seed,
       isDebug: Boolean(bp.isDebug),
+      isHideout: Boolean(bp.isHideout),
       world: bp.world,
       hotCategory: bp.hotCategory,
       spawn: bp.spawn,
       fenceZone: bp.fenceZone,
       extractZone: bp.extractZone,
+      leaveZone: bp.leaveZone || null,
       lots: bp.lots.map((l) => ({
         id: l.id,
         gx: l.gx,
@@ -3439,6 +3803,7 @@
         walls: bp.walls.length,
         lootSockets: bp.lootSockets.length,
         cameras: bp.cameras.length,
+        securityPanels: (bp.securityPanels || []).length,
         civilians: (bp.civilians || []).length,
         lockedDoors: (bp.lockedDoors || []).length,
         rooms: (bp.rooms || []).length,
@@ -3453,5 +3818,10 @@
     return buildCityBlueprint(seedInput, { debug: true });
   }
 
-  window.TF.blueprint = { buildCityBlueprint, buildDebugCityBlueprint, exportBlueprint };
+  window.TF.blueprint = {
+    buildCityBlueprint,
+    buildDebugCityBlueprint,
+    buildHideoutBlueprint,
+    exportBlueprint
+  };
 })();

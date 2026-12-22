@@ -126,9 +126,31 @@
       tone(150, 52, 0.28, "sawtooth", 0.14);
       tone(110, 48, 0.32, "square", 0.08, 0.05);
     },
+    copGunshot() {
+      noiseBurst(0.14, 0.15);
+      tone(190, 58, 0.11, "sawtooth", 0.12);
+    },
+    playerHit() {
+      noiseBurst(0.12, 0.17);
+      tone(160, 62, 0.14, "square", 0.12);
+    },
+    copKill() {
+      noiseBurst(0.24, 0.18);
+      tone(140, 44, 0.3, "sawtooth", 0.15);
+      tone(98, 42, 0.34, "square", 0.09, 0.06);
+    },
     unlock() {
       tone(420, 560, 0.07, "square", 0.06);
       tone(760, 980, 0.11, "triangle", 0.08, 0.07);
+    },
+    computer() {
+      tone(520, 780, 0.08, "triangle", 0.08);
+      tone(880, 1040, 0.1, "sine", 0.07, 0.06);
+    },
+    panelDisable() {
+      noiseBurst(0.16, 0.1);
+      tone(680, 180, 0.22, "sawtooth", 0.07);
+      tone(420, 140, 0.18, "triangle", 0.07, 0.09);
     }
   };
 

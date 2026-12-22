@@ -43,6 +43,29 @@ html, body {
   display: none !important;
 }
 
+.hud-hideout-only {
+  display: none !important;
+}
+
+#hud.hud-hideout .hud-hideout-only {
+  display: block !important;
+}
+
+#hud.hud-hideout .hud-pill.hud-hideout-only {
+  display: inline-block !important;
+}
+
+#hud.hud-hideout .hud-heat-card,
+#hud.hud-hideout #hudRunLoot,
+#hud.hud-hideout #hudBagInfo,
+#hud.hud-hideout #hudBagGrid,
+#hud.hud-hideout #hudSmokePill,
+#hud.hud-hideout #hudStealthPill,
+#hud.hud-hideout #hudHotDemand,
+#hud.hud-hideout .hud-run-only {
+  display: none !important;
+}
+
 /* HUD */
 #hud {
   position: fixed;
@@ -298,6 +321,10 @@ html, body {
 
 .bar-fill.stamina {
   background: linear-gradient(90deg, var(--blue), #a5f3fc);
+}
+
+.bar-fill.hp {
+  background: linear-gradient(90deg, #dc2626, #f87171);
 }
 
 .hud-top-right {

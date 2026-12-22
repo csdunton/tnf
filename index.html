@@ -4,6 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Thieve and Flee</title>
+  <meta name="description" content="Top-down heist and extraction stealth prototype. Scope the city, rob shops and vaults, fence hot loot, and flee to the getaway van." />
+  <meta name="theme-color" content="#f5b942" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Thieve and Flee" />
+  <meta property="og:title" content="Thieve and Flee Prototype" />
+  <meta property="og:description" content="Top-down heist and extraction stealth prototype. Scope the city, rob shops and vaults, fence hot loot, and flee to the getaway van." />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Thieve and Flee Prototype" />
+  <meta name="twitter:description" content="Top-down heist and extraction stealth prototype. Scope the city, rob shops and vaults, fence hot loot, and flee to the getaway van." />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -19,6 +28,7 @@
             <span id="hudRunLoot" class="accent-gold">$0</span>
           </div>
           <div class="hud-sub" id="hudBagInfo">Hot $0 · Fenced $0</div>
+          <div class="hud-sub hud-hideout-only" id="hudHideoutSub">Walk into RV for Computer · Exit North to Rob</div>
           <div class="bag-grid" id="hudBagGrid"></div>
         </div>
         <div class="hud-card hud-heat-card">
@@ -40,14 +50,19 @@
       </div>
 
       <div class="hud-bottom-center">
+        <div class="hud-meter hud-run-only" id="hudHpMeter">
+          <span class="hud-meter-label">HP</span>
+          <div class="bar-track wide"><div id="hudHpBar" class="bar-fill hp"></div></div>
+        </div>
         <div class="hud-meter">
           <span class="hud-meter-label">STA</span>
           <div class="bar-track wide"><div id="hudStaminaBar" class="bar-fill stamina"></div></div>
         </div>
         <div class="hud-pill" id="hudSmokePill">Q Smoke <b id="hudSmokeCount">2</b></div>
         <div class="hud-pill" id="hudStealthPill">C Sneak</div>
-        <div class="hud-pill">RMB/F Aim · LMB Shoot</div>
+        <div class="hud-pill hud-run-only">RMB/F Aim · LMB Shoot</div>
         <div class="hud-pill hot-demand" id="hudHotDemand">Hot: Jewelry +40%</div>
+        <div class="hud-pill hud-hideout-only" id="hudHideoutControls">WASD Move · E Computer · Stand North to Rob</div>
       </div>
 
       <div id="hudPrompt" class="hud-prompt hidden"></div>
@@ -78,7 +93,7 @@
 
         <div class="action-row">
           <button id="btnStartRun" class="btn primary large">Start Heist Run</button>
-          <button id="btnOpenHideoutFromTitle" class="btn secondary large">Hideout Shop</button>
+          <button id="btnOpenHideoutFromTitle" class="btn secondary large">Enter Hideout</button>
         </div>
 
         <div class="title-secondary-row">
@@ -90,7 +105,7 @@
           <span><b>WASD</b> Move</span>
           <span><b>Shift</b> Sprint</span>
           <span><b>C</b> Sneak</span>
-          <span><b>E</b> Loot / Fence / Extract</span>
+          <span><b>E</b> Loot / Fence</span>
           <span><b>RMB / F</b> Aim Gun</span>
           <span><b>LMB / G</b> Shoot</span>
           <span><b>Q</b> Smoke</span>
@@ -104,8 +119,8 @@
       <div class="panel hideout-panel">
         <div class="panel-header">
           <div>
-            <div class="eyebrow">SAFEHOUSE</div>
-            <h2>Hideout &amp; Upgrades</h2>
+            <div class="eyebrow">RV COMPUTER · SAFEHOUSE</div>
+            <h2>Hideout Terminal</h2>
           </div>
           <div class="bank-badge">
             <span class="stat-k">AVAILABLE CASH</span>
@@ -123,7 +138,7 @@
           </div>
           <div class="action-row">
             <button id="btnResetSave" class="btn ghost small">Reset Save</button>
-            <button id="btnDeployRun" class="btn primary large">Deploy Next Run →</button>
+            <button id="btnCloseComputer" class="btn primary large">Close Terminal (Esc)</button>
           </div>
         </div>
       </div>

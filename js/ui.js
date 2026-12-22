@@ -284,6 +284,7 @@
       hudHeatStars: document.getElementById("hudHeatStars"),
       hudEvadeBar: document.getElementById("hudEvadeBar"),
       hudSeedTag: document.getElementById("hudSeedTag"),
+      hudHpBar: document.getElementById("hudHpBar"),
       hudStaminaBar: document.getElementById("hudStaminaBar"),
       hudSmokeCount: document.getElementById("hudSmokeCount"),
       hudStealthPill: document.getElementById("hudStealthPill"),
@@ -310,7 +311,8 @@
       blueprintOverlay: document.getElementById("blueprintOverlay"),
       blueprintJsonView: document.getElementById("blueprintJsonView"),
 
-      btnMute: document.getElementById("btnMute")
+      btnMute: document.getElementById("btnMute"),
+      btnAbort: document.getElementById("btnAbort")
     };
 
     // Wire buttons
@@ -324,6 +326,12 @@
       const s = window.TF.rng.randomSeedString();
       els.seedInput.value = s;
       els.hideoutSeedInput.value = s;
+      if (callbacks.onSelectSeed) callbacks.onSelectSeed(s);
+    });
+    els.hideoutSeedInput.addEventListener("input", () => {
+      const s = els.hideoutSeedInput.value.trim();
+      els.seedInput.value = s;
+      if (callbacks.onSelectSeed && s) callbacks.onSelectSeed(s);
     });
     document.getElementById("btnStartRun").addEventListener("click", () => {
       callbacks.onStartRun(els.seedInput.value.trim() || window.TF.rng.randomSeedString());
@@ -334,8 +342,8 @@
     document.getElementById("btnOpenHideoutFromTitle").addEventListener("click", () => {
       callbacks.onOpenHideout();
     });
-    document.getElementById("btnDeployRun").addEventListener("click", () => {
-      callbacks.onStartRun(els.hideoutSeedInput.value.trim() || window.TF.rng.randomSeedString());
+    document.getElementById("btnCloseComputer").addEventListener("click", () => {
+      if (callbacks.onCloseComputer) callbacks.onCloseComputer();
     });
     function handleResetSaveClick() {
       if (confirm("Reset your bankroll and all hideout upgrades?")) {
@@ -347,7 +355,10 @@
     document.getElementById("btnResultHideout").addEventListener("click", () => callbacks.onOpenHideout());
     document.getElementById("btnResultRetry").addEventListener("click", () => callbacks.onRetrySeed());
     document.getElementById("btnResultNewSeed").addEventListener("click", () => callbacks.onNewSeedRun());
-    document.getElementById("btnAbort").addEventListener("click", () => callbacks.onOpenHideout());
+    document.getElementById("btnAbort").addEventListener("click", () => {
+      if (callbacks.onAbort) callbacks.onAbort();
+      else callbacks.onOpenHideout();
+    });
     document.getElementById("btnBlueprint").addEventListener("click", () => callbacks.onToggleBlueprint(true));
     document.getElementById("btnCloseBlueprint").addEventListener("click", () => callbacks.onToggleBlueprint(false));
     els.btnMute.addEventListener("click", () => {
@@ -358,11 +369,24 @@
     let lastBagSig = "";
 
     function showScreen(screen) {
-      els.hud.classList.toggle("hidden", screen !== "playing");
+      const inWorld = screen === "playing" || screen === "hideout";
+      els.hud.classList.toggle("hidden", !inWorld);
+      els.hud.classList.toggle("hud-hideout", screen === "hideout");
       els.titleOverlay.classList.toggle("hidden", screen !== "title");
-      els.hideoutOverlay.classList.toggle("hidden", screen !== "hideout");
+      els.hideoutOverlay.classList.add("hidden");
       els.resultOverlay.classList.toggle("hidden", screen !== "result");
+      if (els.btnAbort) {
+        els.btnAbort.title =
+          screen === "hideout"
+            ? "Return to Title Screen"
+            : "Return to Hideout (forfeit run loot)";
+      }
       if (screen === "playing") lastBagSig = "";
+    }
+
+    function setComputerModal(visible, save) {
+      els.hideoutOverlay.classList.toggle("hidden", !visible);
+      if (visible && save) refreshHideout(save);
     }
 
     function renderBagGrid(p, bp) {
@@ -489,8 +513,9 @@
         total.innerHTML = `<span>BANKED PAYOUT</span><span>+${money(result.totalPayout)}</span>`;
         els.resultBreakdown.appendChild(total);
       } else {
-        els.resultEyebrow.textContent = "BUSTED";
-        els.resultTitle.textContent = "Cornered by Police";
+        const shotDown = result.cause === "shot";
+        els.resultEyebrow.textContent = shotDown ? "GUNNED DOWN" : "BUSTED";
+        els.resultTitle.textContent = shotDown ? "Shot Down by Police" : "Cornered by Police";
         els.resultSub.textContent = result.isDebug
           ? `Debug City (#${result.seed}) · Bankroll unchanged.`
           : `Seed #${result.seed} · You lost this run's haul, but your hideout cash & upgrades are safe.`;
@@ -509,13 +534,35 @@
       showScreen("result");
     }
 
-    function updateHUD(state, save) {
+    function updateHUD(state, save, activeSeed) {
       const p = state.players[0];
       const bp = state.blueprint;
+
+      els.hudBank.textContent = "BANK: " + moneyCents(save.bank);
+      if (els.hudHpBar) {
+        els.hudHpBar.style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
+      }
+      els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
+
+      if (bp.isHideout) {
+        const nextSeed = activeSeed || bp.seed;
+        els.hudSeedTag.textContent = `HIDEOUT · NEXT SEED #${nextSeed}`;
+        if (state.prompt) {
+          els.hudPrompt.classList.remove("hidden");
+          const text =
+            bp.leaveZone && state.prompt.text.includes("Leaving")
+              ? `${state.prompt.text} · Seed #${nextSeed}`
+              : state.prompt.text;
+          els.hudPrompt.innerHTML = `<kbd>${state.prompt.key}</kbd>${text}`;
+        } else {
+          els.hudPrompt.classList.add("hidden");
+        }
+        return;
+      }
+
       const totals = window.TF.sim.calcBagTotals(p, bp);
       const runTotal = p.fencedCash + totals.cash + totals.hotAtFence;
 
-      els.hudBank.textContent = "BANK: " + moneyCents(save.bank);
       els.hudRunLoot.textContent = money(runTotal);
       els.hudBagInfo.textContent = `Hot ${money(totals.hotAtFence)} · Fenced ${money(p.fencedCash)}`;
       renderBagGrid(p, bp);
@@ -543,7 +590,6 @@
       els.hudEvadeBar.style.width = `${evadePct}%`;
 
       els.hudSeedTag.textContent = bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed}`;
-      els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
       els.hudSmokeCount.textContent = String(p.smokes);
       els.hudStealthPill.classList.toggle("active", p.sneaking);
       els.hudHotDemand.textContent = `Hot: ${bp.hotCategoryName} +40%`;
@@ -573,7 +619,8 @@
       refreshHideout,
       showResult,
       updateHUD,
-      setBlueprintModal
+      setBlueprintModal,
+      setComputerModal
     };
   }
 

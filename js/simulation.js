@@ -113,7 +113,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter" || w.kind === "window" || w.kind === "water") continue; // counters, windows & water don't block sight
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue; // counters, windows, water & fences don't block sight
       const t = rayRectIntersect(ox, oy, dx, dy, best, w);
       if (t !== null && t < best) best = t;
     }
@@ -148,7 +148,7 @@
 
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (w.kind === "counter" || w.kind === "window" || w.kind === "water") continue;
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue;
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
@@ -292,6 +292,19 @@
       viewHalfAngle: 0.56,
       captureProgress: 0,
       isReinforcement: !!isReinforcement,
+      dead: false,
+      fireCooldown: 0,
+      aimWindup: 0,
+      muzzleTimer: 0,
+      aiming: false,
+      openedFire: false,
+      breachDoorId: null,
+      breachProgress: 0,
+      path: null,
+      pathIndex: 0,
+      pathTimer: 0,
+      pathGoalX: 0,
+      pathGoalY: 0,
       stuckTimer: 0,
       prevX: node.x,
       prevY: node.y,
@@ -316,6 +329,9 @@
         y: blueprint.spawn.y,
         angle: -Math.PI / 2,
         radius: TUNING.playerRadius,
+        hp: TUNING.playerMaxHp,
+        maxHp: TUNING.playerMaxHp,
+        hitFlashTimer: 0,
         stamina: 100,
         maxStamina: 100,
         sprinting: false,
@@ -364,6 +380,11 @@
       halfAngle: c.halfAngle || 0.34
     }));
 
+    const securityPanels = (blueprint.securityPanels || []).map((sp) => ({
+      ...sp,
+      disabled: false
+    }));
+
     const civilians = (blueprint.civilians || []).map((civ) => ({
       ...civ,
       angle: civ.facing != null ? civ.facing : Math.PI / 2,
@@ -375,32 +396,48 @@
       callCooldown: 0
     }));
 
-    const lockedDoors = (blueprint.lockedDoors || []).map((ld) => ({
-      ...ld,
-      locked: true
-    }));
+    const lockedDoors = (blueprint.lockedDoors || []).map((ld) => {
+      const vaultRoomIds = [];
+      for (const room of blueprint.rooms || []) {
+        if (room.kind === "vault" && room.lotId === ld.lotId && rectGap(ld, room) <= 16) {
+          vaultRoomIds.push(room.id);
+        }
+      }
+      return {
+        ...ld,
+        vaultRoomIds,
+        locked: true
+      };
+    });
 
-    // Choose well-distributed sidewalk patrol starting nodes far from player spawn
-    const swList =
-      blueprint.sidewalkNodes && blueprint.sidewalkNodes.length
-        ? blueprint.sidewalkNodes
-        : blueprint.patrolNodes.filter((n) => n.kind === "road");
-    const farNodes = swList
-      .map((n) => ({ id: n.id, d: dist(n.x, n.y, blueprint.spawn.x, blueprint.spawn.y) }))
-      .sort((a, b) => b.d - a.d);
-
+    // Choose well-distributed sidewalk patrol starting nodes far from player spawn (skip in Hideout)
     const cops = [];
-    const startingCount = TUNING.startingCops;
-    for (let i = 0; i < startingCount; i++) {
-      const pick = farNodes[i * 8] || farNodes[i * 2] || farNodes[i] || { id: i };
-      cops.push(spawnCop({ blueprint }, `cop_${i}`, pick.id, false));
+    const startingCount = blueprint.isHideout ? 0 : TUNING.startingCops;
+    if (!blueprint.isHideout) {
+      const swList =
+        blueprint.sidewalkNodes && blueprint.sidewalkNodes.length
+          ? blueprint.sidewalkNodes
+          : blueprint.patrolNodes.filter((n) => n.kind === "road");
+      const farNodes = swList
+        .map((n) => ({ id: n.id, d: dist(n.x, n.y, blueprint.spawn.x, blueprint.spawn.y) }))
+        .sort((a, b) => b.d - a.d);
+
+      for (let i = 0; i < startingCount; i++) {
+        const pick = farNodes[i * 8] || farNodes[i * 2] || farNodes[i] || { id: i };
+        cops.push(spawnCop({ blueprint }, `cop_${i}`, pick.id, false));
+      }
+    } else {
+      players[0].angle = Math.PI / 2;
     }
 
+    const preRevealRooms = Boolean(blueprint.isDebug || blueprint.isHideout);
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
       adj: createAdjacency(blueprint),
       sidewalkAdj: createSidewalkAdjacency(blueprint),
+      nav: blueprint.isHideout ? null : buildNavGrid(blueprint),
+      alarmedVaultRooms: new Set(),
       time: 0,
       committedCrime: false, // cops ignore player until a criminal action occurs
       heat: 0,
@@ -412,14 +449,15 @@
       players,
       loot,
       cameras,
+      securityPanels,
       civilians,
       lockedDoors,
       cops,
       nextCopId: startingCount,
-      revealedRooms: blueprint.isDebug
+      revealedRooms: preRevealRooms
         ? new Set((blueprint.rooms || []).map((r) => r.id))
         : new Set(),
-      roomRevealAlpha: blueprint.isDebug
+      roomRevealAlpha: preRevealRooms
         ? Object.fromEntries((blueprint.rooms || []).map((r) => [r.id, 1]))
         : {},
       smokeClouds: [],
@@ -481,16 +519,690 @@
     state.popups.push({ x, y, text, color, life: 1.45, maxLife: 1.45 });
   }
 
+  function rectGap(a, b) {
+    const dx = Math.max(0, Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w)));
+    const dy = Math.max(0, Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h)));
+    return Math.hypot(dx, dy);
+  }
+
+  function findVaultRoomAt(bp, x, y) {
+    for (const room of bp.rooms || []) {
+      if (room.kind === "vault" && pointInRect(x, y, room)) return room;
+    }
+    return null;
+  }
+
+  function isLockedDoorBreachable(state, door) {
+    if (!door || !door.locked) return false;
+    if (!state.alarmedVaultRooms || state.alarmedVaultRooms.size === 0) return false;
+    const ids = door.vaultRoomIds || [];
+    for (let i = 0; i < ids.length; i++) {
+      if (state.alarmedVaultRooms.has(ids[i])) return true;
+    }
+    return false;
+  }
+
+  function buildNavGrid(bp) {
+    const cell = 20;
+    const cols = Math.ceil(bp.world.width / cell);
+    const rows = Math.ceil(bp.world.height / cell);
+    const size = cols * rows;
+    const solid = new Uint8Array(size);
+    const doorGrid = new Int16Array(size);
+    doorGrid.fill(-1);
+    const doorSnap = new Map();
+    const inflate = 13;
+
+    // Mark outer world border margin as solid
+    for (let r = 0; r < rows; r++) {
+      const cy = (r + 0.5) * cell;
+      for (let c = 0; c < cols; c++) {
+        const cx = (c + 0.5) * cell;
+        if (cx < 14 || cy < 14 || cx > bp.world.width - 14 || cy > bp.world.height - 14) {
+          solid[r * cols + c] = 1;
+        }
+      }
+    }
+
+    // Mark all solid walls expanded by cop clearance radius
+    for (let i = 0; i < bp.walls.length; i++) {
+      const w = bp.walls[i];
+      const c0 = clamp(Math.floor((w.x - inflate) / cell), 0, cols - 1);
+      const c1 = clamp(Math.floor((w.x + w.w + inflate) / cell), 0, cols - 1);
+      const r0 = clamp(Math.floor((w.y - inflate) / cell), 0, rows - 1);
+      const r1 = clamp(Math.floor((w.y + w.h + inflate) / cell), 0, rows - 1);
+      for (let r = r0; r <= r1; r++) {
+        const wy = (r + 0.5) * cell;
+        if (wy < w.y - inflate || wy > w.y + w.h + inflate) continue;
+        for (let c = c0; c <= c1; c++) {
+          const wx = (c + 0.5) * cell;
+          if (wx < w.x - inflate || wx > w.x + w.w + inflate) continue;
+          solid[r * cols + c] = 1;
+        }
+      }
+    }
+
+    const carveDoorway = (cx, cy, isHorizontalWall, doorIdx, doorRect) => {
+      if (isHorizontalWall) {
+        const col = clamp(Math.floor(cx / cell), 0, cols - 1);
+        const r0 = clamp(Math.floor((cy - 24) / cell), 0, rows - 1);
+        const r1 = clamp(Math.floor((cy + 24) / cell), 0, rows - 1);
+        for (let r = r0; r <= r1; r++) {
+          const idx = r * cols + col;
+          solid[idx] = 0;
+          doorSnap.set(idx, { x: cx, y: (r + 0.5) * cell });
+        }
+      } else {
+        const row = clamp(Math.floor(cy / cell), 0, rows - 1);
+        const c0 = clamp(Math.floor((cx - 24) / cell), 0, cols - 1);
+        const c1 = clamp(Math.floor((cx + 24) / cell), 0, cols - 1);
+        for (let c = c0; c <= c1; c++) {
+          const idx = row * cols + c;
+          solid[idx] = 0;
+          doorSnap.set(idx, { x: (c + 0.5) * cell, y: cy });
+        }
+      }
+
+      if (doorIdx >= 0 && doorRect) {
+        const padX = isHorizontalWall ? 10 : 6;
+        const padY = isHorizontalWall ? 6 : 10;
+        const c0 = clamp(Math.floor((doorRect.x - padX) / cell), 0, cols - 1);
+        const c1 = clamp(Math.floor((doorRect.x + doorRect.w + padX) / cell), 0, cols - 1);
+        const r0 = clamp(Math.floor((doorRect.y - padY) / cell), 0, rows - 1);
+        const r1 = clamp(Math.floor((doorRect.y + doorRect.h + padY) / cell), 0, rows - 1);
+        for (let r = r0; r <= r1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            const idx = r * cols + c;
+            if (solid[idx] === 0) doorGrid[idx] = doorIdx;
+          }
+        }
+      }
+    };
+
+    const wt = (bp.world && bp.world.wallThickness) || 16;
+
+    // 1. Perimeter building entrances
+    for (const lot of bp.lots || []) {
+      for (const d of lot.doors || []) {
+        let cx = d.x;
+        let cy = d.y;
+        let horiz = true;
+        if (d.side === "N") { cy = d.y + wt / 2; horiz = true; }
+        else if (d.side === "S") { cy = d.y - wt / 2; horiz = true; }
+        else if (d.side === "W") { cx = d.x + wt / 2; horiz = false; }
+        else if (d.side === "E") { cx = d.x - wt / 2; horiz = false; }
+        carveDoorway(cx, cy, horiz, -1, null);
+      }
+    }
+
+    // 2. Interior unlocked doorways
+    for (const d of bp.interiorDoors || []) {
+      if (d.orientation === "v") {
+        carveDoorway(d.x + wt / 2, d.y, false, -1, null);
+      } else {
+        carveDoorway(d.x, d.y + wt / 2, true, -1, null);
+      }
+    }
+
+    // 3. Locked doors (tagged with doorGrid index so A* respects vault-alarm gating)
+    for (let i = 0; i < (bp.lockedDoors || []).length; i++) {
+      const d = bp.lockedDoors[i];
+      carveDoorway(d.x + d.w / 2, d.y + d.h / 2, d.orientation !== "v", i, d);
+    }
+
+    return {
+      cell,
+      cols,
+      rows,
+      solid,
+      doorGrid,
+      doorSnap,
+      gScore: new Float32Array(size),
+      parent: new Int32Array(size),
+      stamp: new Int32Array(size),
+      curStamp: 0
+    };
+  }
+
+  function hasClearWalkLine(state, ax, ay, bx, by) {
+    const bp = state.blueprint;
+    const d = dist(ax, ay, bx, by);
+    if (d < 1) return true;
+    const dx = (bx - ax) / d;
+    const dy = (by - ay) / d;
+    const px = -dy * 11;
+    const py = dx * 11;
+    const offsets = [0, 1, -1];
+    const walls = bp.walls;
+    const lockedDoors = state.lockedDoors;
+
+    for (let k = 0; k < offsets.length; k++) {
+      const ox = ax + px * offsets[k];
+      const oy = ay + py * offsets[k];
+      for (let i = 0; i < walls.length; i++) {
+        if (rayRectIntersect(ox, oy, dx, dy, d, walls[i]) !== null) return false;
+      }
+      if (lockedDoors && lockedDoors.length) {
+        for (let i = 0; i < lockedDoors.length; i++) {
+          const door = lockedDoors[i];
+          if (!door.locked) continue;
+          const padRect = { x: door.x - 1, y: door.y - 1, w: door.w + 2, h: door.h + 2 };
+          if (rayRectIntersect(ox, oy, dx, dy, d, padRect) !== null) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function navCellPassable(nav, state, idx, allowVaultBreach) {
+    if (nav.solid[idx] !== 0) return 0; // 0 = blocked
+    const di = nav.doorGrid[idx];
+    if (di < 0) return 1; // 1 = open
+    const door = state.lockedDoors[di];
+    if (!door || !door.locked) return 1;
+    if (allowVaultBreach && isLockedDoorBreachable(state, door)) return 2; // 2 = breachable vault door
+    return 0;
+  }
+
+  function findNearestWalkableCell(nav, state, x, y, allowVaultBreach, maxR = 4) {
+    const cx0 = clamp(Math.floor(x / nav.cell), 0, nav.cols - 1);
+    const cy0 = clamp(Math.floor(y / nav.cell), 0, nav.rows - 1);
+    const startIdx = cy0 * nav.cols + cx0;
+    if (navCellPassable(nav, state, startIdx, allowVaultBreach) > 0) return startIdx;
+
+    let bestIdx = -1;
+    let bestD2 = Infinity;
+    for (let rad = 1; rad <= maxR; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) {
+        const r = cy0 + dy;
+        if (r < 0 || r >= nav.rows) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+          const c = cx0 + dx;
+          if (c < 0 || c >= nav.cols) continue;
+          const idx = r * nav.cols + c;
+          if (navCellPassable(nav, state, idx, allowVaultBreach) === 0) continue;
+          const wx = (c + 0.5) * nav.cell;
+          const wy = (r + 0.5) * nav.cell;
+          const d2 = (wx - x) * (wx - x) + (wy - y) * (wy - y);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestIdx = idx;
+          }
+        }
+      }
+      if (bestIdx >= 0) return bestIdx;
+    }
+    return -1;
+  }
+
+  function findNearestWalkableInRect(nav, state, cx, cy, rect, allowVaultBreach, maxR = 6) {
+    const cx0 = clamp(Math.floor(cx / nav.cell), 0, nav.cols - 1);
+    const cy0 = clamp(Math.floor(cy / nav.cell), 0, nav.rows - 1);
+    const bp = state.blueprint;
+
+    for (let rad = 0; rad <= maxR; rad++) {
+      let best = null;
+      let bestD2 = Infinity;
+      for (let dy = -rad; dy <= rad; dy++) {
+        const r = cy0 + dy;
+        if (r < 0 || r >= nav.rows) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (rad > 0 && Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+          const c = cx0 + dx;
+          if (c < 0 || c >= nav.cols) continue;
+          const idx = r * nav.cols + c;
+          if (navCellPassable(nav, state, idx, allowVaultBreach) === 0) continue;
+          const wx = (c + 0.5) * nav.cell;
+          const wy = (r + 0.5) * nav.cell;
+          if (!pointInRect(wx, wy, rect)) continue;
+          if (!allowVaultBreach) {
+            const vr = findVaultRoomAt(bp, wx, wy);
+            if (vr && !(state.alarmedVaultRooms && state.alarmedVaultRooms.has(vr.id))) continue;
+          }
+          const d2 = (wx - cx) * (wx - cx) + (wy - cy) * (wy - cy);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            best = { x: wx, y: wy };
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  function findPathOnNav(state, startX, startY, goalX, goalY, allowVaultBreach) {
+    const nav = state.nav;
+    if (!nav) return null;
+    const startIdx = findNearestWalkableCell(nav, state, startX, startY, allowVaultBreach, 4);
+    const goalIdx = findNearestWalkableCell(nav, state, goalX, goalY, allowVaultBreach, 4);
+    if (startIdx < 0 || goalIdx < 0) return null;
+    if (startIdx === goalIdx) return [{ x: goalX, y: goalY }];
+
+    const cols = nav.cols;
+    const rows = nav.rows;
+    const gCol = goalIdx % cols;
+    const gRow = (goalIdx / cols) | 0;
+
+    nav.curStamp += 1;
+    const stampVal = nav.curStamp;
+    if (stampVal >= 0x7ffffff0) {
+      nav.stamp.fill(0);
+      nav.curStamp = 1;
+    }
+    const s = nav.curStamp;
+    const gScore = nav.gScore;
+    const parent = nav.parent;
+    const stamp = nav.stamp;
+
+    // Minimal binary min-heap storing packed [f, idx] via parallel arrays
+    const heapF = [0];
+    const heapI = [startIdx];
+    const pushHeap = (f, idx) => {
+      let i = heapF.length;
+      heapF.push(f);
+      heapI.push(idx);
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heapF[p] <= f) break;
+        heapF[i] = heapF[p];
+        heapI[i] = heapI[p];
+        i = p;
+      }
+      heapF[i] = f;
+      heapI[i] = idx;
+    };
+    const popHeap = () => {
+      const top = heapI[0];
+      const lastF = heapF.pop();
+      const lastI = heapI.pop();
+      const len = heapF.length;
+      if (len > 0) {
+        let i = 0;
+        while (true) {
+          let l = (i << 1) + 1;
+          if (l >= len) break;
+          let r = l + 1;
+          let small = r < len && heapF[r] < heapF[l] ? r : l;
+          if (lastF <= heapF[small]) break;
+          heapF[i] = heapF[small];
+          heapI[i] = heapI[small];
+          i = small;
+        }
+        heapF[i] = lastF;
+        heapI[i] = lastI;
+      }
+      return top;
+    };
+
+    stamp[startIdx] = s;
+    gScore[startIdx] = 0;
+    parent[startIdx] = -1;
+
+    const dirs = [
+      [1, 0, 10], [-1, 0, 10], [0, 1, 10], [0, -1, 10],
+      [1, 1, 14], [1, -1, 14], [-1, 1, 14], [-1, -1, 14]
+    ];
+
+    let found = false;
+    let expansions = 0;
+    const maxExpansions = 4500;
+
+    while (heapF.length > 0 && expansions < maxExpansions) {
+      const cur = popHeap();
+      if (cur === goalIdx) {
+        found = true;
+        break;
+      }
+      expansions++;
+      const curG = gScore[cur];
+      const c = cur % cols;
+      const r = (cur / cols) | 0;
+
+      for (let k = 0; k < 8; k++) {
+        const dc = dirs[k][0];
+        const dr = dirs[k][1];
+        const nc = c + dc;
+        const nr = r + dr;
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+        const nIdx = nr * cols + nc;
+        const pass = navCellPassable(nav, state, nIdx, allowVaultBreach);
+        if (pass === 0) continue;
+        if (dc !== 0 && dr !== 0) {
+          if (navCellPassable(nav, state, r * cols + nc, allowVaultBreach) === 0) continue;
+          if (navCellPassable(nav, state, nr * cols + c, allowVaultBreach) === 0) continue;
+        }
+
+        const stepCost = dirs[k][2] + (pass === 2 ? 30 : 0);
+        const ng = curG + stepCost;
+        if (stamp[nIdx] !== s || ng < gScore[nIdx]) {
+          stamp[nIdx] = s;
+          gScore[nIdx] = ng;
+          parent[nIdx] = cur;
+          const ac = Math.abs(gCol - nc);
+          const ar = Math.abs(gRow - nr);
+          const h = 10 * (ac + ar) + (14 - 20) * Math.min(ac, ar);
+          pushHeap(ng + h, nIdx);
+        }
+      }
+    }
+
+    if (!found) return null;
+
+    // Reconstruct raw cell waypoints (snapped to doorway centerlines)
+    const raw = [];
+    let cur = goalIdx;
+    while (cur !== -1) {
+      const snap = nav.doorSnap.get(cur);
+      const isDoor = !!snap || nav.doorGrid[cur] >= 0;
+      if (snap) {
+        raw.push({ x: snap.x, y: snap.y, isDoor });
+      } else {
+        const c = cur % cols;
+        const r = (cur / cols) | 0;
+        raw.push({ x: (c + 0.5) * nav.cell, y: (r + 0.5) * nav.cell, isDoor });
+      }
+      cur = parent[cur];
+    }
+    raw.reverse();
+
+    // Simplify consecutive non-door waypoints while keeping every doorway waypoint intact
+    const out = [];
+    if (raw.length > 0) {
+      let anchor = raw[0];
+      let i = 1;
+      while (i < raw.length) {
+        const pt = raw[i];
+        if (pt.isDoor) {
+          out.push({ x: pt.x, y: pt.y });
+          anchor = pt;
+          i++;
+          continue;
+        }
+        let farthest = i;
+        for (let j = i + 1; j < raw.length; j++) {
+          if (raw[j].isDoor) break;
+          if (hasClearWalkLine(state, anchor.x, anchor.y, raw[j].x, raw[j].y)) {
+            farthest = j;
+          } else {
+            break;
+          }
+        }
+        out.push({ x: raw[farthest].x, y: raw[farthest].y });
+        anchor = raw[farthest];
+        i = farthest + 1;
+      }
+    }
+
+    const last = out[out.length - 1];
+    if (!last || (dist(last.x, last.y, goalX, goalY) > 6 && hasClearWalkLine(state, last.x, last.y, goalX, goalY))) {
+      out.push({ x: goalX, y: goalY });
+    }
+    return out;
+  }
+
+  function findNearestUnlockedEntrance(state, targetX, targetY, copX, copY) {
+    const bp = state.blueprint;
+    const wt = (bp.world && bp.world.wallThickness) || 16;
+    let targetLot = null;
+    for (const lot of bp.lots || []) {
+      if (
+        (lot.buildingRect && pointInRect(targetX, targetY, lot.buildingRect)) ||
+        (lot.extraRect && pointInRect(targetX, targetY, lot.extraRect))
+      ) {
+        targetLot = lot;
+        break;
+      }
+    }
+    if (!targetLot) {
+      for (const lot of bp.lots || []) {
+        if (lot.doors && lot.doors.length && pointInRect(targetX, targetY, lot.rect)) {
+          targetLot = lot;
+          break;
+        }
+      }
+    }
+    if (!targetLot || !targetLot.doors || !targetLot.doors.length) return null;
+
+    let best = null;
+    let bestD = Infinity;
+    for (const d of targetLot.doors) {
+      let cx = d.x;
+      let cy = d.y;
+      let inX = cx;
+      let inY = cy;
+      if (d.side === "N") { cy = d.y + wt / 2; inY = d.y + wt + 22; }
+      else if (d.side === "S") { cy = d.y - wt / 2; inY = d.y - wt - 22; }
+      else if (d.side === "W") { cx = d.x + wt / 2; inX = d.x + wt + 22; }
+      else if (d.side === "E") { cx = d.x - wt / 2; inX = d.x - wt - 22; }
+
+      let isLocked = false;
+      for (const ld of state.lockedDoors || []) {
+        if (!ld.locked) continue;
+        if (
+          cx >= ld.x - 10 && cx <= ld.x + ld.w + 10 &&
+          cy >= ld.y - 10 && cy <= ld.y + ld.h + 10
+        ) {
+          isLocked = true;
+          break;
+        }
+      }
+      if (isLocked) continue;
+
+      const dd = dist(copX, copY, cx, cy);
+      if (dd < bestD) {
+        bestD = dd;
+        best = { x: inX, y: inY };
+      }
+    }
+    return best;
+  }
+
+  function resolveAlertTarget(state, x, y) {
+    const bp = state.blueprint;
+
+    // 1. Alarmed vault room priority (preserves vault-alarm door breaching)
+    const vr = findVaultRoomAt(bp, x, y);
+    if (vr && state.alarmedVaultRooms && state.alarmedVaultRooms.has(vr.id)) {
+      const vx = vr.x + vr.w / 2;
+      const vy = vr.y + vr.h / 2;
+      if (state.nav) {
+        return findNearestWalkableInRect(state.nav, state, vx, vy, vr, true, 4) || { x, y };
+      }
+      return { x: vx, y: vy };
+    }
+
+    // 2. Indoor building alert -> go to the middle of that location
+    let targetLot = null;
+    let targetRect = null;
+    for (const lot of bp.lots || []) {
+      if (lot.extraRect && pointInRect(x, y, lot.extraRect)) {
+        targetLot = lot;
+        targetRect = lot.extraRect;
+        break;
+      }
+      if (lot.buildingRect && pointInRect(x, y, lot.buildingRect)) {
+        targetLot = lot;
+        targetRect = lot.buildingRect;
+        break;
+      }
+    }
+
+    if (targetRect) {
+      let candX = targetRect.x + targetRect.w / 2;
+      let candY = targetRect.y + targetRect.h / 2;
+      const vrMid = findVaultRoomAt(bp, candX, candY);
+      if (vrMid && !(state.alarmedVaultRooms && state.alarmedVaultRooms.has(vrMid.id))) {
+        let bestRoom = null;
+        let bestContainsAlert = false;
+        let bestArea = -1;
+        for (const room of bp.rooms || []) {
+          if (room.lotId !== targetLot.id || room.kind === "vault") continue;
+          const rx = room.x + room.w / 2;
+          const ry = room.y + room.h / 2;
+          if (!pointInRect(rx, ry, targetRect)) continue;
+          const containsAlert = pointInRect(x, y, room);
+          const area = room.w * room.h;
+          if (
+            (containsAlert && !bestContainsAlert) ||
+            (containsAlert === bestContainsAlert && area > bestArea)
+          ) {
+            bestContainsAlert = containsAlert;
+            bestArea = area;
+            bestRoom = room;
+          }
+        }
+        if (bestRoom) {
+          candX = bestRoom.x + bestRoom.w / 2;
+          candY = bestRoom.y + bestRoom.h / 2;
+        }
+      }
+
+      if (state.nav) {
+        const walkable = findNearestWalkableInRect(state.nav, state, candX, candY, targetRect, false, 6);
+        if (walkable) return walkable;
+        return findNearestUnlockedEntrance(state, candX, candY, candX, candY) || { x, y };
+      }
+      return { x: candX, y: candY };
+    }
+
+    // 3. Outdoor / street alert
+    if (state.nav) {
+      const cx0 = clamp(Math.floor(x / state.nav.cell), 0, state.nav.cols - 1);
+      const cy0 = clamp(Math.floor(y / state.nav.cell), 0, state.nav.rows - 1);
+      if (navCellPassable(state.nav, state, cy0 * state.nav.cols + cx0, false) === 0) {
+        const idx = findNearestWalkableCell(state.nav, state, x, y, false, 4);
+        if (idx >= 0) {
+          return {
+            x: ((idx % state.nav.cols) + 0.5) * state.nav.cell,
+            y: (((idx / state.nav.cols) | 0) + 0.5) * state.nav.cell
+          };
+        }
+      }
+    }
+    return { x, y };
+  }
+
+  function setCopInvestigate(state, cop, x, y, searchTimer = 14.0, useLocationCenter = true) {
+    const target = useLocationCenter ? resolveAlertTarget(state, x, y) : { x, y };
+    if (cop.state !== "investigate" || dist(cop.lastSeenX, cop.lastSeenY, target.x, target.y) > 24) {
+      cop.pathTimer = 0;
+    }
+    cop.state = "investigate";
+    cop.lastSeenX = target.x;
+    cop.lastSeenY = target.y;
+    cop.searchTimer = Math.max(cop.searchTimer || 0, searchTimer);
+  }
+
+  function dispatchNearestCop(state, x, y, radiusThreshold = 425, searchTimer = 18.0) {
+    let hasResponder = false;
+    for (const cop of state.cops) {
+      if (cop.dead) continue;
+      if (dist(cop.x, cop.y, x, y) <= radiusThreshold) {
+        hasResponder = true;
+        break;
+      }
+    }
+    if (hasResponder) return null;
+    let nearest = null;
+    let bestD = Infinity;
+    for (const cop of state.cops) {
+      if (cop.dead || cop.state === "chase") continue;
+      const d = dist(cop.x, cop.y, x, y);
+      if (d < bestD) {
+        bestD = d;
+        nearest = cop;
+      }
+    }
+    if (nearest) {
+      setCopInvestigate(state, nearest, x, y, searchTimer, true);
+    }
+    return nearest;
+  }
+
+  function triggerVaultAlarm(state, vaultRoom, x, y) {
+    if (vaultRoom && state.alarmedVaultRooms) {
+      state.alarmedVaultRooms.add(vaultRoom.id);
+    }
+    emitNoise(state, x, y, 420, true);
+    dispatchNearestCop(state, x, y, 465, 18.0);
+    addPopup(state, x, y - 30, "VAULT ALARM!", "#ef4444");
+    state.events.push({ type: "alert" });
+  }
+
+  function triggerDoorAlarm(state, door, x, y) {
+    state.committedCrime = true;
+    addHeat(state, 16, x, y);
+    if (door && door.vaultRoomIds && state.alarmedVaultRooms) {
+      for (const vid of door.vaultRoomIds) {
+        state.alarmedVaultRooms.add(vid);
+      }
+    }
+    emitNoise(state, x, y, 420, true);
+    dispatchNearestCop(state, x, y, 465, 18.0);
+    addPopup(state, x, y - 26, "DOOR ALARM!", "#ef4444");
+    state.events.push({ type: "alert" });
+  }
+
+  function panelCoversPoint(panel, lot, x, y) {
+    if (!lot || !lot.extraRect) return true;
+    if (panel.structureRect && pointInRect(x, y, panel.structureRect)) return true;
+    if (
+      lot.buildingRect &&
+      lot.extraRect &&
+      !pointInRect(x, y, lot.buildingRect) &&
+      !pointInRect(x, y, lot.extraRect)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function isBuildingSecurityDisabled(state, lotId, x, y) {
+    const bp = state.blueprint;
+    const lot = (bp.lots || []).find((l) => l.id === lotId);
+    for (const sp of state.securityPanels || []) {
+      if (sp.disabled && sp.lotId === lotId && panelCoversPoint(sp, lot, x, y)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function disableSecurityPanel(state, panel) {
+    panel.disabled = true;
+    const bp = state.blueprint;
+    const lot = (bp.lots || []).find((l) => l.id === panel.lotId);
+    for (const cam of state.cameras || []) {
+      if (cam.lotId === panel.lotId && panelCoversPoint(panel, lot, cam.x, cam.y)) {
+        cam.disabled = true;
+        cam.alertTimer = 0;
+      }
+    }
+    if (state.alarmedVaultRooms) {
+      for (const room of bp.rooms || []) {
+        if (
+          room.kind === "vault" &&
+          room.lotId === panel.lotId &&
+          panelCoversPoint(panel, lot, room.x + room.w / 2, room.y + room.h / 2)
+        ) {
+          state.alarmedVaultRooms.delete(room.id);
+        }
+      }
+    }
+    addPopup(state, panel.x, panel.y - 14, "SECURITY DISABLED!", "#34d399");
+    state.events.push({ type: "panel_disable" });
+  }
+
   function emitNoise(state, x, y, radius, alertCops = true) {
     state.noiseRings.push({ x, y, r: 8, maxR: radius, life: 0.55, maxLife: 0.55 });
     if (!alertCops) return;
     for (const cop of state.cops) {
+      if (cop.dead) continue;
       if (dist(cop.x, cop.y, x, y) <= radius + 45) {
         if (cop.state !== "chase") {
-          cop.state = "investigate";
-          cop.lastSeenX = x;
-          cop.lastSeenY = y;
-          cop.searchTimer = 4.2;
+          setCopInvestigate(state, cop, x, y, 14.0, true);
         }
       }
     }
@@ -558,6 +1270,7 @@
     const bp = state.blueprint;
     // Cops
     for (const cop of state.cops) {
+      if (cop.dead) continue;
       const d = dist(cop.x, cop.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       if (d <= cop.viewRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle) {
@@ -652,9 +1365,10 @@
       if (t !== null && t < endDist) endDist = t;
     }
 
-    // Check active cameras and alive civilians along ray
+    // Check active cameras, alive civilians, and alive cops along ray
     let hitCam = null;
     let hitCiv = null;
+    let hitCop = null;
     let bestHitT = endDist;
     for (const cam of state.cameras) {
       if (cam.disabled) continue;
@@ -663,6 +1377,7 @@
         bestHitT = t;
         hitCam = cam;
         hitCiv = null;
+        hitCop = null;
       }
     }
     for (const civ of state.civilians) {
@@ -672,10 +1387,37 @@
         bestHitT = t;
         hitCiv = civ;
         hitCam = null;
+        hitCop = null;
+      }
+    }
+    for (const cop of state.cops) {
+      if (cop.dead) continue;
+      const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
+      if (t !== null && t < bestHitT) {
+        bestHitT = t;
+        hitCop = cop;
+        hitCiv = null;
+        hitCam = null;
       }
     }
 
-    if (hitCiv) {
+    if (hitCop) {
+      endDist = bestHitT;
+      hitCop.dead = true;
+      hitCop.state = "dead";
+      hitCop.captureProgress = 0;
+      hitCop.breachDoorId = null;
+      hitCop.breachProgress = 0;
+      hitCop.aiming = false;
+      hitCop.aimWindup = 0;
+      state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 2);
+      const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 2));
+      const targetHeat = minHeatForStars(targetLevel);
+      addHeat(state, Math.max(0, targetHeat - state.heat), hitCop.x, hitCop.y);
+      addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED! +2 RED ★", "#ef4444");
+      emitNoise(state, hitCop.x, hitCop.y, 420, true);
+      state.events.push({ type: "cop_kill" });
+    } else if (hitCiv) {
       endDist = bestHitT;
       hitCiv.dead = true;
       hitCiv.scaredTimer = 0;
@@ -706,8 +1448,8 @@
       y1: startY,
       x2: endX,
       y2: endY,
-      hit: !!(hitCam || hitCiv),
-      hitKind: hitCiv ? "civ" : hitCam ? "cam" : null,
+      hit: !!(hitCam || hitCiv || hitCop),
+      hitKind: hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : null,
       life: 0.14,
       maxLife: 0.14
     });
@@ -728,6 +1470,7 @@
     p.dashTimer = Math.max(0, p.dashTimer - dt);
     p.gunCooldown = Math.max(0, p.gunCooldown - dt);
     p.aimTimer = Math.max(0, p.aimTimer - dt);
+    p.hitFlashTimer = Math.max(0, p.hitFlashTimer - dt);
 
     let mx = 0;
     let my = 0;
@@ -752,28 +1495,32 @@
       p.angle = Math.atan2(my, mx);
     }
 
-    // Aim gun (right-click or F key) -> intimidates civilians silently
-    p.aiming = !!input.aim || p.aimTimer > 0;
-    if (input.aim) {
-      intimidateCiviliansInSight(state, p, TUNING.aimRange, TUNING.aimHalfAngle);
-    }
+    // Aim gun (right-click or F key) -> intimidates civilians silently (disabled in Hideout)
+    if (!bp.isHideout) {
+      p.aiming = !!input.aim || p.aimTimer > 0;
+      if (input.aim) {
+        intimidateCiviliansInSight(state, p, TUNING.aimRange, TUNING.aimHalfAngle);
+      }
 
-    // Fire gunshot (left-click or G key) -> disables cameras, mild noise
-    if (input.firePressed && p.gunCooldown <= 0) {
-      fireGun(state, p);
+      // Fire gunshot (left-click or G key) -> disables cameras, mild noise
+      if (input.firePressed && p.gunCooldown <= 0) {
+        fireGun(state, p);
+      }
+    } else {
+      p.aiming = false;
     }
 
     // Dash trigger
-    if (input.dashPressed && p.dashCooldown <= 0 && p.stamina >= 18) {
+    if (input.dashPressed && p.dashCooldown <= 0 && (bp.isHideout || p.stamina >= 18)) {
       p.dashTimer = TUNING.dashDuration;
       p.dashCooldown = TUNING.dashCooldown;
-      p.stamina = Math.max(0, p.stamina - 18);
+      if (!bp.isHideout) p.stamina = Math.max(0, p.stamina - 18);
       state.events.push({ type: "dash" });
-      emitNoise(state, p.x, p.y, 115 * p.stats.noiseMult, state.committedCrime);
+      if (!bp.isHideout) emitNoise(state, p.x, p.y, 115 * p.stats.noiseMult, state.committedCrime);
     }
 
-    // Smoke bomb trigger
-    if (input.smokePressed && p.smokes > 0) {
+    // Smoke bomb trigger (disabled in Hideout)
+    if (!bp.isHideout && input.smokePressed && p.smokes > 0) {
       p.smokes -= 1;
       state.smokeClouds.push({
         x: p.x,
@@ -786,11 +1533,12 @@
       addPopup(state, p.x, p.y - 22, "SMOKE!", "#cbd5e1");
     }
 
+    const unlimitedStamina = Boolean(bp.isDebug || bp.isHideout);
     p.sneaking = !!input.sneak && p.dashTimer <= 0;
-    const wantsSprint = !!input.sprint && moving && !p.sneaking && (bp.isDebug || p.stamina > 2);
+    const wantsSprint = !!input.sprint && moving && !p.sneaking && (unlimitedStamina || p.stamina > 2);
     p.sprinting = wantsSprint;
 
-    if (p.sprinting && !bp.isDebug) {
+    if (p.sprinting && !unlimitedStamina) {
       p.stamina = Math.max(0, p.stamina - 32 * dt);
     } else {
       p.stamina = Math.min(p.maxStamina, p.stamina + p.stats.staminaRegen * dt);
@@ -801,13 +1549,15 @@
     else if (p.sprinting) speed *= bp.isDebug ? p.stats.sprintMult * 1.85 : p.stats.sprintMult;
     else if (p.sneaking) speed *= 0.6;
 
-    // Slight slowdown while actively holding E to loot/sell
-    if (p.activeAction) speed *= 0.35;
+    // Slight slowdown while actively holding E to loot/sell (not while standing in auto zones)
+    if (p.activeAction && p.activeAction.kind !== "extract" && p.activeAction.kind !== "leave_hideout") {
+      speed *= 0.35;
+    }
 
     moveEntityWithCollisions(p, mx * speed, my * speed, dt, bp, state.lockedDoors);
 
-    // Footstep noise rings when sprinting (cops ignore them while clean/scoping!)
-    if (p.sprinting && moving) {
+    // Footstep noise rings when sprinting (cops ignore them while clean/scoping or in Hideout)
+    if (!bp.isHideout && p.sprinting && moving) {
       p.stepTimer -= dt;
       if (p.stepTimer <= 0) {
         p.stepTimer = 0.36;
@@ -815,6 +1565,44 @@
       }
     } else {
       p.stepTimer = Math.min(p.stepTimer, 0.1);
+    }
+
+    // Hideout contextual interactions (RV Computer, Leave to Rob zone)
+    if (bp.isHideout) {
+      state.prompt = null;
+      const insideRv = bp.rvInteriorRect && pointInRect(p.x, p.y, bp.rvInteriorRect);
+      const nearComputer =
+        insideRv && bp.computerPoint && dist(p.x, p.y, bp.computerPoint.x, bp.computerPoint.y) <= 64;
+      const inLeaveZone = bp.leaveZone && pointInRect(p.x, p.y, bp.leaveZone);
+
+      if (nearComputer) {
+        state.prompt = { key: "E", text: "Use Hideout Computer (Upgrades & Seed)" };
+        p.activeAction = null;
+        if (input.interactPressed) {
+          state.events.push({ type: "open_computer" });
+        }
+      } else if (inLeaveZone) {
+        const duration = 0.95;
+        if (!p.activeAction || p.activeAction.kind !== "leave_hideout") {
+          p.activeAction = {
+            kind: "leave_hideout",
+            targetId: "leave_hideout",
+            label: "Heading Out...",
+            progress: 0,
+            duration
+          };
+        }
+        p.activeAction.progress += dt / p.activeAction.duration;
+        const rem = Math.max(0, (1 - p.activeAction.progress) * p.activeAction.duration);
+        state.prompt = { key: "GO", text: `Leaving to Rob (${rem.toFixed(1)}s)` };
+        if (p.activeAction.progress >= 1) {
+          p.activeAction = null;
+          state.events.push({ type: "leave_hideout" });
+        }
+      } else {
+        p.activeAction = null;
+      }
+      return;
     }
 
     // Contextual interactions (Loot, Locked Back Door, Fence, Extract)
@@ -847,7 +1635,20 @@
       }
     }
 
-    // Priority: Loot -> Locked Back Door -> Fence -> Extract
+    let bestPanel = null;
+    let bestPanelD = 54;
+    for (const sp of state.securityPanels || []) {
+      if (sp.disabled) continue;
+      if (sp.structureRect && pointInRect(p.x, p.y, sp.structureRect)) continue;
+      const d = dist(p.x, p.y, sp.x, sp.y);
+      if (d < bestPanelD && hasLineOfSight(p.x, p.y, sp.x, sp.y, bp.walls, [], state.lockedDoors)) {
+        bestPanelD = d;
+        bestPanel = sp;
+      }
+    }
+
+    // Priority: Loot -> closer of (Security Panel, Locked Back Door) -> Fence -> Extract
+    const choosePanel = bestPanel && (!bestDoor || bestPanelD <= bestDoorD);
     if (bestLoot) {
       const isCash = bestLoot.def.kind === "cash";
       const full = !isCash && p.bag.length >= p.stats.bagSlots;
@@ -877,9 +1678,14 @@
             state.committedCrime = true;
             addHeat(state, bestLoot.def.heatGain * (p.sneaking ? 0.72 : 1), bestLoot.x, bestLoot.y);
             alertCiviliansOnTheft(state, bestLoot.lotId, bestLoot.x, bestLoot.y);
-            if (bestLoot.def.value >= 680) {
-              emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
-              addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
+            const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
+            if (!isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y)) {
+              if (vaultRoom) {
+                triggerVaultAlarm(state, vaultRoom, bestLoot.x, bestLoot.y);
+              } else if (bestLoot.def.value >= 680) {
+                emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
+                addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
+              }
             }
             addPopup(
               state,
@@ -895,12 +1701,40 @@
           p.activeAction = null;
         }
       }
+    } else if (choosePanel) {
+      const { ITEMS } = window.TF.config;
+      state.prompt = { key: "E", text: "Hold to disable Security Panel" };
+      if (input.interact) {
+        const duration = ITEMS.atm_cash.lootTime / p.stats.lootSpeedMult;
+        if (!p.activeAction || p.activeAction.kind !== "panel" || p.activeAction.targetId !== bestPanel.id) {
+          p.activeAction = {
+            kind: "panel",
+            targetId: bestPanel.id,
+            label: "Disabling Panel...",
+            progress: 0,
+            duration
+          };
+        }
+        p.activeAction.progress += dt / p.activeAction.duration;
+        alertCiviliansOnTheft(state, bestPanel.lotId, p.x, p.y);
+        if (p.activeAction.progress >= 1) {
+          disableSecurityPanel(state, bestPanel);
+          p.activeAction = null;
+        }
+      } else {
+        p.activeAction = null;
+      }
     } else if (bestDoor) {
       const observer = findObserverOfPlayer(state, p);
+      const dcx = bestDoor.x + bestDoor.w / 2;
+      const dcy = bestDoor.y + bestDoor.h / 2;
+      const doorAlarmed = Boolean(bestDoor.isExterior && !isBuildingSecurityDisabled(state, bestDoor.lotId, dcx, dcy));
       state.prompt = {
         key: "E",
         text: observer
           ? `Can't pick unseen! (${observer.kind} has sight!)`
+          : doorAlarmed
+          ? `Hold to pick ${bestDoor.label} (ALARMED!)`
           : `Hold to pick ${bestDoor.label} (stay unseen)`
       };
       if (input.interact) {
@@ -927,8 +1761,12 @@
           alertCiviliansOnTheft(state, bestDoor.lotId, p.x, p.y);
           if (p.activeAction.progress >= 1) {
             bestDoor.locked = false;
-            addPopup(state, bestDoor.x + bestDoor.w / 2, bestDoor.y - 10, "UNLOCKED!", "#34d399");
-            state.events.push({ type: "unlock" });
+            if (doorAlarmed) {
+              triggerDoorAlarm(state, bestDoor, dcx, dcy);
+            } else {
+              addPopup(state, dcx, bestDoor.y - 10, "UNLOCKED!", "#34d399");
+              state.events.push({ type: "unlock" });
+            }
             p.activeAction = null;
           }
         }
@@ -969,21 +1807,23 @@
     } else if (inExtract) {
       const heatPenaltyTime = state.heatLevel * 0.45;
       const duration = TUNING.baseExtractTime + heatPenaltyTime;
-      state.prompt = {
-        key: "E",
-        text: state.heatLevel > 0 ? `Hold to Extract (${duration.toFixed(1)}s · HOT!)` : "Hold to Extract to Hideout"
-      };
-      if (input.interact) {
-        if (!p.activeAction || p.activeAction.kind !== "extract") {
-          p.activeAction = { kind: "extract", targetId: "extract", label: "Extracting...", progress: 0, duration };
-        }
-        p.activeAction.progress += dt / p.activeAction.duration;
-        if (p.activeAction.progress >= 1) {
-          finishExtraction(state, p);
-          return;
-        }
+      if (!p.activeAction || p.activeAction.kind !== "extract") {
+        p.activeAction = { kind: "extract", targetId: "extract", label: "Extracting...", progress: 0, duration };
       } else {
-        p.activeAction = null;
+        p.activeAction.duration = duration;
+      }
+      p.activeAction.progress += dt / p.activeAction.duration;
+      const rem = Math.max(0, (1 - p.activeAction.progress) * p.activeAction.duration);
+      state.prompt = {
+        key: "GO",
+        text:
+          state.heatLevel > 0
+            ? `Extracting (${rem.toFixed(1)}s · HOT!)`
+            : `Extracting to Hideout (${rem.toFixed(1)}s)`
+      };
+      if (p.activeAction.progress >= 1) {
+        finishExtraction(state, p);
+        return;
       }
     } else {
       p.activeAction = null;
@@ -1016,12 +1856,13 @@
     state.events.push({ type: "extract" });
   }
 
-  function finishBusted(state, p) {
+  function finishBusted(state, p, cause = "captured") {
     const totals = calcBagTotals(p, state.blueprint);
     const lost = p.fencedCash + totals.cash + totals.hotRaw;
     state.mode = "busted";
     state.result = {
       status: "busted",
+      cause,
       seed: state.blueprint.seed,
       fencedCash: p.fencedCash,
       cleanCash: totals.cash,
@@ -1055,14 +1896,21 @@
             const activeCrime =
               state.committedCrime ||
               p.aiming ||
-              (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick"));
+              (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel"));
             if (!activeCrime) continue; // cameras only trigger once you're doing/have done a crime!
             state.spottedThisTick = true;
             if (cam.alertTimer <= 0) {
               cam.alertTimer = 2.6;
               addHeat(state, 16, cam.x, cam.y);
               emitNoise(state, p.x, p.y, 340, true);
-              addPopup(state, cam.x, cam.y - 16, "CAMERA!", "#fb923c");
+              const vaultRoom = findVaultRoomAt(bp, p.x, p.y) || findVaultRoomAt(bp, cam.x, cam.y);
+              if (vaultRoom && state.alarmedVaultRooms) {
+                state.alarmedVaultRooms.add(vaultRoom.id);
+                dispatchNearestCop(state, p.x, p.y, 385, 18.0);
+                addPopup(state, cam.x, cam.y - 16, "VAULT CAMERA!", "#ef4444");
+              } else {
+                addPopup(state, cam.x, cam.y - 16, "CAMERA!", "#fb923c");
+              }
               state.events.push({ type: "alert" });
             }
           }
@@ -1112,6 +1960,7 @@
           civ.callCooldown = 6.0;
           addHeat(state, 24, civ.x, civ.y);
           emitNoise(state, civ.x, civ.y, 380, true);
+          dispatchNearestCop(state, civ.x, civ.y, 425, 18.0);
           addPopup(state, civ.x, civ.y - 24, "COPS CALLED!", "#f87171");
           if (dist(civ.x, civ.y, p.x, p.y) > 350) {
             addPopup(state, p.x, p.y - 30, "WITNESS CALLED COPS!", "#f87171");
@@ -1128,6 +1977,97 @@
     const candidates = neighbors.filter((n) => n !== cop.prevNode);
     const list = candidates.length ? candidates : neighbors;
     return list[Math.floor(Math.random() * list.length)];
+  }
+
+  function findBlockingLockedDoorForCop(state, cop, targetX, targetY) {
+    if (!state.lockedDoors || !state.lockedDoors.length) return null;
+    const dx = targetX - cop.x;
+    const dy = targetY - cop.y;
+    const dToTarget = Math.hypot(dx, dy);
+    if (dToTarget < 1) return null;
+    const ndx = dx / dToTarget;
+    const ndy = dy / dToTarget;
+    let bestDoor = null;
+    let bestD = Infinity;
+    for (let i = 0; i < state.lockedDoors.length; i++) {
+      const door = state.lockedDoors[i];
+      if (!door.locked || !isLockedDoorBreachable(state, door)) continue;
+      const closestX = clamp(cop.x, door.x, door.x + door.w);
+      const closestY = clamp(cop.y, door.y, door.y + door.h);
+      const dEdge = dist(cop.x, cop.y, closestX, closestY);
+      if (dEdge > cop.radius + 18) continue;
+      const padRect = { x: door.x - 6, y: door.y - 6, w: door.w + 12, h: door.h + 12 };
+      const inPath = rayRectIntersect(cop.x, cop.y, ndx, ndy, dToTarget, padRect) !== null;
+      const touching = dEdge <= cop.radius + 6;
+      if ((inPath || touching) && dEdge < bestD) {
+        bestD = dEdge;
+        bestDoor = door;
+      }
+    }
+    return bestDoor;
+  }
+
+  function copFireGun(state, cop, p, angToP) {
+    const { TUNING } = window.TF.config;
+    const bp = state.blueprint;
+    cop.fireCooldown = state.heatLevel >= 4 ? TUNING.copFireCooldown * 0.82 : TUNING.copFireCooldown;
+    cop.muzzleTimer = 0.18;
+
+    const spread = TUNING.copAimSpread * (p.dashTimer > 0 ? 1.8 : 1);
+    const shotAngle = angToP + (Math.random() * 2 - 1) * spread;
+    const sdx = Math.cos(shotAngle);
+    const sdy = Math.sin(shotAngle);
+    let endDist = TUNING.copGunRange;
+
+    for (let i = 0; i < bp.walls.length; i++) {
+      const w = bp.walls[i];
+      if (w.kind === "counter" || w.kind === "water") continue;
+      const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
+      if (t !== null && t < endDist) endDist = t;
+    }
+    for (let i = 0; i < state.lockedDoors.length; i++) {
+      if (!state.lockedDoors[i].locked) continue;
+      const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, state.lockedDoors[i]);
+      if (t !== null && t < endDist) endDist = t;
+    }
+
+    let hitPlayer = false;
+    const hitT = rayCircleIntersect(cop.x, cop.y, sdx, sdy, endDist, p.x, p.y, p.radius + 2);
+    if (hitT !== null && hitT < endDist) {
+      endDist = hitT;
+      hitPlayer = true;
+      p.hp = Math.max(0, p.hp - TUNING.copBulletDamage);
+      p.hitFlashTimer = 0.24;
+      addPopup(state, p.x, p.y - 24, `-${TUNING.copBulletDamage} HP`, "#ef4444");
+      state.events.push({ type: "player_hit" });
+    }
+
+    state.tracers.push({
+      x1: cop.x + sdx * (cop.radius + 8),
+      y1: cop.y + sdy * (cop.radius + 8),
+      x2: cop.x + sdx * endDist,
+      y2: cop.y + sdy * endDist,
+      hit: hitPlayer,
+      hitKind: hitPlayer ? "player" : "cop_shot",
+      life: 0.16,
+      maxLife: 0.16
+    });
+    state.events.push({ type: "cop_gunshot" });
+
+    if (p.hp <= 0) {
+      finishBusted(state, p, "shot");
+      return true;
+    }
+    return false;
+  }
+
+  function getCopSpeed(state, copState) {
+    const { TUNING } = window.TF.config;
+    const hl = state.heatLevel || 0;
+    if (copState === "patrol") return TUNING.copPatrolSpeed + hl * TUNING.copPatrolHeatSpeed;
+    if (copState === "investigate") return TUNING.copInvestigateSpeed + hl * TUNING.copInvestigateHeatSpeed;
+    if (copState === "chase") return TUNING.copChaseSpeed + hl * TUNING.copChaseHeatSpeed;
+    return 0;
   }
 
   function updateCops(state, dt) {
@@ -1149,13 +2089,16 @@
       const farNode = [...swNodes]
         .sort((a, b) => dist(b.x, b.y, p.x, p.y) - dist(a.x, a.y, p.x, p.y))[0];
       const newCop = spawnCop(state, `cop_${state.nextCopId++}`, farNode.id, true);
-      newCop.lastSeenX = p.x;
-      newCop.lastSeenY = p.y;
+      setCopInvestigate(state, newCop, p.x, p.y, 18.0, true);
       state.cops.push(newCop);
       addPopup(state, newCop.x, newCop.y - 18, "BACKUP!", "#60a5fa");
     }
 
     for (const cop of state.cops) {
+      if (cop.dead) continue;
+      cop.fireCooldown = Math.max(0, cop.fireCooldown - dt);
+      cop.muzzleTimer = Math.max(0, cop.muzzleTimer - dt);
+      cop.pathTimer = Math.max(0, cop.pathTimer - dt);
       cop.sirenPhase += dt * (cop.state === "chase" ? 10 : 3);
       const dToP = dist(cop.x, cop.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
@@ -1167,7 +2110,7 @@
       // Doing a visible crime in front of a cop flags you immediately; otherwise clean players can walk right past!
       const caughtRedHanded =
         seesPlayer &&
-        (p.aiming || (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick")));
+        (p.aiming || (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel")));
       if (caughtRedHanded) {
         state.committedCrime = true;
       }
@@ -1182,17 +2125,19 @@
         cop.lastSeenX = p.x;
         cop.lastSeenY = p.y;
 
-        if (cop.suspicion >= 0.99 || state.heatLevel >= 2) {
+        if (cop.suspicion >= 0.99 || state.heatLevel >= 2 || cop.state === "investigate" || cop.state === "search") {
           if (cop.state !== "chase") {
             cop.state = "chase";
+            cop.suspicion = 1;
+            cop.path = null;
+            cop.pathTimer = 0;
             addHeat(state, state.heatLevel === 0 ? 18 : 10, cop.x, cop.y);
             state.events.push({ type: "alert" });
             addPopup(state, cop.x, cop.y - 20, "STOP!", "#f87171");
           }
           cop.searchTimer = 4.5;
         } else if (cop.suspicion > 0.35 && cop.state === "patrol") {
-          cop.state = "investigate";
-          cop.searchTimer = 3.5;
+          setCopInvestigate(state, cop, p.x, p.y, 6.0, false);
         }
       } else {
         cop.suspicion = Math.max(0, cop.suspicion - dt * 0.45);
@@ -1201,7 +2146,7 @@
       // Movement target & speed by AI state
       let targetX = cop.x;
       let targetY = cop.y;
-      let speed = 96;
+      let speed = getCopSpeed(state, "patrol");
 
       if (cop.state === "patrol") {
         const swNodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
@@ -1216,40 +2161,154 @@
             cop.targetNode = next;
           }
         }
-        speed = 96 + state.heatLevel * 6;
+        speed = getCopSpeed(state, "patrol");
       } else if (cop.state === "investigate") {
         targetX = cop.lastSeenX;
         targetY = cop.lastSeenY;
-        speed = 132 + state.heatLevel * 8;
-        if (dist(cop.x, cop.y, targetX, targetY) < 22) {
+        speed = getCopSpeed(state, "investigate");
+        cop.searchTimer -= dt;
+        if (dist(cop.x, cop.y, targetX, targetY) < 28 || cop.searchTimer <= 0) {
           cop.state = "search";
-          cop.searchTimer = 3.2;
+          cop.searchTimer = TUNING.copSearchDuration;
+          cop.path = null;
         }
       } else if (cop.state === "chase") {
         targetX = canSee ? p.x : cop.lastSeenX;
         targetY = canSee ? p.y : cop.lastSeenY;
-        speed = 158 + state.heatLevel * 9;
+        speed = getCopSpeed(state, "chase");
         if (!canSee) {
           cop.searchTimer -= dt;
           if (dist(cop.x, cop.y, cop.lastSeenX, cop.lastSeenY) < 24 || cop.searchTimer <= 0) {
             cop.state = "search";
-            cop.searchTimer = 3.6;
+            cop.searchTimer = TUNING.copSearchDuration;
+            cop.path = null;
           }
         }
       } else if (cop.state === "search") {
         cop.searchTimer -= dt;
-        cop.angle += dt * 1.9;
+        cop.angle += dt * (Math.PI * 2);
         speed = 0;
+        cop.path = null;
         if (cop.searchTimer <= 0) {
           cop.state = "patrol";
+          cop.openedFire = false;
           cop.targetNode = nearestSidewalkNode(bp, cop.x, cop.y);
           cop.prevNode = -1;
+          cop.pathTimer = 0;
         }
       }
 
+      if (cop.state === "patrol") {
+        cop.openedFire = false;
+      }
+
+      const allowVaultBreach =
+        (cop.state === "investigate" || cop.state === "chase") &&
+        Boolean(state.alarmedVaultRooms && state.alarmedVaultRooms.size > 0);
+
+      // Compute path-steered waypoint so cops enter/exit via unlocked entrances instead of pushing into walls
+      let moveX = targetX;
+      let moveY = targetY;
+      if (speed > 0 && state.nav) {
+        if (hasClearWalkLine(state, cop.x, cop.y, targetX, targetY)) {
+          cop.path = null;
+        } else {
+          const needReplan =
+            !cop.path ||
+            cop.pathIndex >= cop.path.length ||
+            cop.pathTimer <= 0 ||
+            dist(targetX, targetY, cop.pathGoalX, cop.pathGoalY) > 36;
+          if (needReplan) {
+            let path = findPathOnNav(state, cop.x, cop.y, targetX, targetY, allowVaultBreach);
+            if (!path && cop.state === "investigate") {
+              const entrance = findNearestUnlockedEntrance(state, targetX, targetY, cop.x, cop.y);
+              if (entrance) {
+                path = findPathOnNav(state, cop.x, cop.y, entrance.x, entrance.y, false);
+                if (path) {
+                  cop.lastSeenX = entrance.x;
+                  cop.lastSeenY = entrance.y;
+                }
+              }
+            }
+            cop.path = path;
+            cop.pathIndex = 0;
+            cop.pathGoalX = targetX;
+            cop.pathGoalY = targetY;
+            cop.pathTimer = cop.state === "chase" ? 0.35 : 0.85;
+          }
+          if (cop.path && cop.path.length > 0) {
+            while (
+              cop.pathIndex < cop.path.length - 1 &&
+              dist(cop.x, cop.y, cop.path[cop.pathIndex].x, cop.path[cop.pathIndex].y) < 18
+            ) {
+              cop.pathIndex++;
+            }
+            if (dist(cop.x, cop.y, cop.path[cop.pathIndex].x, cop.path[cop.pathIndex].y) < 18 && cop.pathIndex < cop.path.length) {
+              cop.pathIndex++;
+            }
+            if (cop.pathIndex < cop.path.length) {
+              moveX = cop.path[cop.pathIndex].x;
+              moveY = cop.path[cop.pathIndex].y;
+            }
+          }
+        }
+      }
+
+      // Responding/chasing cops ONLY breach locked doors belonging to an alarmed vault room
+      const blockingDoor = allowVaultBreach
+        ? findBlockingLockedDoorForCop(state, cop, moveX, moveY)
+        : null;
+      if (blockingDoor) {
+        if (cop.breachDoorId !== blockingDoor.id) {
+          cop.breachDoorId = blockingDoor.id;
+          cop.breachProgress = 0;
+        }
+        const dcx = blockingDoor.x + blockingDoor.w / 2;
+        const dcy = blockingDoor.y + blockingDoor.h / 2;
+        const doorAng = Math.atan2(dcy - cop.y, dcx - cop.x);
+        cop.angle += angleDiff(cop.angle, doorAng) * clamp(dt * 12, 0, 1);
+        speed = 0;
+        cop.stuckTimer = 0;
+        cop.breachProgress += dt / TUNING.copDoorOpenTime;
+        if (cop.breachProgress >= 1) {
+          blockingDoor.locked = false;
+          cop.breachDoorId = null;
+          cop.breachProgress = 0;
+          cop.pathTimer = 0;
+          addPopup(state, dcx, dcy - 12, "DOOR BREACHED!", "#60a5fa");
+          state.events.push({ type: "unlock" });
+        }
+      } else {
+        cop.breachDoorId = null;
+        cop.breachProgress = 0;
+      }
+
+      // Cops open fire at Heat 3+ when chasing with line of sight
+      const canShootPlayer =
+        state.heatLevel >= 3 &&
+        cop.state === "chase" &&
+        canSee &&
+        dToP <= TUNING.copGunRange &&
+        !cop.breachDoorId;
+      if (canShootPlayer) {
+        cop.aiming = true;
+        cop.angle += angleDiff(cop.angle, angToP) * clamp(dt * 14, 0, 1);
+        if (!cop.openedFire) {
+          cop.openedFire = true;
+          addPopup(state, cop.x, cop.y - 22, "OPEN FIRE!", "#ef4444");
+        }
+        cop.aimWindup += dt;
+        if (cop.aimWindup >= TUNING.copAimWindup && cop.fireCooldown <= 0) {
+          if (copFireGun(state, cop, p, angToP)) return;
+        }
+      } else {
+        cop.aiming = cop.muzzleTimer > 0;
+        cop.aimWindup = Math.max(0, cop.aimWindup - dt * 1.5);
+      }
+
       if (speed > 0) {
-        const dx = targetX - cop.x;
-        const dy = targetY - cop.y;
+        const dx = moveX - cop.x;
+        const dy = moveY - cop.y;
         const d = Math.hypot(dx, dy);
         if (d > 2) {
           const scanOffset = cop.state === "patrol" ? Math.sin(cop.scanPhase) * cop.scanAmp : 0;
@@ -1259,12 +2318,13 @@
         }
       }
 
-      // Simple unstuck nudge if a wall corner catches an investigating/chasing cop
+      // Simple unstuck nudge + replan if a wall corner catches a cop
       const moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
       if (speed > 0 && moved < speed * dt * 0.18) {
         cop.stuckTimer += dt;
         if (cop.stuckTimer > 0.65) {
           cop.stuckTimer = 0;
+          cop.pathTimer = 0;
           if (cop.state === "patrol") {
             cop.targetNode = pickNextPatrolNode(state, cop);
           } else {
@@ -1311,35 +2371,37 @@
     if (state.mode !== "playing") return;
 
     updateRoomVisibility(state, p, stepDt);
-    updateCameras(state, stepDt);
-    updateCivilians(state, stepDt);
-    updateCops(state, stepDt);
-    if (state.mode !== "playing") return;
+    if (!state.blueprint.isHideout) {
+      updateCameras(state, stepDt);
+      updateCivilians(state, stepDt);
+      updateCops(state, stepDt);
+      if (state.mode !== "playing") return;
 
-    // Heat decay when completely unseen (never decays below permanent heat stars)
-    const minHeat = minHeatForStars(state.permanentHeatStars);
-    if (state.heat > minHeat) {
-      if (state.spottedThisTick) {
-        state.evadeTimer = 0;
-      } else {
-        state.evadeTimer += stepDt;
-        if (state.evadeTimer >= TUNING.evadeCooldown) {
-          const prevLevel = state.heatLevel;
-          state.heat = Math.max(minHeat, state.heat - 7 * stepDt);
-          state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
-          if (state.heatLevel < prevLevel && state.heatLevel === (state.permanentHeatStars || 0)) {
-            if (state.heatLevel === 0) {
-              addPopup(state, p.x, p.y - 26, "HEAT CLEARED!", "#34d399");
-            } else {
-              addPopup(state, p.x, p.y - 26, "HEAT COOLED!", "#fb923c");
+      // Heat decay when completely unseen (never decays below permanent heat stars)
+      const minHeat = minHeatForStars(state.permanentHeatStars);
+      if (state.heat > minHeat) {
+        if (state.spottedThisTick) {
+          state.evadeTimer = 0;
+        } else {
+          state.evadeTimer += stepDt;
+          if (state.evadeTimer >= TUNING.evadeCooldown) {
+            const prevLevel = state.heatLevel;
+            state.heat = Math.max(minHeat, state.heat - 7 * stepDt);
+            state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
+            if (state.heatLevel < prevLevel && state.heatLevel === (state.permanentHeatStars || 0)) {
+              if (state.heatLevel === 0) {
+                addPopup(state, p.x, p.y - 26, "HEAT CLEARED!", "#34d399");
+              } else {
+                addPopup(state, p.x, p.y - 26, "HEAT COOLED!", "#fb923c");
+              }
             }
           }
         }
+      } else {
+        state.heat = minHeat;
+        state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
+        state.evadeTimer = 0;
       }
-    } else {
-      state.heat = minHeat;
-      state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
-      state.evadeTimer = 0;
     }
 
     // Update ephemeral FX
@@ -1372,6 +2434,12 @@
     computePlayerStats,
     heatLevelFromValue,
     minHeatForStars,
-    heatLabel
+    heatLabel,
+    isLockedDoorBreachable,
+    isBuildingSecurityDisabled,
+    findPathOnNav,
+    findVaultRoomAt,
+    resolveAlertTarget,
+    getCopSpeed
   };
 })();
