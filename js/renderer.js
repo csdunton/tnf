@@ -467,6 +467,144 @@
       ctx.restore();
     }
 
+    function drawSidewalkSlabs(x, y, w, h, view) {
+      const isPerimeter = w >= 200 && h >= 200;
+
+      // Dark mortar bed underneath all individual tiles
+      ctx.fillStyle = "#141416";
+      ctx.fillRect(x, y, w, h);
+
+      const shades = ["#2b2b2e", "#2e2e31", "#28282b", "#303033", "#2c2c2f"];
+      const gap = 1.5;
+
+      function drawFlatTile(tx, ty, tw, th, row, col) {
+        if (tw <= 1 || th <= 1) return;
+        const hash = ((row * 73 + col * 137) ^ (row * 19)) & 255;
+        const base = shades[hash % shades.length];
+        const rx = tx + gap * 0.5;
+        const ry = ty + gap * 0.5;
+        const rw = tw - gap;
+        const rh = th - gap;
+
+        ctx.fillStyle = base;
+        ctx.fillRect(rx, ry, rw, rh);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+        ctx.fillRect(rx, ry, rw, 1);
+        ctx.fillRect(rx, ry, 1, rh);
+
+        ctx.fillStyle = (hash & 1) ? "rgba(255,255,255,0.025)" : "rgba(0,0,0,0.14)";
+        ctx.fillRect(rx + 4 + (hash % Math.max(1, Math.floor(rw - 8))), ry + 4 + ((hash >> 2) % Math.max(1, Math.floor(rh - 8))), 1.5, 1.5);
+        ctx.fillRect(rx + 3 + ((hash >> 3) % Math.max(1, Math.floor(rw - 7))), ry + 3 + ((hash >> 1) % Math.max(1, Math.floor(rh - 7))), 1.5, 1.5);
+      }
+
+      if (isPerimeter) {
+        const curbW = 6;
+        const innerCurbW = 6;
+        const bandW = 40 - curbW - innerCurbW;
+
+        const mx = x + curbW + bandW;
+        const my = y + curbW + bandW;
+        const mw = w - (curbW + bandW) * 2;
+        const mh = h - (curbW + bandW) * 2;
+        ctx.fillStyle = "#3f3f44";
+        ctx.fillRect(mx, my, mw, mh);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(mx + 0.5, my + 0.5, mw - 1, mh - 1);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(mx + innerCurbW - 0.5, my + innerCurbW - 0.5, mw - innerCurbW * 2 + 1, mh - innerCurbW * 2 + 1);
+
+        const tx0 = x + curbW;
+        const ty0 = y + curbW;
+        const spanW = w - curbW * 2;
+        const spanH = h - curbW * 2;
+        const nCols = Math.max(1, Math.round(spanW / bandW));
+        const nRows = Math.max(1, Math.round(spanH / bandW));
+        const cw = spanW / nCols;
+        const rh = spanH / nRows;
+
+        const cStart = view ? Math.max(0, Math.floor((view.left - tx0) / cw)) : 0;
+        const cEnd = view ? Math.min(nCols - 1, Math.ceil((view.right - tx0) / cw)) : nCols - 1;
+        const drawTopRow = !view || (ty0 + bandW >= view.top && ty0 <= view.bottom);
+        const botY = ty0 + spanH - bandW;
+        const drawBotRow = !view || (botY + bandW >= view.top && botY <= view.bottom);
+        if (drawTopRow || drawBotRow) {
+          for (let c = cStart; c <= cEnd; c++) {
+            if (drawTopRow) drawFlatTile(tx0 + c * cw, ty0, cw, bandW, 0, c);
+            if (drawBotRow) drawFlatTile(tx0 + c * cw, botY, cw, bandW, nRows - 1, c);
+          }
+        }
+
+        const rStart = view ? Math.max(1, Math.floor((view.top - ty0) / rh)) : 1;
+        const rEnd = view ? Math.min(nRows - 2, Math.ceil((view.bottom - ty0) / rh)) : nRows - 2;
+        const drawLeftCol = !view || (tx0 + bandW >= view.left && tx0 <= view.right);
+        const rightX = tx0 + spanW - bandW;
+        const drawRightCol = !view || (rightX + bandW >= view.left && rightX <= view.right);
+        if (drawLeftCol || drawRightCol) {
+          for (let r = rStart; r <= rEnd; r++) {
+            if (drawLeftCol) drawFlatTile(tx0, ty0 + r * rh, bandW, rh, r, 0);
+            if (drawRightCol) drawFlatTile(rightX, ty0 + r * rh, bandW, rh, r, nCols - 1);
+          }
+        }
+
+        ctx.strokeStyle = "#3f3f44";
+        ctx.lineWidth = curbW;
+        ctx.strokeRect(x + curbW / 2, y + curbW / 2, w - curbW, h - curbW);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + curbW - 0.5, y + curbW - 0.5, w - curbW * 2 + 1, h - curbW * 2 + 1);
+      } else {
+        const mulchW = 4;
+        ctx.fillStyle = "#3f2e21";
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = "rgba(92, 66, 46, 0.55)";
+        for (let mx = x + 3; mx < x + w - 2; mx += 7) {
+          ctx.fillRect(mx, y + 1, 2, 1.5);
+          ctx.fillRect(mx + 2, y + h - 2.5, 2, 1.5);
+        }
+        for (let my = y + 3; my < y + h - 2; my += 7) {
+          ctx.fillRect(x + 1, my, 1.5, 2);
+          ctx.fillRect(x + w - 2.5, my + 2, 1.5, 2);
+        }
+
+        const ix = x + mulchW;
+        const iy = y + mulchW;
+        const iw = Math.max(0, w - mulchW * 2);
+        const ih = Math.max(0, h - mulchW * 2);
+        ctx.fillStyle = "#1a1a1d";
+        ctx.fillRect(ix, iy, iw, ih);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ix, iy, iw, ih);
+        ctx.clip();
+
+        const brickShades = ["#36363a", "#3a3a3e", "#333337", "#3d3d42", "#38383c"];
+        const brickW = 24;
+        const brickH = 12;
+        const rows = Math.ceil(ih / brickH);
+        const cols = Math.ceil(iw / brickW) + 1;
+        for (let row = 0; row < rows; row++) {
+          const offsetX = (row % 2 === 1) ? -brickW / 2 : 0;
+          for (let col = 0; col < cols; col++) {
+            const bx = ix + col * brickW + offsetX;
+            const by = iy + row * brickH;
+            const hash = ((row * 73 + col * 137) ^ (row * 19)) & 255;
+            ctx.fillStyle = brickShades[hash % brickShades.length];
+            ctx.fillRect(bx + 0.75, by + 0.75, brickW - 1.5, brickH - 1.5);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.03)";
+            ctx.fillRect(bx + 0.75, by + 0.75, brickW - 1.5, 1);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
     function drawExteriorZones(bp, time, view) {
       for (const z of bp.zones) {
         if (z.kind === "floor" || z.kind === "extra_room" || z.kind === "vault") continue;
@@ -474,103 +612,17 @@
           continue;
         }
         if (z.kind === "perimeter_sidewalk") {
-          ctx.fillStyle = sidewalkPattern || "#19202a";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
+          drawSidewalkSlabs(z.x, z.y, z.w, z.h, view);
           // Subtle inner wall shadow strip around the outer wall perimeter
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.42)";
-          ctx.lineWidth = 6;
-          ctx.strokeRect(z.x + 3, z.y + 3, z.w - 6, z.h - 6);
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.32)";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
         } else if (z.kind === "road") {
           ctx.fillStyle = "#06080d";
           ctx.fillRect(z.x, z.y, z.w, z.h);
           drawRoadMarkings(bp);
-
-          // Outer sidewalk curb framing the road rectangle
-          ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
-          ctx.fillRect(z.x, z.y, z.w, 3);
-          ctx.fillRect(z.x, z.y, 3, z.h);
-
-          ctx.strokeStyle = "rgba(5, 8, 14, 0.72)";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(z.x - 1, z.y - 1, z.w + 2, z.h + 2);
-
-          ctx.strokeStyle = "rgba(203, 213, 225, 0.09)";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(z.x - 3.5, z.y - 3.5, z.w + 7, z.h + 7);
-
-          // Subtle 32px curb expansion ticks extending outward onto the perimeter sidewalk
-          ctx.fillStyle = "rgba(5, 8, 14, 0.55)";
-          const xStart = view ? z.x + Math.max(1, Math.floor((view.left - z.x) / 32)) * 32 : z.x + 32;
-          const xEnd = view ? Math.min(z.x + z.w, view.right + 32) : z.x + z.w;
-          for (let cx = xStart; cx < xEnd; cx += 32) {
-            ctx.fillRect(cx, z.y - 6, 1, 6);
-            ctx.fillRect(cx, z.y + z.h, 1, 6);
-          }
-          const yStart = view ? z.y + Math.max(1, Math.floor((view.top - z.y) / 32)) * 32 : z.y + 32;
-          const yEnd = view ? Math.min(z.y + z.h, view.bottom + 32) : z.y + z.h;
-          for (let cy = yStart; cy < yEnd; cy += 32) {
-            ctx.fillRect(z.x - 6, cy, 6, 1);
-            ctx.fillRect(z.x + z.w, cy, 6, 1);
-          }
-        } else if (z.kind === "sidewalk") {
-          const isFullBlock = z.w >= 200 && z.h >= 200;
-          if (isFullBlock) {
-            // Soft outer curb drop shadow onto asphalt road
-            ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
-            ctx.fillRect(z.x + 3, z.y + 3, z.w, z.h);
-          }
-
-          ctx.fillStyle = sidewalkPattern || "#19202a";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
-
-          // Beveled curb perimeter: dark outer gutter + raised concrete curb lip
-          ctx.strokeStyle = "rgba(5, 8, 14, 0.72)";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(z.x + 1, z.y + 1, z.w - 2, z.h - 2);
-
-          ctx.strokeStyle = "rgba(203, 213, 225, 0.09)";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(z.x + 3.5, z.y + 3.5, z.w - 7, z.h - 7);
-
-          if (isFullBlock) {
-            // Subtle curb expansion seam ticks every 32px
-            ctx.fillStyle = "rgba(5, 8, 14, 0.55)";
-            for (let cx = z.x + 32; cx < z.x + z.w; cx += 32) {
-              ctx.fillRect(cx, z.y, 1, 6);
-              ctx.fillRect(cx, z.y + z.h - 6, 1, 6);
-            }
-            for (let cy = z.y + 32; cy < z.y + z.h; cy += 32) {
-              ctx.fillRect(z.x, cy, 6, 1);
-              ctx.fillRect(z.x + z.w - 6, cy, 6, 1);
-            }
-          }
-        } else if (z.kind === "walkway") {
-          // Warm paved stone promenade replacing the road between twin wings
-          ctx.fillStyle = "#232b38";
-          ctx.fillRect(z.x, z.y, z.w, z.h);
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.045)";
-          ctx.lineWidth = 1;
-          for (let px = z.x + 28; px < z.x + z.w; px += 28) {
-            ctx.beginPath();
-            ctx.moveTo(px, z.y);
-            ctx.lineTo(px, z.y + z.h);
-            ctx.stroke();
-          }
-          for (let py = z.y + 28; py < z.y + z.h; py += 28) {
-            ctx.beginPath();
-            ctx.moveTo(z.x, py);
-            ctx.lineTo(z.x + z.w, py);
-            ctx.stroke();
-          }
-          // Subtle amber curb trim stripes on the road-facing sides
-          ctx.fillStyle = "rgba(245, 185, 66, 0.20)";
-          if (z.orientation === "h") {
-            ctx.fillRect(z.x, z.y + 2, 6, z.h - 4);
-            ctx.fillRect(z.x + z.w - 6, z.y + 2, 6, z.h - 4);
-          } else {
-            ctx.fillRect(z.x + 2, z.y, z.w - 4, 6);
-            ctx.fillRect(z.x + 2, z.y + z.h - 6, z.w - 4, 6);
-          }
+        } else if (z.kind === "sidewalk" || z.kind === "walkway") {
+          drawSidewalkSlabs(z.x, z.y, z.w, z.h, view);
         } else if (z.kind === "alley") {
           ctx.fillStyle = "#05070b";
           ctx.fillRect(z.x, z.y, z.w, z.h);
@@ -1243,7 +1295,6 @@
 
     function drawWalls(bp, view, pass) {
       const wantInterior = pass === "interior";
-      const wantStructural = pass === "structural";
       const matchesPass = (w) => {
         if (!pass) return true;
         const isInteriorItem =
@@ -1260,6 +1311,73 @@
           if (!matchesPass(w)) continue;
           if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
           ctx.fillRect(w.x + 5, w.y + 7, w.w, w.h);
+        }
+
+        // Two-pass continuous building walls (structural pass)
+        // 1) Merge all solid wall base fills seamlessly
+        ctx.fillStyle = "#4b5568";
+        for (const w of bp.walls) {
+          if (w.kind !== "building") continue;
+          if (!matchesPass(w)) continue;
+          if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
+          ctx.fillRect(w.x, w.y, w.w, w.h);
+        }
+        // 2) Add top bevel highlight only on horizontal runs, trimmed away from vertical wall caps
+        ctx.fillStyle = "#64748b";
+        for (const w of bp.walls) {
+          if (w.kind !== "building" || w.w < w.h) continue;
+          if (!matchesPass(w)) continue;
+          if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
+          let hx = w.x;
+          let hw = w.w;
+          for (const vw of bp.walls) {
+            if (vw.kind !== "building" || vw.w >= vw.h) continue;
+            if (Math.abs((vw.y + vw.h) - w.y) <= 1) {
+              if (vw.x <= hx + 1 && vw.x + vw.w > hx) {
+                const cut = (vw.x + vw.w) - hx;
+                hx += cut;
+                hw -= cut;
+              } else if (vw.x < hx + hw && vw.x + vw.w >= hx + hw - 1) {
+                hw = vw.x - hx;
+              }
+            }
+          }
+          if (hw > 0) ctx.fillRect(hx, w.y, hw, Math.min(4, w.h));
+        }
+
+        // Two-pass continuous hedges/bushes (extend inner fill across touching L-hedge joints)
+        const isTreeTrunkBox = (w) => {
+          if (w.kind !== "hedge" || Math.abs(w.w - w.h) > 4 || w.w > 46) return false;
+          const wx = w.x + w.w / 2;
+          const wy = w.y + w.h / 2;
+          for (const pr of bp.props) {
+            if (pr.kind === "tree" && Math.hypot(pr.x - wx, pr.y - wy) <= pr.r * 0.5) {
+              return true;
+            }
+          }
+          return false;
+        };
+        const hedges = bp.walls.filter((w) => w.kind === "hedge" && !isTreeTrunkBox(w));
+        ctx.fillStyle = "#2d704e";
+        for (const w of hedges) {
+          if (!matchesPass(w)) continue;
+          if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
+          ctx.fillRect(w.x, w.y, w.w, w.h);
+        }
+        ctx.fillStyle = "#1c4d35";
+        for (const w of hedges) {
+          if (!matchesPass(w)) continue;
+          if (view && !rectInView(w.x, w.y, w.w + 8, w.h + 10, view)) continue;
+          if (w.w <= 4 || w.h <= 4) continue;
+          let padL = 2, padR = 2, padT = 2, padB = 2;
+          for (const o of hedges) {
+            if (o === w) continue;
+            if (Math.abs((o.y + o.h) - w.y) <= 1 && o.x < w.x + w.w && o.x + o.w > w.x) padT = 0;
+            if (Math.abs((w.y + w.h) - o.y) <= 1 && o.x < w.x + w.w && o.x + o.w > w.x) padB = 0;
+            if (Math.abs((o.x + o.w) - w.x) <= 1 && o.y < w.y + w.h && o.y + o.h > w.y) padL = 0;
+            if (Math.abs((w.x + w.w) - o.x) <= 1 && o.y < w.y + w.h && o.y + o.h > w.y) padR = 0;
+          }
+          ctx.fillRect(w.x + padL, w.y + padT, w.w - padL - padR, w.h - padT - padB);
         }
       }
 
@@ -1289,10 +1407,7 @@
             }
           }
         } else if (w.kind === "building") {
-          ctx.fillStyle = "#4b5568";
-          ctx.fillRect(w.x, w.y, w.w, w.h);
-          ctx.fillStyle = "#64748b";
-          ctx.fillRect(w.x, w.y, w.w, Math.min(4, w.h));
+          continue; // Rendered seamlessly in the two-pass block above
         } else if (w.kind === "window") {
           const isH = w.orientation !== "v";
           // Dark steel frame & outer stone sill
@@ -1336,11 +1451,7 @@
           ctx.lineWidth = 1;
           ctx.strokeRect(w.x, w.y, w.w, w.h);
         } else if (w.kind === "hedge") {
-          ctx.fillStyle = "#1c4d35";
-          ctx.fillRect(w.x, w.y, w.w, w.h);
-          ctx.strokeStyle = "#2d704e";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(w.x, w.y, w.w, w.h);
+          continue; // Rendered seamlessly in the two-pass block above
         } else if (w.kind === "yard_fence") {
           const isH = w.orientation ? w.orientation === "h" : w.w >= w.h;
           // Galvanized chain-link band with subtle diamond mesh ticks
@@ -1426,48 +1537,65 @@
           }
         }
         if (pr.kind === "tree") {
-          ctx.fillStyle = "rgba(0,0,0,0.28)";
+          const r = pr.r;
+          const seed = Math.round(pr.x * 13 + pr.y * 7);
+          const palettes = {
+            willow: { dark: "#164438", mid: "#256653", light: "#3f8e75", hi: "#6ab89b" },
+            autumn: { dark: "#692812", mid: "#9e4118", light: "#cf691c", hi: "#eab308" },
+            oak:    { dark: "#183f2b", mid: "#235a3c", light: "#2f744e", hi: "#4a9969" }
+          };
+          const pal = palettes[pr.style] || palettes.oak;
+
+          // Soft ground drop shadow
+          ctx.fillStyle = "rgba(0, 0, 0, 0.30)";
           ctx.beginPath();
-          ctx.arc(pr.x + 4, pr.y + 5, pr.r, 0, Math.PI * 2);
+          ctx.arc(pr.x + 5, pr.y + 6, r * 0.96, 0, Math.PI * 2);
           ctx.fill();
-          if (pr.style === "willow") {
-            // Soft sage-teal layered weeping willow canopy
-            ctx.fillStyle = "#1f5947";
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#2f7d64";
-            ctx.beginPath();
-            ctx.arc(pr.x - 3, pr.y - 3, pr.r * 0.72, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#52a384";
-            ctx.beginPath();
-            ctx.arc(pr.x - 6, pr.y - 6, pr.r * 0.42, 0, Math.PI * 2);
-            ctx.fill();
-          } else if (pr.style === "autumn") {
-            // Warm russet-amber ornamental autumn canopy
-            ctx.fillStyle = "#8c3b1b";
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#c2591a";
-            ctx.beginPath();
-            ctx.arc(pr.x - 3, pr.y - 3, pr.r * 0.72, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#eab308";
-            ctx.beginPath();
-            ctx.arc(pr.x - 5, pr.y - 5, pr.r * 0.38, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = "#235a3c";
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#2f744e";
-            ctx.beginPath();
-            ctx.arc(pr.x - 5, pr.y - 5, pr.r * 0.62, 0, Math.PI * 2);
-            ctx.fill();
+
+          // Subtle scalloped outer foliage lobes (dark base)
+          const lobes = pr.style === "willow" ? 9 : 7;
+          ctx.fillStyle = pal.dark;
+          ctx.beginPath();
+          for (let i = 0; i < lobes; i++) {
+            const a = (i / lobes) * Math.PI * 2 + (seed % 10) * 0.1;
+            const lr = r * (0.42 + ((seed + i * 17) % 10) * 0.012);
+            const dist = r * 0.56;
+            const lx = pr.x + Math.cos(a) * dist;
+            const ly = pr.y + Math.sin(a) * dist;
+            ctx.moveTo(lx + lr, ly);
+            ctx.arc(lx, ly, lr, 0, Math.PI * 2);
           }
+          ctx.fill();
+
+          // Mid canopy puffs shifted slightly toward top-left light
+          ctx.fillStyle = pal.mid;
+          ctx.beginPath();
+          for (let i = 0; i < lobes; i++) {
+            const a = (i / lobes) * Math.PI * 2 + (seed % 10) * 0.1 + 0.25;
+            const lr = r * 0.38;
+            const dist = r * 0.42;
+            const lx = pr.x - 2 + Math.cos(a) * dist;
+            const ly = pr.y - 2 + Math.sin(a) * dist;
+            ctx.moveTo(lx + lr, ly);
+            ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+          }
+          ctx.arc(pr.x - 1, pr.y - 1, r * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Upper sunlit foliage clusters
+          ctx.fillStyle = pal.light;
+          ctx.beginPath();
+          ctx.arc(pr.x - r * 0.22, pr.y - r * 0.22, r * 0.44, 0, Math.PI * 2);
+          ctx.arc(pr.x + r * 0.14, pr.y - r * 0.28, r * 0.28, 0, Math.PI * 2);
+          ctx.arc(pr.x - r * 0.30, pr.y + r * 0.12, r * 0.26, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp crown highlight speckles
+          ctx.fillStyle = pal.hi;
+          ctx.beginPath();
+          ctx.arc(pr.x - r * 0.28, pr.y - r * 0.30, r * 0.18, 0, Math.PI * 2);
+          ctx.arc(pr.x - r * 0.08, pr.y - r * 0.38, r * 0.12, 0, Math.PI * 2);
+          ctx.fill();
         } else if (pr.kind === "bench") {
           ctx.fillStyle = "rgba(0,0,0,0.34)";
           ctx.fillRect(pr.x + 2, pr.y + 3, pr.w, pr.h);
