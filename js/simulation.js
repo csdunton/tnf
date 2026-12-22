@@ -106,25 +106,159 @@
     return null;
   }
 
+  // ---- Spatial grid over rect arrays (walls / locked doors), cached per array ----
+  const GRID_CELL = 128;
+  const rectGridCache = new WeakMap();
+  const paddedRectCache = new WeakMap();
+
+  function getRectGrid(rects) {
+    let g = rectGridCache.get(rects);
+    if (g && g.count === rects.length) return g;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.x + r.w > maxX) maxX = r.x + r.w;
+      if (r.y + r.h > maxY) maxY = r.y + r.h;
+    }
+    if (!rects.length) { minX = 0; minY = 0; maxX = 1; maxY = 1; }
+    minX -= 2; minY -= 2; maxX += 2; maxY += 2;
+    const cols = Math.max(1, Math.ceil((maxX - minX) / GRID_CELL));
+    const rows = Math.max(1, Math.ceil((maxY - minY) / GRID_CELL));
+    const cells = new Array(cols * rows);
+    for (let i = 0; i < cells.length; i++) cells[i] = [];
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      const c0 = clamp(Math.floor((r.x - 1 - minX) / GRID_CELL), 0, cols - 1);
+      const c1 = clamp(Math.floor((r.x + r.w + 1 - minX) / GRID_CELL), 0, cols - 1);
+      const r0 = clamp(Math.floor((r.y - 1 - minY) / GRID_CELL), 0, rows - 1);
+      const r1 = clamp(Math.floor((r.y + r.h + 1 - minY) / GRID_CELL), 0, rows - 1);
+      for (let rr = r0; rr <= r1; rr++) {
+        for (let cc = c0; cc <= c1; cc++) cells[rr * cols + cc].push(i);
+      }
+    }
+    g = { count: rects.length, minX, minY, cols, rows, cells, stamp: new Uint32Array(Math.max(1, rects.length)), q: 0, out: [] };
+    rectGridCache.set(rects, g);
+    return g;
+  }
+
+  // 1px-padded copies (used so rays never leak through seams beside locked doors)
+  function getPaddedRects(rects) {
+    let p = paddedRectCache.get(rects);
+    if (p && p.length === rects.length) return p;
+    p = rects.map((r) => ({ x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 }));
+    paddedRectCache.set(rects, p);
+    return p;
+  }
+
+  function nextQuery(g) {
+    g.out.length = 0;
+    g.q = (g.q + 1) >>> 0;
+    if (g.q === 0) { g.stamp.fill(0); g.q = 1; }
+    return g.q;
+  }
+
+  // Unique rect indices in cells crossed by segment (ox,oy) -> (ox+dx*len, oy+dy*len). Returns reused g.out.
+  function queryRayCells(g, ox, oy, dx, dy, len) {
+    const q = nextQuery(g);
+    const out = g.out;
+    const C = GRID_CELL;
+    const gx0 = g.minX, gy0 = g.minY;
+    const gx1 = gx0 + g.cols * C, gy1 = gy0 + g.rows * C;
+    let t0 = 0, t1 = len;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+    if (adx < 1e-9) { if (ox < gx0 || ox > gx1) return out; }
+    else {
+      let a = (gx0 - ox) / dx, b = (gx1 - ox) / dx;
+      if (a > b) { const tt = a; a = b; b = tt; }
+      if (a > t0) t0 = a;
+      if (b < t1) t1 = b;
+    }
+    if (ady < 1e-9) { if (oy < gy0 || oy > gy1) return out; }
+    else {
+      let a = (gy0 - oy) / dy, b = (gy1 - oy) / dy;
+      if (a > b) { const tt = a; a = b; b = tt; }
+      if (a > t0) t0 = a;
+      if (b < t1) t1 = b;
+    }
+    if (t0 > t1) return out;
+    const sx = ox + dx * t0 - gx0;
+    const sy = oy + dy * t0 - gy0;
+    let cx = clamp(Math.floor(sx / C), 0, g.cols - 1);
+    let cy = clamp(Math.floor(sy / C), 0, g.rows - 1);
+    const stepX = dx > 0 ? 1 : -1;
+    const stepY = dy > 0 ? 1 : -1;
+    const tDeltaX = adx < 1e-9 ? Infinity : C / adx;
+    const tDeltaY = ady < 1e-9 ? Infinity : C / ady;
+    let tMaxX = adx < 1e-9 ? Infinity : t0 + (dx > 0 ? (cx + 1) * C - sx : sx - cx * C) / adx;
+    let tMaxY = ady < 1e-9 ? Infinity : t0 + (dy > 0 ? (cy + 1) * C - sy : sy - cy * C) / ady;
+    const stamp = g.stamp;
+    for (let guard = 0; guard < 8192; guard++) {
+      const cell = g.cells[cy * g.cols + cx];
+      for (let k = 0; k < cell.length; k++) {
+        const i = cell[k];
+        if (stamp[i] !== q) { stamp[i] = q; out.push(i); }
+      }
+      if (tMaxX > t1 && tMaxY > t1) break;
+      if (tMaxX < tMaxY) {
+        cx += stepX;
+        if (cx < 0 || cx >= g.cols) break;
+        tMaxX += tDeltaX;
+      } else {
+        cy += stepY;
+        if (cy < 0 || cy >= g.rows) break;
+        tMaxY += tDeltaY;
+      }
+    }
+    return out;
+  }
+
+  // Unique rect indices in cells overlapping an AABB, sorted ascending (preserves original array order). Returns reused g.out.
+  function queryRectCells(g, x0, y0, x1, y1) {
+    const q = nextQuery(g);
+    const out = g.out;
+    const c0 = clamp(Math.floor((x0 - g.minX) / GRID_CELL), 0, g.cols - 1);
+    const c1 = clamp(Math.floor((x1 - g.minX) / GRID_CELL), 0, g.cols - 1);
+    const r0 = clamp(Math.floor((y0 - g.minY) / GRID_CELL), 0, g.rows - 1);
+    const r1 = clamp(Math.floor((y1 - g.minY) / GRID_CELL), 0, g.rows - 1);
+    const stamp = g.stamp;
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        const cell = g.cells[rr * g.cols + cc];
+        for (let k = 0; k < cell.length; k++) {
+          const i = cell[k];
+          if (stamp[i] !== q) { stamp[i] = q; out.push(i); }
+        }
+      }
+    }
+    out.sort((a, b) => a - b);
+    return out;
+  }
+
   function castVisionRay(ox, oy, angle, maxDist, walls, smokeClouds, lockedDoors) {
     const dx = Math.cos(angle);
     const dy = Math.sin(angle);
     let best = maxDist;
 
-    for (let i = 0; i < walls.length; i++) {
-      const w = walls[i];
+    const wg = getRectGrid(walls);
+    const cand = queryRayCells(wg, ox, oy, dx, dy, maxDist);
+    for (let k = 0; k < cand.length; k++) {
+      const w = walls[cand[k]];
       if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue; // counters, windows, water & fences don't block sight
       const t = rayRectIntersect(ox, oy, dx, dy, best, w);
       if (t !== null && t < best) best = t;
     }
 
     if (lockedDoors && lockedDoors.length) {
-      for (let i = 0; i < lockedDoors.length; i++) {
-        const d = lockedDoors[i];
-        if (!d.locked) continue;
+      const dg = getRectGrid(lockedDoors);
+      const pads = getPaddedRects(lockedDoors);
+      const dc = queryRayCells(dg, ox, oy, dx, dy, maxDist);
+      for (let k = 0; k < dc.length; k++) {
+        const i = dc[k];
+        if (!lockedDoors[i].locked) continue;
         // Pad by 1px so vision rays never leak through sub-pixel seams beside locked doors
-        const padRect = { x: d.x - 1, y: d.y - 1, w: d.w + 2, h: d.h + 2 };
-        const t = rayRectIntersect(ox, oy, dx, dy, best, padRect);
+        const t = rayRectIntersect(ox, oy, dx, dy, best, pads[i]);
         if (t !== null && t < best) best = t;
       }
     }
@@ -146,19 +280,23 @@
     const dx = (bx - ax) / d;
     const dy = (by - ay) / d;
 
-    for (let i = 0; i < walls.length; i++) {
-      const w = walls[i];
+    const wg = getRectGrid(walls);
+    const cand = queryRayCells(wg, ax, ay, dx, dy, d);
+    for (let k = 0; k < cand.length; k++) {
+      const w = walls[cand[k]];
       if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue;
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
     if (lockedDoors && lockedDoors.length) {
-      for (let i = 0; i < lockedDoors.length; i++) {
-        const door = lockedDoors[i];
-        if (!door.locked) continue;
+      const dg = getRectGrid(lockedDoors);
+      const pads = getPaddedRects(lockedDoors);
+      const dc = queryRayCells(dg, ax, ay, dx, dy, d);
+      for (let k = 0; k < dc.length; k++) {
+        const i = dc[k];
+        if (!lockedDoors[i].locked) continue;
         // Pad by 1px so LOS checks never leak through sub-pixel seams beside locked doors
-        const padRect = { x: door.x - 1, y: door.y - 1, w: door.w + 2, h: door.h + 2 };
-        if (rayRectIntersect(ax, ay, dx, dy, d, padRect) !== null) return false;
+        if (rayRectIntersect(ax, ay, dx, dy, d, pads[i]) !== null) return false;
       }
     }
 
@@ -180,6 +318,7 @@
     resolveCircleRect,
     rayRectIntersect,
     rayCircleIntersect,
+    getRectGrid,
     castVisionRay,
     hasLineOfSight
   };
@@ -809,21 +948,26 @@
     const offsets = [0, 1, -1];
     const walls = bp.walls;
     const lockedDoors = state.lockedDoors;
+    const wg = getRectGrid(walls);
+    const hasDoors = lockedDoors && lockedDoors.length > 0;
+    const dg = hasDoors ? getRectGrid(lockedDoors) : null;
+    const pads = hasDoors ? getPaddedRects(lockedDoors) : null;
 
     for (let k = 0; k < offsets.length; k++) {
       const ox = ax + px * offsets[k];
       const oy = ay + py * offsets[k];
-      for (let i = 0; i < walls.length; i++) {
-        const w = walls[i];
+      const wc = queryRayCells(wg, ox, oy, dx, dy, d);
+      for (let i = 0; i < wc.length; i++) {
+        const w = walls[wc[i]];
         if (w.kind === "window" && w.broken) continue;
         if (rayRectIntersect(ox, oy, dx, dy, d, w) !== null) return false;
       }
-      if (lockedDoors && lockedDoors.length) {
-        for (let i = 0; i < lockedDoors.length; i++) {
-          const door = lockedDoors[i];
-          if (!door.locked) continue;
-          const padRect = { x: door.x - 1, y: door.y - 1, w: door.w + 2, h: door.h + 2 };
-          if (rayRectIntersect(ox, oy, dx, dy, d, padRect) !== null) return false;
+      if (hasDoors) {
+        const dc = queryRayCells(dg, ox, oy, dx, dy, d);
+        for (let i = 0; i < dc.length; i++) {
+          const di = dc[i];
+          if (!lockedDoors[di].locked) continue;
+          if (rayRectIntersect(ox, oy, dx, dy, d, pads[di]) !== null) return false;
         }
       }
     }
@@ -908,6 +1052,31 @@
     return null;
   }
 
+  // Cheap walkability test on the nav grid (cells already encode wall clearance + locked-door gating).
+  // Samples the segment every 6px at center and ±8px perpendicular offsets.
+  function navLineClear(nav, state, ax, ay, bx, by, allowVaultBreach) {
+    const d = Math.hypot(bx - ax, by - ay);
+    if (d < 1) return true;
+    const ux = (bx - ax) / d;
+    const uy = (by - ay) / d;
+    const px = -uy * 8;
+    const py = ux * 8;
+    const steps = Math.ceil(d / 6);
+    const { cell, cols, rows } = nav;
+    for (let k = -1; k <= 1; k++) {
+      const ox = ax + px * k;
+      const oy = ay + py * k;
+      for (let s = 0; s <= steps; s++) {
+        const t = (s / steps) * d;
+        const c = Math.floor((ox + ux * t) / cell);
+        const r = Math.floor((oy + uy * t) / cell);
+        if (c < 0 || r < 0 || c >= cols || r >= rows) return false;
+        if (navCellPassable(nav, state, r * cols + c, allowVaultBreach) === 0) return false;
+      }
+    }
+    return true;
+  }
+
   function findPathOnNav(state, startX, startY, goalX, goalY, allowVaultBreach) {
     const nav = state.nav;
     if (!nav) return null;
@@ -983,7 +1152,8 @@
 
     let found = false;
     let expansions = 0;
-    const maxExpansions = 4500;
+    // Scale search budget with nav grid size so cross-city paths on larger maps (6x6+) don't fail
+    const maxExpansions = Math.min(20000, Math.max(4500, Math.round(cols * rows * 0.4)));
 
     while (heapF.length > 0 && expansions < maxExpansions) {
       const cur = popHeap();
@@ -1057,9 +1227,9 @@
           continue;
         }
         let farthest = i;
-        for (let j = i + 1; j < raw.length; j++) {
+        for (let j = i + 1; j < raw.length && j <= i + 40; j++) {
           if (raw[j].isDoor) break;
-          if (hasClearWalkLine(state, anchor.x, anchor.y, raw[j].x, raw[j].y)) {
+          if (navLineClear(nav, state, anchor.x, anchor.y, raw[j].x, raw[j].y, allowVaultBreach)) {
             farthest = j;
           } else {
             break;
@@ -1412,16 +1582,19 @@
     entity.x = clamp(entity.x, r, blueprint.world.width - r);
     entity.y = clamp(entity.y, r, blueprint.world.height - r);
 
-    for (let i = 0; i < blueprint.walls.length; i++) {
-      const w = blueprint.walls[i];
+    const m = r * 2 + 2;
+    const walls = blueprint.walls;
+    const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+    for (let k = 0; k < wc.length; k++) {
+      const w = walls[wc[k]];
       if (w.kind === "window" && w.broken) continue;
       resolveCircleRect(entity, w);
     }
     if (lockedDoors && lockedDoors.length) {
-      for (let i = 0; i < lockedDoors.length; i++) {
-        if (lockedDoors[i].locked) {
-          resolveCircleRect(entity, lockedDoors[i]);
-        }
+      const dc = queryRectCells(getRectGrid(lockedDoors), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+      for (let k = 0; k < dc.length; k++) {
+        const d = lockedDoors[dc[k]];
+        if (d.locked) resolveCircleRect(entity, d);
       }
     }
   }
@@ -2832,8 +3005,7 @@
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
       const inCone = dToP <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
-      const closeBump = dToP <= 32 && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
-      const seesPlayer = (inCone || closeBump) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+      const seesPlayer = (inCone || dToP <= 32) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
 
       // Doing a visible crime in front of a cop flags you immediately; otherwise clean players can walk right past!
       const caughtRedHanded =
@@ -2941,11 +3113,13 @@
         if (hasClearWalkLine(state, cop.x, cop.y, targetX, targetY)) {
           cop.path = null;
         } else {
+          const pathFailedRecently = cop.pathFailed && cop.pathTimer > 0;
           const needReplan =
-            !cop.path ||
-            cop.pathIndex >= cop.path.length ||
-            cop.pathTimer <= 0 ||
-            dist(targetX, targetY, cop.pathGoalX, cop.pathGoalY) > 36;
+            !pathFailedRecently &&
+            (!cop.path ||
+              cop.pathIndex >= cop.path.length ||
+              cop.pathTimer <= 0 ||
+              dist(targetX, targetY, cop.pathGoalX, cop.pathGoalY) > 36);
           if (needReplan) {
             let path = findPathOnNav(state, cop.x, cop.y, targetX, targetY, allowVaultBreach);
             if (!path && cop.state === "investigate") {
@@ -2962,7 +3136,8 @@
             cop.pathIndex = 0;
             cop.pathGoalX = targetX;
             cop.pathGoalY = targetY;
-            cop.pathTimer = cop.state === "chase" ? 0.35 : 0.85;
+            cop.pathFailed = !path;
+            cop.pathTimer = path ? (cop.state === "chase" ? 0.35 : 0.85) : 0.75;
           }
           if (cop.path && cop.path.length > 0) {
             while (
@@ -3195,6 +3370,8 @@
     isLockedDoorBreachable,
     isBuildingSecurityDisabled,
     findPathOnNav,
+    hasClearWalkLine,
+    moveEntityWithCollisions,
     findVaultRoomAt,
     resolveAlertTarget,
     getCopSpeed,
