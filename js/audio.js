@@ -37,7 +37,7 @@
     osc.stop(now + duration + 0.02);
   }
 
-  function noiseBurst(duration = 0.25, volume = 0.08) {
+  function noiseBurst(duration = 0.25, volume = 0.08, filterType = "lowpass", filterFreq = 1100) {
     const c = ensureContext();
     if (!c) return;
     const bufferSize = Math.floor(c.sampleRate * duration);
@@ -49,8 +49,8 @@
     const src = c.createBufferSource();
     src.buffer = buffer;
     const filter = c.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 1100;
+    filter.type = filterType;
+    filter.frequency.value = filterFreq;
     const gain = c.createGain();
     gain.gain.setValueAtTime(volume, c.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + duration);
@@ -118,8 +118,19 @@
       tone(1400, 320, 0.15, "square", 0.06);
       tone(880, 260, 0.12, "triangle", 0.06, 0.05);
     },
+    windowBreak() {
+      noiseBurst(0.24, 0.16, "highpass", 2400);
+      tone(2800, 1300, 0.12, "triangle", 0.075, 0);
+      tone(3600, 1700, 0.1, "sine", 0.065, 0.025);
+      tone(2100, 950, 0.14, "triangle", 0.06, 0.055);
+      tone(4200, 2200, 0.09, "sine", 0.05, 0.09);
+    },
     intimidate() {
       tone(280, 360, 0.09, "triangle", 0.07);
+    },
+    knockout() {
+      noiseBurst(0.09, 0.12, "lowpass", 420);
+      tone(135, 55, 0.11, "triangle", 0.12);
     },
     civKill() {
       noiseBurst(0.22, 0.16);

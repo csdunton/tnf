@@ -390,6 +390,8 @@
       angle: civ.facing != null ? civ.facing : Math.PI / 2,
       radius: 12,
       dead: false,
+      knockoutTimer: 0,
+      wakeUpCall: false,
       scaredTimer: 0,
       calling: false,
       callProgress: 0,
@@ -431,6 +433,9 @@
     }
 
     const preRevealRooms = Boolean(blueprint.isDebug || blueprint.isHideout);
+    for (let i = 0; i < (blueprint.walls || []).length; i++) {
+      if (blueprint.walls[i].kind === "window") blueprint.walls[i].broken = false;
+    }
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
@@ -463,6 +468,7 @@
       smokeClouds: [],
       noiseRings: [],
       tracers: [],
+      glassShards: [],
       popups: [],
       events: [], // consumed by main/audio each frame
       prompt: null,
@@ -664,6 +670,86 @@
     };
   }
 
+  function carveNavOpening(nav, cx, cy, isHorizontalWall) {
+    if (!nav) return;
+    const { cell, cols, rows, solid, doorSnap } = nav;
+    if (isHorizontalWall) {
+      const col = clamp(Math.floor(cx / cell), 0, cols - 1);
+      const r0 = clamp(Math.floor((cy - 24) / cell), 0, rows - 1);
+      const r1 = clamp(Math.floor((cy + 24) / cell), 0, rows - 1);
+      for (let r = r0; r <= r1; r++) {
+        const idx = r * cols + col;
+        solid[idx] = 0;
+        doorSnap.set(idx, { x: cx, y: (r + 0.5) * cell });
+      }
+    } else {
+      const row = clamp(Math.floor(cy / cell), 0, rows - 1);
+      const c0 = clamp(Math.floor((cx - 24) / cell), 0, cols - 1);
+      const c1 = clamp(Math.floor((cx + 24) / cell), 0, cols - 1);
+      for (let c = c0; c <= c1; c++) {
+        const idx = row * cols + c;
+        solid[idx] = 0;
+        doorSnap.set(idx, { x: (c + 0.5) * cell, y: cy });
+      }
+    }
+  }
+
+  function breakWindow(state, win, impactX, impactY, dirX, dirY) {
+    if (!win || win.broken) return;
+    win.broken = true;
+    const cx = win.x + win.w / 2;
+    const cy = win.y + win.h / 2;
+    const isHorizontal = win.orientation !== "v";
+    carveNavOpening(state.nav, cx, cy, isHorizontal);
+
+    emitNoise(state, cx, cy, window.TF.config.TUNING.windowBreakNoiseRadius, true);
+    addPopup(state, cx, cy - 16, "GLASS SHATTERED!", "#7dd3fc");
+    state.events.push({ type: "window_break" });
+
+    if (!state.glassShards) state.glassShards = [];
+    const tints = ["#e0f2fe", "#bae6fd", "#7dd3fc"];
+    const shardCount = 22;
+    const baseAngle = Math.atan2(dirY, dirX);
+    for (let i = 0; i < shardCount; i++) {
+      const t = (i + 0.5 + (Math.random() - 0.5) * 0.6) / shardCount;
+      const sx = isHorizontal
+        ? win.x + 4 + Math.max(0, win.w - 8) * clamp(t, 0, 1)
+        : cx + (Math.random() - 0.5) * 6;
+      const sy = isHorizontal
+        ? cy + (Math.random() - 0.5) * 6
+        : win.y + 4 + Math.max(0, win.h - 8) * clamp(t, 0, 1);
+
+      const forward = Math.random() < 0.7;
+      const spread = forward ? (Math.random() - 0.5) * 1.45 : Math.PI + (Math.random() - 0.5) * 1.7;
+      const ang = baseAngle + spread;
+      const speed = forward ? 95 + Math.random() * 190 : 40 + Math.random() * 95;
+      const vx = Math.cos(ang) * speed + (sx - impactX) * 0.4;
+      const vy = Math.sin(ang) * speed + (sy - impactY) * 0.4;
+
+      const sides = Math.random() < 0.6 ? 3 : 4;
+      const baseR = 2.5 + Math.random() * 5.0;
+      const pts = [];
+      for (let v = 0; v < sides; v++) {
+        const va = (v / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+        const vr = baseR * (0.55 + Math.random() * 0.6);
+        pts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
+      }
+
+      state.glassShards.push({
+        x: sx,
+        y: sy,
+        vx,
+        vy,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+        pts,
+        alpha: 0.55 + Math.random() * 0.3,
+        tint: tints[i % tints.length],
+        settleTime: 0.18 + Math.random() * 0.1
+      });
+    }
+  }
+
   function hasClearWalkLine(state, ax, ay, bx, by) {
     const bp = state.blueprint;
     const d = dist(ax, ay, bx, by);
@@ -680,7 +766,9 @@
       const ox = ax + px * offsets[k];
       const oy = ay + py * offsets[k];
       for (let i = 0; i < walls.length; i++) {
-        if (rayRectIntersect(ox, oy, dx, dy, d, walls[i]) !== null) return false;
+        const w = walls[i];
+        if (w.kind === "window" && w.broken) continue;
+        if (rayRectIntersect(ox, oy, dx, dy, d, w) !== null) return false;
       }
       if (lockedDoors && lockedDoors.length) {
         for (let i = 0; i < lockedDoors.length; i++) {
@@ -1125,6 +1213,7 @@
     if (vaultRoom && state.alarmedVaultRooms) {
       state.alarmedVaultRooms.add(vaultRoom.id);
     }
+    addHeat(state, 20, x, y);
     emitNoise(state, x, y, 420, true);
     dispatchNearestCop(state, x, y, 465, 18.0);
     addPopup(state, x, y - 30, "VAULT ALARM!", "#ef4444");
@@ -1132,7 +1221,6 @@
   }
 
   function triggerDoorAlarm(state, door, x, y) {
-    state.committedCrime = true;
     addHeat(state, 16, x, y);
     if (door && door.vaultRoomIds && state.alarmedVaultRooms) {
       for (const vid of door.vaultRoomIds) {
@@ -1210,7 +1298,6 @@
 
   function addHeat(state, amount, alertX, alertY) {
     const { TUNING } = window.TF.config;
-    state.committedCrime = true;
     const prevLevel = state.heatLevel;
     const minHeat = minHeatForStars(state.permanentHeatStars);
     state.heat = clamp(state.heat + amount, minHeat, TUNING.heatMax);
@@ -1255,7 +1342,9 @@
     entity.y = clamp(entity.y, r, blueprint.world.height - r);
 
     for (let i = 0; i < blueprint.walls.length; i++) {
-      resolveCircleRect(entity, blueprint.walls[i]);
+      const w = blueprint.walls[i];
+      if (w.kind === "window" && w.broken) continue;
+      resolveCircleRect(entity, w);
     }
     if (lockedDoors && lockedDoors.length) {
       for (let i = 0; i < lockedDoors.length; i++) {
@@ -1284,10 +1373,49 @@
       if (cam.disabled) continue;
       const d = dist(cam.x, cam.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
-      if (d <= cam.range && Math.abs(angleDiff(cam.angle, angToP)) <= 0.34) {
+      if (d <= cam.range && Math.abs(angleDiff(cam.angle, angToP)) <= (cam.halfAngle || 0.34)) {
         if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
           return { kind: "camera", entity: cam };
         }
+      }
+    }
+    return null;
+  }
+
+  function findWitnessOfPlayer(state, p, excludeCiv = null) {
+    const { TUNING } = window.TF.config;
+    const bp = state.blueprint;
+    // Cops
+    for (const cop of state.cops) {
+      if (cop.dead) continue;
+      const d = dist(cop.x, cop.y, p.x, p.y);
+      const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
+      const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
+      const inCone = d <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
+      const closeBump = d <= 32;
+      if ((inCone || closeBump) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+        return { kind: "cop", entity: cop };
+      }
+    }
+    // Active cameras
+    for (const cam of state.cameras) {
+      if (cam.disabled) continue;
+      const d = dist(cam.x, cam.y, p.x, p.y);
+      const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
+      if (d <= cam.range && Math.abs(angleDiff(cam.angle, angToP)) <= (cam.halfAngle || 0.34)) {
+        if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+          return { kind: "camera", entity: cam };
+        }
+      }
+    }
+    // Conscious civilians
+    for (const civ of state.civilians) {
+      if (civ === excludeCiv || civ.dead || civ.knockoutTimer > 0) continue;
+      if (
+        dist(civ.x, civ.y, p.x, p.y) <= TUNING.civDetectRange &&
+        hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
+      ) {
+        return { kind: "civilian", entity: civ };
       }
     }
     return null;
@@ -1297,7 +1425,7 @@
     const { TUNING } = window.TF.config;
     const bp = state.blueprint;
     for (const civ of state.civilians) {
-      if (civ.dead) continue;
+      if (civ.dead || civ.knockoutTimer > 0) continue;
       const d = dist(p.x, p.y, civ.x, civ.y);
       if (d > range) continue;
       const angToCiv = Math.atan2(civ.y - p.y, civ.x - p.x);
@@ -1309,6 +1437,7 @@
       civ.scaredTimer = TUNING.civScaredDuration;
       civ.calling = false;
       civ.callProgress = 0;
+      civ.wakeUpCall = false;
       civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
 
       if (wasCalm || wasCalling) {
@@ -1327,7 +1456,7 @@
 
   function alertCiviliansOnTheft(state, lotId, thiefX, thiefY) {
     for (const civ of state.civilians) {
-      if (civ.dead) continue;
+      if (civ.dead || civ.knockoutTimer > 0) continue;
       if (civ.scaredTimer > 0) continue; // Intimidated -> stays quiet for 10s cooldown
       if (civ.callCooldown > 0 || civ.calling) continue;
       const d = dist(civ.x, civ.y, thiefX, thiefY);
@@ -1336,6 +1465,7 @@
       if (!hasLineOfSight(civ.x, civ.y, thiefX, thiefY, state.blueprint.walls, state.smokeClouds, state.lockedDoors)) continue;
       if (civ.lotId !== lotId && d > 220) continue;
       civ.calling = true;
+      state.committedCrime = true;
       civ.angle = Math.atan2(thiefY - civ.y, thiefX - civ.x);
       addPopup(state, civ.x, civ.y - 20, "CALLING COPS!", "#fb923c");
     }
@@ -1344,7 +1474,6 @@
   function fireGun(state, p) {
     const { TUNING } = window.TF.config;
     const bp = state.blueprint;
-    state.committedCrime = true;
     p.gunCooldown = TUNING.gunshotCooldown;
     p.aimTimer = 0.28;
 
@@ -1352,17 +1481,24 @@
     const dy = Math.sin(p.angle);
     let endDist = TUNING.gunRange;
 
-    // Stop bullet at first solid wall (counters don't block shots)
+    // Stop bullet at first solid wall (counters, water, and broken windows don't block shots)
+    let hitWindow = null;
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water") continue;
+      if (w.kind === "counter" || w.kind === "water" || (w.kind === "window" && w.broken)) continue;
       const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
-      if (t !== null && t < endDist) endDist = t;
+      if (t !== null && t < endDist) {
+        endDist = t;
+        hitWindow = w.kind === "window" ? w : null;
+      }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
       if (!state.lockedDoors[i].locked) continue;
       const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, state.lockedDoors[i]);
-      if (t !== null && t < endDist) endDist = t;
+      if (t !== null && t < endDist) {
+        endDist = t;
+        hitWindow = null;
+      }
     }
 
     // Check active cameras, alive civilians, and alive cops along ray
@@ -1381,7 +1517,7 @@
       }
     }
     for (const civ of state.civilians) {
-      if (civ.dead) continue;
+      if (civ.dead || civ.knockoutTimer > 0) continue;
       const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, civ.x, civ.y, TUNING.civHitRadius);
       if (t !== null && t < bestHitT) {
         bestHitT = t;
@@ -1401,6 +1537,11 @@
       }
     }
 
+    const witnessed = Boolean(findWitnessOfPlayer(state, p));
+    if (witnessed) {
+      state.committedCrime = true;
+    }
+
     if (hitCop) {
       endDist = bestHitT;
       hitCop.dead = true;
@@ -1410,25 +1551,35 @@
       hitCop.breachProgress = 0;
       hitCop.aiming = false;
       hitCop.aimWindup = 0;
-      state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 2);
-      const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 2));
-      const targetHeat = minHeatForStars(targetLevel);
-      addHeat(state, Math.max(0, targetHeat - state.heat), hitCop.x, hitCop.y);
-      addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED! +2 RED ★", "#ef4444");
+      if (witnessed) {
+        state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 2);
+        const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 2));
+        const targetHeat = minHeatForStars(targetLevel);
+        addHeat(state, Math.max(0, targetHeat - state.heat), hitCop.x, hitCop.y);
+        addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED! +2 RED ★", "#ef4444");
+      } else {
+        addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED!", "#ef4444");
+      }
       emitNoise(state, hitCop.x, hitCop.y, 420, true);
       state.events.push({ type: "cop_kill" });
     } else if (hitCiv) {
       endDist = bestHitT;
       hitCiv.dead = true;
+      hitCiv.knockoutTimer = 0;
+      hitCiv.wakeUpCall = false;
       hitCiv.scaredTimer = 0;
       hitCiv.calling = false;
       hitCiv.callProgress = 0;
       hitCiv.callCooldown = 0;
-      state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 1);
-      const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 1));
-      const targetHeat = minHeatForStars(targetLevel);
-      addHeat(state, Math.max(0, targetHeat - state.heat), hitCiv.x, hitCiv.y);
-      addPopup(state, hitCiv.x, hitCiv.y - 20, "NPC KILLED! +1 RED ★", "#ef4444");
+      if (witnessed) {
+        state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 1);
+        const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 1));
+        const targetHeat = minHeatForStars(targetLevel);
+        addHeat(state, Math.max(0, targetHeat - state.heat), hitCiv.x, hitCiv.y);
+        addPopup(state, hitCiv.x, hitCiv.y - 20, "NPC KILLED! +1 RED ★", "#ef4444");
+      } else {
+        addPopup(state, hitCiv.x, hitCiv.y - 20, "NPC KILLED!", "#ef4444");
+      }
       state.events.push({ type: "civ_kill" });
     } else if (hitCam) {
       hitCam.disabled = true;
@@ -1436,6 +1587,8 @@
       endDist = bestHitT;
       addPopup(state, hitCam.x, hitCam.y - 16, "CAM DISABLED!", "#34d399");
       state.events.push({ type: "cam_break" });
+    } else if (hitWindow) {
+      breakWindow(state, hitWindow, p.x + dx * endDist, p.y + dy * endDist, dx, dy);
     }
 
     const startX = p.x + dx * (p.radius + 8);
@@ -1448,8 +1601,8 @@
       y1: startY,
       x2: endX,
       y2: endY,
-      hit: !!(hitCam || hitCiv || hitCop),
-      hitKind: hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : null,
+      hit: !!(hitCam || hitCiv || hitCop || hitWindow),
+      hitKind: hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : hitWindow ? "window" : null,
       life: 0.14,
       maxLife: 0.14
     });
@@ -1605,8 +1758,37 @@
       return;
     }
 
-    // Contextual interactions (Loot, Locked Back Door, Fence, Extract)
+    // Contextual interactions (Loot, Locked Back Door, Fence, Extract, Knockout)
     state.prompt = null;
+
+    let bestKnockoutCiv = null;
+    let bestKnockoutD = TUNING.civKnockoutRange;
+    for (const civ of state.civilians) {
+      if (civ.dead || civ.knockoutTimer > 0) continue;
+      const d = dist(p.x, p.y, civ.x, civ.y);
+      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, civ.x, civ.y, bp.walls, [], state.lockedDoors)) {
+        bestKnockoutD = d;
+        bestKnockoutCiv = civ;
+      }
+    }
+
+    if (input.knockoutPressed && bestKnockoutCiv) {
+      bestKnockoutCiv.knockoutTimer = TUNING.civKnockoutDuration;
+      bestKnockoutCiv.scaredTimer = 0;
+      bestKnockoutCiv.calling = false;
+      bestKnockoutCiv.callProgress = 0;
+      bestKnockoutCiv.callCooldown = 0;
+      bestKnockoutCiv.wakeUpCall = false;
+      const witness = findWitnessOfPlayer(state, p, bestKnockoutCiv);
+      if (witness) {
+        state.committedCrime = true;
+        addPopup(state, p.x, p.y - 28, "WITNESSED!", "#fb923c");
+      }
+      addPopup(state, bestKnockoutCiv.x, bestKnockoutCiv.y - 20, "KNOCKED OUT! (30s)", "#38bdf8");
+      state.events.push({ type: "knockout" });
+      bestKnockoutCiv = null;
+    }
+
     const inFence = bp.fenceZone && pointInRect(p.x, p.y, bp.fenceZone);
     const inExtract = bp.extractZone && pointInRect(p.x, p.y, bp.extractZone);
     const totals = calcBagTotals(p, bp);
@@ -1675,16 +1857,20 @@
             } else {
               p.bag.push({ ...bestLoot.def });
             }
-            state.committedCrime = true;
-            addHeat(state, bestLoot.def.heatGain * (p.sneaking ? 0.72 : 1), bestLoot.x, bestLoot.y);
+            if (findWitnessOfPlayer(state, p)) {
+              state.committedCrime = true;
+              addHeat(state, bestLoot.def.heatGain * (p.sneaking ? 0.72 : 1), bestLoot.x, bestLoot.y);
+            }
             alertCiviliansOnTheft(state, bestLoot.lotId, bestLoot.x, bestLoot.y);
             const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
             if (!isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y)) {
               if (vaultRoom) {
                 triggerVaultAlarm(state, vaultRoom, bestLoot.x, bestLoot.y);
               } else if (bestLoot.def.value >= 680) {
+                addHeat(state, 16, bestLoot.x, bestLoot.y);
                 emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
                 addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
+                state.events.push({ type: "alert" });
               }
             }
             addPopup(
@@ -1718,6 +1904,9 @@
         p.activeAction.progress += dt / p.activeAction.duration;
         alertCiviliansOnTheft(state, bestPanel.lotId, p.x, p.y);
         if (p.activeAction.progress >= 1) {
+          if (findWitnessOfPlayer(state, p)) {
+            state.committedCrime = true;
+          }
           disableSecurityPanel(state, bestPanel);
           p.activeAction = null;
         }
@@ -1760,6 +1949,9 @@
           p.activeAction.progress += dt / p.activeAction.duration;
           alertCiviliansOnTheft(state, bestDoor.lotId, p.x, p.y);
           if (p.activeAction.progress >= 1) {
+            if (findWitnessOfPlayer(state, p)) {
+              state.committedCrime = true;
+            }
             bestDoor.locked = false;
             if (doorAlarmed) {
               triggerDoorAlarm(state, bestDoor, dcx, dcy);
@@ -1827,6 +2019,10 @@
       }
     } else {
       p.activeAction = null;
+    }
+
+    if (!state.prompt && bestKnockoutCiv) {
+      state.prompt = { key: "V", text: "Knock out civilian" };
     }
   }
 
@@ -1901,6 +2097,7 @@
             state.spottedThisTick = true;
             if (cam.alertTimer <= 0) {
               cam.alertTimer = 2.6;
+              state.committedCrime = true;
               addHeat(state, 16, cam.x, cam.y);
               emitNoise(state, p.x, p.y, 340, true);
               const vaultRoom = findVaultRoomAt(bp, p.x, p.y) || findVaultRoomAt(bp, cam.x, cam.y);
@@ -1926,6 +2123,19 @@
     const playerFlagged = state.committedCrime || state.heat > 0;
     for (const civ of state.civilians) {
       if (civ.dead) continue;
+      if (civ.knockoutTimer > 0) {
+        civ.knockoutTimer = Math.max(0, civ.knockoutTimer - dt);
+        civ.calling = false;
+        civ.callProgress = 0;
+        if (civ.knockoutTimer <= 0) {
+          civ.calling = true;
+          civ.callProgress = 0;
+          civ.callCooldown = 0;
+          civ.wakeUpCall = true;
+          addPopup(state, civ.x, civ.y - 20, "WOKE UP! CALLING COPS!", "#fb923c");
+        }
+        continue;
+      }
       if (civ.scaredTimer > 0) {
         civ.scaredTimer = Math.max(0, civ.scaredTimer - dt);
         civ.calling = false;
@@ -1955,10 +2165,15 @@
       if (civ.calling) {
         civ.callProgress += dt / TUNING.civCallTime;
         if (civ.callProgress >= 1) {
+          const isWakeUpCall = Boolean(civ.wakeUpCall);
           civ.calling = false;
           civ.callProgress = 0;
           civ.callCooldown = 6.0;
-          addHeat(state, 24, civ.x, civ.y);
+          civ.wakeUpCall = false;
+          if (!isWakeUpCall) {
+            state.committedCrime = true;
+            addHeat(state, 24, civ.x, civ.y);
+          }
           emitNoise(state, civ.x, civ.y, 380, true);
           dispatchNearestCop(state, civ.x, civ.y, 425, 18.0);
           addPopup(state, civ.x, civ.y - 24, "COPS CALLED!", "#f87171");
@@ -2019,16 +2234,23 @@
     const sdy = Math.sin(shotAngle);
     let endDist = TUNING.copGunRange;
 
+    let hitWindow = null;
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water") continue;
+      if (w.kind === "counter" || w.kind === "water" || (w.kind === "window" && w.broken)) continue;
       const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
-      if (t !== null && t < endDist) endDist = t;
+      if (t !== null && t < endDist) {
+        endDist = t;
+        hitWindow = w.kind === "window" ? w : null;
+      }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
       if (!state.lockedDoors[i].locked) continue;
       const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, state.lockedDoors[i]);
-      if (t !== null && t < endDist) endDist = t;
+      if (t !== null && t < endDist) {
+        endDist = t;
+        hitWindow = null;
+      }
     }
 
     let hitPlayer = false;
@@ -2040,6 +2262,8 @@
       p.hitFlashTimer = 0.24;
       addPopup(state, p.x, p.y - 24, `-${TUNING.copBulletDamage} HP`, "#ef4444");
       state.events.push({ type: "player_hit" });
+    } else if (hitWindow) {
+      breakWindow(state, hitWindow, cop.x + sdx * endDist, cop.y + sdy * endDist, sdx, sdy);
     }
 
     state.tracers.push({
@@ -2047,8 +2271,8 @@
       y1: cop.y + sdy * (cop.radius + 8),
       x2: cop.x + sdx * endDist,
       y2: cop.y + sdy * endDist,
-      hit: hitPlayer,
-      hitKind: hitPlayer ? "player" : "cop_shot",
+      hit: hitPlayer || !!hitWindow,
+      hitKind: hitPlayer ? "player" : hitWindow ? "window" : "cop_shot",
       life: 0.16,
       maxLife: 0.16
     });
@@ -2418,6 +2642,23 @@
     for (let i = state.tracers.length - 1; i >= 0; i--) {
       state.tracers[i].life -= stepDt;
       if (state.tracers[i].life <= 0) state.tracers.splice(i, 1);
+    }
+    for (let i = 0; i < (state.glassShards || []).length; i++) {
+      const sh = state.glassShards[i];
+      if (sh.settleTime <= 0) continue;
+      sh.x += sh.vx * stepDt;
+      sh.y += sh.vy * stepDt;
+      sh.rot += sh.vrot * stepDt;
+      const drag = Math.exp(-12 * stepDt);
+      sh.vx *= drag;
+      sh.vy *= drag;
+      sh.vrot *= drag;
+      sh.settleTime -= stepDt;
+      if (sh.settleTime <= 0) {
+        sh.vx = 0;
+        sh.vy = 0;
+        sh.vrot = 0;
+      }
     }
     for (let i = state.popups.length - 1; i >= 0; i--) {
       const pop = state.popups[i];

@@ -18,6 +18,7 @@
   let dashPressed = false;
   let firePressed = false;
   let interactPressed = false;
+  let knockoutPressed = false;
   let rightMouseDown = false;
   let mouseX = 0;
   let mouseY = 0;
@@ -39,6 +40,7 @@
     dashPressed = false;
     firePressed = false;
     interactPressed = false;
+    knockoutPressed = false;
     rightMouseDown = false;
     screen = "playing";
     ui.showScreen("playing");
@@ -57,6 +59,7 @@
     dashPressed = false;
     firePressed = false;
     interactPressed = false;
+    knockoutPressed = false;
     rightMouseDown = false;
     runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed), save);
     renderer.resetCamera();
@@ -119,6 +122,7 @@
       dashPressed = false;
       firePressed = false;
       interactPressed = false;
+      knockoutPressed = false;
       rightMouseDown = false;
       screen = "playing";
       ui.showScreen("playing");
@@ -221,6 +225,7 @@
       if (code === "Space") dashPressed = true;
       if (code === "KeyG") firePressed = true;
       if (code === "KeyE") interactPressed = true;
+      if (code === "KeyV") knockoutPressed = true;
       if (code === "Escape") {
         if (blueprintModalOpen) {
           blueprintModalOpen = false;
@@ -285,7 +290,9 @@
       else if (ev.type === "busted") audio.busted();
       else if (ev.type === "gunshot") audio.gunshot();
       else if (ev.type === "cam_break") audio.camBreak();
+      else if (ev.type === "window_break") audio.windowBreak();
       else if (ev.type === "intimidate") audio.intimidate();
+      else if (ev.type === "knockout") audio.knockout();
       else if (ev.type === "civ_kill") audio.civKill();
       else if (ev.type === "cop_gunshot") audio.copGunshot();
       else if (ev.type === "player_hit") audio.playerHit();
@@ -354,12 +361,14 @@
         aimAngle,
         firePressed,
         smokePressed,
-        dashPressed
+        dashPressed,
+        knockoutPressed
       };
       smokePressed = false;
       dashPressed = false;
       firePressed = false;
       interactPressed = false;
+      knockoutPressed = false;
 
       sim.stepSimulation(runState, input, dt);
       consumeAudioEvents();

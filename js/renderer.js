@@ -1410,38 +1410,129 @@
           continue; // Rendered seamlessly in the two-pass block above
         } else if (w.kind === "window") {
           const isH = w.orientation !== "v";
-          // Dark steel frame & outer stone sill
-          ctx.fillStyle = "#1e293b";
-          ctx.fillRect(w.x, w.y, w.w, w.h);
-          ctx.fillStyle = "#475569";
-          if (isH) {
-            ctx.fillRect(w.x, w.y, w.w, 3);
-            ctx.fillRect(w.x, w.y + w.h - 3, w.w, 3);
-            // Translucent cyan-blue glass band
-            ctx.fillStyle = "rgba(125, 211, 252, 0.34)";
-            ctx.fillRect(w.x + 2, w.y + 4, w.w - 4, w.h - 8);
-            // Specular glint line
-            ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
-            ctx.fillRect(w.x + 4, w.y + 5.5, w.w - 8, 1.8);
-            // Aluminum mullions
-            ctx.fillStyle = "#1e293b";
-            const panes = w.w >= 72 ? 3 : 2;
-            for (let m = 1; m < panes; m++) {
-              const mx = Math.round(w.x + (w.w * m) / panes);
-              ctx.fillRect(mx - 1, w.y + 2, 2, w.h - 4);
+          if (w.broken) {
+            const stub = 5;
+            if (isH) {
+              // Outer thin broken sill rails
+              ctx.fillStyle = "rgba(71, 85, 105, 0.55)";
+              ctx.fillRect(w.x, w.y, w.w, 1.5);
+              ctx.fillRect(w.x, w.y + w.h - 1.5, w.w, 1.5);
+              // Short dark steel frame stubs at both ends
+              ctx.fillStyle = "#1e293b";
+              ctx.fillRect(w.x, w.y, stub, w.h);
+              ctx.fillRect(w.x + w.w - stub, w.y, stub, w.h);
+              ctx.fillStyle = "#475569";
+              ctx.fillRect(w.x, w.y, stub, 2.5);
+              ctx.fillRect(w.x, w.y + w.h - 2.5, stub, 2.5);
+              ctx.fillRect(w.x + w.w - stub, w.y, stub, 2.5);
+              ctx.fillRect(w.x + w.w - stub, w.y + w.h - 2.5, stub, 2.5);
+              // Jagged translucent cyan glass teeth sticking inward from both ends
+              const teeth = [
+                { y0: w.y + 2, y1: w.y + 6.5, len: 6 },
+                { y0: w.y + w.h * 0.35, y1: w.y + w.h * 0.65, len: 4.5 },
+                { y0: w.y + w.h - 6.5, y1: w.y + w.h - 2, len: 7 }
+              ];
+              ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+              ctx.strokeStyle = "rgba(224, 242, 254, 0.85)";
+              ctx.lineWidth = 0.8;
+              for (const t of teeth) {
+                const lx = w.x + stub;
+                const ym = (t.y0 + t.y1) / 2;
+                ctx.beginPath();
+                ctx.moveTo(lx, t.y0);
+                ctx.lineTo(lx + t.len, ym);
+                ctx.lineTo(lx, t.y1);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                const rx = w.x + w.w - stub;
+                ctx.beginPath();
+                ctx.moveTo(rx, t.y0);
+                ctx.lineTo(rx - t.len * 0.9, ym);
+                ctx.lineTo(rx, t.y1);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+              }
+            } else {
+              // Outer thin broken sill rails
+              ctx.fillStyle = "rgba(71, 85, 105, 0.55)";
+              ctx.fillRect(w.x, w.y, 1.5, w.h);
+              ctx.fillRect(w.x + w.w - 1.5, w.y, 1.5, w.h);
+              // Short dark steel frame stubs at both ends
+              ctx.fillStyle = "#1e293b";
+              ctx.fillRect(w.x, w.y, w.w, stub);
+              ctx.fillRect(w.x, w.y + w.h - stub, w.w, stub);
+              ctx.fillStyle = "#475569";
+              ctx.fillRect(w.x, w.y, 2.5, stub);
+              ctx.fillRect(w.x + w.w - 2.5, w.y, 2.5, stub);
+              ctx.fillRect(w.x, w.y + w.h - stub, 2.5, stub);
+              ctx.fillRect(w.x + w.w - 2.5, w.y + w.h - stub, 2.5, stub);
+              // Jagged translucent cyan glass teeth sticking inward from both ends
+              const teeth = [
+                { x0: w.x + 2, x1: w.x + 6.5, len: 6 },
+                { x0: w.x + w.w * 0.35, x1: w.x + w.w * 0.65, len: 4.5 },
+                { x0: w.x + w.w - 6.5, x1: w.x + w.w - 2, len: 7 }
+              ];
+              ctx.fillStyle = "rgba(186, 230, 253, 0.72)";
+              ctx.strokeStyle = "rgba(224, 242, 254, 0.85)";
+              ctx.lineWidth = 0.8;
+              for (const t of teeth) {
+                const ty = w.y + stub;
+                const xm = (t.x0 + t.x1) / 2;
+                ctx.beginPath();
+                ctx.moveTo(t.x0, ty);
+                ctx.lineTo(xm, ty + t.len);
+                ctx.lineTo(t.x1, ty);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                const by = w.y + w.h - stub;
+                ctx.beginPath();
+                ctx.moveTo(t.x0, by);
+                ctx.lineTo(xm, by - t.len * 0.9);
+                ctx.lineTo(t.x1, by);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+              }
             }
           } else {
-            ctx.fillRect(w.x, w.y, 3, w.h);
-            ctx.fillRect(w.x + w.w - 3, w.y, 3, w.h);
-            ctx.fillStyle = "rgba(125, 211, 252, 0.34)";
-            ctx.fillRect(w.x + 4, w.y + 2, w.w - 8, w.h - 4);
-            ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
-            ctx.fillRect(w.x + 5.5, w.y + 4, 1.8, w.h - 8);
+            // Dark steel frame & outer stone sill
             ctx.fillStyle = "#1e293b";
-            const panes = w.h >= 72 ? 3 : 2;
-            for (let m = 1; m < panes; m++) {
-              const my = Math.round(w.y + (w.h * m) / panes);
-              ctx.fillRect(w.x + 2, my - 1, w.w - 4, 2);
+            ctx.fillRect(w.x, w.y, w.w, w.h);
+            ctx.fillStyle = "#475569";
+            if (isH) {
+              ctx.fillRect(w.x, w.y, w.w, 3);
+              ctx.fillRect(w.x, w.y + w.h - 3, w.w, 3);
+              // Translucent cyan-blue glass band
+              ctx.fillStyle = "rgba(125, 211, 252, 0.34)";
+              ctx.fillRect(w.x + 2, w.y + 4, w.w - 4, w.h - 8);
+              // Specular glint line
+              ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
+              ctx.fillRect(w.x + 4, w.y + 5.5, w.w - 8, 1.8);
+              // Aluminum mullions
+              ctx.fillStyle = "#1e293b";
+              const panes = w.w >= 72 ? 3 : 2;
+              for (let m = 1; m < panes; m++) {
+                const mx = Math.round(w.x + (w.w * m) / panes);
+                ctx.fillRect(mx - 1, w.y + 2, 2, w.h - 4);
+              }
+            } else {
+              ctx.fillRect(w.x, w.y, 3, w.h);
+              ctx.fillRect(w.x + w.w - 3, w.y, 3, w.h);
+              ctx.fillStyle = "rgba(125, 211, 252, 0.34)";
+              ctx.fillRect(w.x + 4, w.y + 2, w.w - 8, w.h - 4);
+              ctx.fillStyle = "rgba(224, 242, 254, 0.72)";
+              ctx.fillRect(w.x + 5.5, w.y + 4, 1.8, w.h - 8);
+              ctx.fillStyle = "#1e293b";
+              const panes = w.h >= 72 ? 3 : 2;
+              for (let m = 1; m < panes; m++) {
+                const my = Math.round(w.y + (w.h * m) / panes);
+                ctx.fillRect(w.x + 2, my - 1, w.w - 4, 2);
+              }
             }
           }
         } else if (w.kind === "counter") {
@@ -4347,6 +4438,57 @@
           ctx.stroke();
           continue;
         }
+        if (civ.knockoutTimer > 0) {
+          const pct = Math.max(0, Math.min(1, civ.knockoutTimer / TUNING.civKnockoutDuration));
+          // Shadow
+          ctx.fillStyle = "rgba(0,0,0,0.3)";
+          ctx.beginPath();
+          ctx.ellipse(civ.x + 1, civ.y + 2, civ.radius + 2, civ.radius - 1, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 30s knockout countdown ring
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(civ.x, civ.y, civ.radius + 7, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(civ.x, civ.y, civ.radius + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+          ctx.stroke();
+
+          // Collapsed body
+          ctx.save();
+          ctx.translate(civ.x, civ.y);
+          ctx.rotate(civ.angle + 0.5);
+          ctx.fillStyle = "#1e293b";
+          ctx.beginPath();
+          ctx.ellipse(0, 0, civ.radius + 2, civ.radius - 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Closed eyes
+          ctx.strokeStyle = "#bae6fd";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(2, -4.5);
+          ctx.lineTo(5, -2.5);
+          ctx.moveTo(2, 4.5);
+          ctx.lineTo(5, 2.5);
+          ctx.stroke();
+          ctx.restore();
+
+          // Above-head KO countdown
+          ctx.font = "800 10px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#38bdf8";
+          ctx.fillText(`KO ${Math.ceil(civ.knockoutTimer)}s`, civ.x, civ.y - 22);
+          continue;
+        }
         const scared = civ.scaredTimer > 0;
         const calling = civ.calling;
 
@@ -4955,13 +5097,16 @@
         const a = Math.max(0, tr.life / tr.maxLife);
         const isCrimson = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player";
         const isCopShot = tr.hitKind === "cop_shot";
+        const isWindow = tr.hitKind === "window";
         ctx.strokeStyle = isCrimson
           ? `rgba(239, 68, 68, ${a})`
           : isCopShot
             ? `rgba(251, 146, 60, ${a})`
-            : tr.hit
-              ? `rgba(52, 211, 153, ${a})`
-              : `rgba(253, 224, 71, ${a})`;
+            : isWindow
+              ? `rgba(125, 211, 252, ${a})`
+              : tr.hit
+                ? `rgba(52, 211, 153, ${a})`
+                : `rgba(253, 224, 71, ${a})`;
         ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo(tr.x1, tr.y1);
@@ -4972,9 +5117,11 @@
           ? `rgba(248, 113, 113, ${a})`
           : isCopShot
             ? `rgba(253, 186, 116, ${a})`
-            : tr.hit
-              ? `rgba(110, 231, 183, ${a})`
-              : `rgba(254, 240, 138, ${a})`;
+            : isWindow
+              ? `rgba(224, 242, 254, ${a})`
+              : tr.hit
+                ? `rgba(110, 231, 183, ${a})`
+                : `rgba(254, 240, 138, ${a})`;
         ctx.beginPath();
         ctx.arc(tr.x2, tr.y2, tr.hit ? 7 * a + 2 : 4 * a + 1, 0, Math.PI * 2);
         ctx.fill();
@@ -5203,7 +5350,7 @@
         for (const civ of state.civilians || []) {
           if (civ.dead) continue;
           if (isPointHiddenInRoom(state, civ.x, civ.y, false)) continue;
-          ctx.fillStyle = civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
+          ctx.fillStyle = civ.knockoutTimer > 0 ? "#38bdf8" : civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
           ctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
         }
 
@@ -5690,6 +5837,48 @@
       ctx.restore();
     }
 
+    function drawGlassShards(state, view) {
+      const shards = state.glassShards;
+      if (!shards || !shards.length) return;
+      for (let i = 0; i < shards.length; i++) {
+        const sh = shards[i];
+        if (view && !circleInView(sh.x, sh.y, 14, view)) continue;
+        const pts = sh.pts;
+        if (!pts || pts.length < 3) continue;
+
+        ctx.save();
+        ctx.translate(sh.x, sh.y);
+        ctx.rotate(sh.rot);
+
+        // Subtle contact shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x + 1, pts[0].y + 1.5);
+        for (let v = 1; v < pts.length; v++) {
+          ctx.lineTo(pts[v].x + 1, pts[v].y + 1.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Translucent shard polygon with crisp edge glint
+        ctx.globalAlpha = sh.alpha;
+        ctx.fillStyle = sh.tint;
+        ctx.strokeStyle = `rgba(240, 249, 255, ${(sh.alpha * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 0.75;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let v = 1; v < pts.length; v++) {
+          ctx.lineTo(pts[v].x, pts[v].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
     function render(state, isTitleBackdrop) {
       const { w, h } = resize();
       const bp = state.blueprint;
@@ -5771,6 +5960,7 @@
       drawStreetlightGlows(bp, view);
       drawDoorwaySpills(state, view);
       drawInteriorZones(bp, view);
+      drawGlassShards(state, view);
       drawWalls(bp, view, "interior");
       drawProps(bp, state.time, view);
       drawLoot(state, view, isTitleBackdrop);
