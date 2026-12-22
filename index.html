@@ -29,6 +29,10 @@
           </div>
           <div class="hud-sub" id="hudBagInfo">Hot $0 · Fenced $0</div>
           <div class="hud-sub hud-hideout-only" id="hudHideoutSub">Walk into RV for Computer · Exit North to Rob</div>
+          <div class="toolbelt-hud" id="hudToolBelt">
+            <div class="toolbelt-label">TOOL BELT</div>
+            <div class="toolbelt-grid" id="hudToolBeltGrid"></div>
+          </div>
           <div class="bag-grid" id="hudBagGrid"></div>
         </div>
         <div class="hud-card hud-heat-card">
@@ -129,7 +133,17 @@
           </div>
         </div>
 
+        <div class="terminal-tabs" id="terminalTabs">
+          <button id="tabUpgrades" class="terminal-tab active" type="button" data-tab="upgrades">Upgrades</button>
+          <button id="tabShop" class="terminal-tab" type="button" data-tab="shop">Shop</button>
+        </div>
+
         <div class="upgrade-grid" id="upgradeGrid"></div>
+
+        <div class="shop-section hidden" id="shopSection">
+          <div class="shop-belt-panel" id="shopBeltPanel"></div>
+          <div class="shop-grid" id="shopGrid"></div>
+        </div>
 
         <div class="hideout-footer">
           <div class="seed-row compact">

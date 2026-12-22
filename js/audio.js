@@ -145,6 +145,11 @@
       noiseBurst(0.12, 0.17);
       tone(160, 62, 0.14, "square", 0.12);
     },
+    armorBlock() {
+      noiseBurst(0.08, 0.12, "bandpass", 1800);
+      tone(880, 340, 0.12, "triangle", 0.11);
+      tone(1320, 660, 0.08, "sine", 0.07, 0.02);
+    },
     copKill() {
       noiseBurst(0.24, 0.18);
       tone(140, 44, 0.3, "sawtooth", 0.15);

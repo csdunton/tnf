@@ -170,6 +170,35 @@
       ui.refreshHideout(save);
       ui.refreshTitle(save);
     },
+    onBuyToolBeltItem(itemId) {
+      const def = config.TOOLBELT_ITEMS[itemId];
+      if (!def) return;
+      const maxSlots = config.maxToolBeltSlots(save.upgrades);
+      if (save.bank < def.cost) return;
+      if (!config.canAddToolBeltItem(save.toolBelt, maxSlots, itemId)) return;
+      save.bank -= def.cost;
+      config.addToolBeltItem(save.toolBelt, maxSlots, itemId);
+      config.persistSave(save);
+      audio.upgrade();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        const p = runState.players[0];
+        p.stats = sim.computePlayerStats(save.upgrades);
+        p.toolBelt = config.cloneToolBelt(save.toolBelt);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onDiscardToolBeltSlot(slotIndex) {
+      if (!Array.isArray(save.toolBelt) || slotIndex < 0 || slotIndex >= save.toolBelt.length) return;
+      save.toolBelt.splice(slotIndex, 1);
+      config.persistSave(save);
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        runState.players[0].toolBelt = config.cloneToolBelt(save.toolBelt);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
+    },
     onRetrySeed() {
       audio.unlock();
       runState = sim.createRunState(
@@ -296,6 +325,7 @@
       else if (ev.type === "civ_kill") audio.civKill();
       else if (ev.type === "cop_gunshot") audio.copGunshot();
       else if (ev.type === "player_hit") audio.playerHit();
+      else if (ev.type === "armor_block") audio.armorBlock();
       else if (ev.type === "cop_kill") audio.copKill();
       else if (ev.type === "unlock") audio.unlock();
       else if (ev.type === "panel_disable") audio.panelDisable();
@@ -371,6 +401,13 @@
       knockoutPressed = false;
 
       sim.stepSimulation(runState, input, dt);
+      if (runState.players[0].toolBeltDirty) {
+        runState.players[0].toolBeltDirty = false;
+        if (!runState.blueprint.isDebug) {
+          save.toolBelt = config.cloneToolBelt(runState.players[0].toolBelt);
+          config.persistSave(save);
+        }
+      }
       consumeAudioEvents();
       ui.updateHUD(runState, save, activeSeed);
 

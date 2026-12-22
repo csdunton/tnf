@@ -273,12 +273,37 @@
     </svg>`
   };
 
+  const TOOLBELT_SVGS = {
+    silent_lockpick: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="9" cy="18.5" r="5" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/>
+      <circle cx="9" cy="18.5" r="2" fill="#38bdf8"/>
+      <line x1="12.6" y1="14.9" x2="22.5" y2="5" stroke="#7dd3fc" stroke-width="2.2" stroke-linecap="round"/>
+      <polyline points="19.5,8 22.8,11.3 25,9" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M5 10 A5.5 5.5 0 0 1 11 5.5" fill="none" stroke="#bae6fd" stroke-width="1.4" stroke-dasharray="2 2"/>
+      <line x1="4" y1="4.5" x2="11.5" y2="12" stroke="#94a3b8" stroke-width="1.3" stroke-linecap="round"/>
+    </svg>`,
+    speed_lockpick: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="8.5" cy="19" r="4.8" fill="#0f172a" stroke="#f5b942" stroke-width="2"/>
+      <line x1="12" y1="15.5" x2="22.5" y2="5" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/>
+      <polyline points="19.2,8.3 22.6,11.6 25.2,9" fill="none" stroke="#f5b942" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <polygon points="8.5,3 11,8.5 8,8.5 9.8,13 5.2,7.2 8.2,7.2" fill="#fbbf24"/>
+    </svg>`,
+    armor_plate: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <path d="M7 4.5 L21 4.5 L24 8.5 L22.5 21.5 L14 25 L5.5 21.5 L4 8.5 Z" fill="#1e293b" stroke="#60a5fa" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M9 7.5 L19 7.5 L20.8 10 L19.8 19.6 L14 22 L8.2 19.6 L7.2 10 Z" fill="#1d4ed8"/>
+      <line x1="9" y1="12.5" x2="19" y2="12.5" stroke="#93c5fd" stroke-width="1.5"/>
+      <line x1="9.5" y1="16.5" x2="18.5" y2="16.5" stroke="#93c5fd" stroke-width="1.3"/>
+      <line x1="14" y1="7.5" x2="14" y2="22" stroke="rgba(191,219,254,0.45)" stroke-width="1.2"/>
+    </svg>`
+  };
+
   function createUI(callbacks) {
     const els = {
       hud: document.getElementById("hud"),
       hudBank: document.getElementById("hudBank"),
       hudRunLoot: document.getElementById("hudRunLoot"),
       hudBagInfo: document.getElementById("hudBagInfo"),
+      hudToolBeltGrid: document.getElementById("hudToolBeltGrid"),
       hudBagGrid: document.getElementById("hudBagGrid"),
       hudHeatLabel: document.getElementById("hudHeatLabel"),
       hudHeatStars: document.getElementById("hudHeatStars"),
@@ -299,7 +324,12 @@
 
       hideoutOverlay: document.getElementById("hideoutOverlay"),
       hideoutBank: document.getElementById("hideoutBank"),
+      tabUpgrades: document.getElementById("tabUpgrades"),
+      tabShop: document.getElementById("tabShop"),
       upgradeGrid: document.getElementById("upgradeGrid"),
+      shopSection: document.getElementById("shopSection"),
+      shopBeltPanel: document.getElementById("shopBeltPanel"),
+      shopGrid: document.getElementById("shopGrid"),
       hideoutSeedInput: document.getElementById("hideoutSeedInput"),
 
       resultOverlay: document.getElementById("resultOverlay"),
@@ -345,6 +375,16 @@
     document.getElementById("btnCloseComputer").addEventListener("click", () => {
       if (callbacks.onCloseComputer) callbacks.onCloseComputer();
     });
+    let activeTerminalTab = "upgrades";
+    function setTerminalTab(tab) {
+      activeTerminalTab = tab === "shop" ? "shop" : "upgrades";
+      els.tabUpgrades.classList.toggle("active", activeTerminalTab === "upgrades");
+      els.tabShop.classList.toggle("active", activeTerminalTab === "shop");
+      els.upgradeGrid.classList.toggle("hidden", activeTerminalTab !== "upgrades");
+      els.shopSection.classList.toggle("hidden", activeTerminalTab !== "shop");
+    }
+    els.tabUpgrades.addEventListener("click", () => setTerminalTab("upgrades"));
+    els.tabShop.addEventListener("click", () => setTerminalTab("shop"));
     function handleResetSaveClick() {
       if (confirm("Reset your bankroll and all hideout upgrades?")) {
         callbacks.onResetSave();
@@ -367,6 +407,7 @@
     });
 
     let lastBagSig = "";
+    let lastToolBeltSig = "";
 
     function showScreen(screen) {
       const inWorld = screen === "playing" || screen === "hideout";
@@ -382,11 +423,44 @@
             : "Return to Hideout (forfeit run loot)";
       }
       if (screen === "playing") lastBagSig = "";
+      if (inWorld) lastToolBeltSig = "";
     }
 
     function setComputerModal(visible, save) {
       els.hideoutOverlay.classList.toggle("hidden", !visible);
-      if (visible && save) refreshHideout(save);
+      if (visible && save) {
+        setTerminalTab(activeTerminalTab);
+        refreshHideout(save);
+      }
+    }
+
+    function renderToolBeltGrid(p) {
+      const { TOOLBELT_ITEMS } = window.TF.config;
+      const slots = p.stats.toolBeltSlots || 1;
+      const belt = Array.isArray(p.toolBelt) ? p.toolBelt : [];
+      const sig = `${slots}|${belt.map((s) => `${s.id}:${s.count}`).join(",")}`;
+      if (sig === lastToolBeltSig) return;
+      lastToolBeltSig = sig;
+
+      els.hudToolBeltGrid.innerHTML = "";
+      for (let i = 0; i < slots; i++) {
+        const slot = document.createElement("div");
+        const entry = belt[i];
+        const def = entry ? TOOLBELT_ITEMS[entry.id] : null;
+        if (entry && def) {
+          slot.className = "toolbelt-slot filled";
+          const iconSvg = TOOLBELT_SVGS[def.id] || "";
+          slot.innerHTML = `${iconSvg}<span class="toolbelt-count">${entry.count}</span>
+            <div class="bag-tooltip">
+              <div class="bag-tooltip-name">${def.name}</div>
+              <div class="bag-tooltip-val">Stack: ${entry.count}/${def.maxStack}</div>
+              <div class="bag-tooltip-sub toolbelt-tooltip-desc">${def.desc}</div>
+            </div>`;
+        } else {
+          slot.className = "toolbelt-slot";
+        }
+        els.hudToolBeltGrid.appendChild(slot);
+      }
     }
 
     function renderBagGrid(p, bp) {
@@ -446,7 +520,14 @@
     }
 
     function refreshHideout(save) {
-      const { UPGRADES, upgradeCost } = window.TF.config;
+      const {
+        UPGRADES,
+        TOOLBELT_ITEMS,
+        TOOLBELT_SHOP_ORDER,
+        upgradeCost,
+        maxToolBeltSlots,
+        canAddToolBeltItem
+      } = window.TF.config;
       els.hideoutBank.textContent = money(save.bank);
       els.hideoutSeedInput.value = save.lastSeed || "48219";
       els.upgradeGrid.innerHTML = "";
@@ -482,6 +563,78 @@
         card.appendChild(btn);
 
         els.upgradeGrid.appendChild(card);
+      }
+
+      // Render Shop tab: current Tool Belt slots + consumable items
+      const maxSlots = maxToolBeltSlots(save.upgrades);
+      const belt = Array.isArray(save.toolBelt) ? save.toolBelt : [];
+
+      els.shopBeltPanel.innerHTML = "";
+      const info = document.createElement("div");
+      info.className = "shop-belt-info";
+      info.innerHTML = `
+        <div class="shop-belt-title">EQUIPPED TOOL BELT (${belt.length}/${maxSlots} SLOTS)</div>
+        <div class="shop-belt-sub">${maxSlots < 3 ? "Upgrade Tool Belt in the Upgrades tab for up to 3 slots." : "Max capacity unlocked (3/3 slots)."}</div>
+      `;
+      els.shopBeltPanel.appendChild(info);
+
+      const slotsWrap = document.createElement("div");
+      slotsWrap.className = "shop-belt-slots";
+      for (let i = 0; i < maxSlots; i++) {
+        const entry = belt[i];
+        const def = entry ? TOOLBELT_ITEMS[entry.id] : null;
+        const slotEl = document.createElement("div");
+        if (entry && def) {
+          slotEl.className = "shop-belt-slot filled";
+          slotEl.title = `${def.name} (${entry.count}/${def.maxStack})`;
+          slotEl.innerHTML = `${TOOLBELT_SVGS[def.id] || ""}<span class="toolbelt-count">${entry.count}</span>`;
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "shop-belt-clear";
+          clearBtn.title = `Discard ${def.name} stack`;
+          clearBtn.textContent = "×";
+          clearBtn.addEventListener("click", () => {
+            if (callbacks.onDiscardToolBeltSlot) callbacks.onDiscardToolBeltSlot(i);
+          });
+          slotEl.appendChild(clearBtn);
+        } else {
+          slotEl.className = "shop-belt-slot";
+          slotEl.title = "Empty Tool Belt Slot";
+        }
+        slotsWrap.appendChild(slotEl);
+      }
+      els.shopBeltPanel.appendChild(slotsWrap);
+
+      els.shopGrid.innerHTML = "";
+      for (const itemId of TOOLBELT_SHOP_ORDER) {
+        const def = TOOLBELT_ITEMS[itemId];
+        const owned = belt.reduce((sum, s) => sum + (s.id === itemId ? s.count : 0), 0);
+        const canFit = canAddToolBeltItem(belt, maxSlots, itemId);
+        const canAfford = save.bank >= def.cost;
+
+        const card = document.createElement("div");
+        card.className = "shop-card";
+        card.innerHTML = `
+          <div class="shop-card-top">
+            <div class="shop-card-icon">${TOOLBELT_SVGS[def.id] || ""}</div>
+            <div class="shop-card-meta">
+              <div class="upgrade-name">${def.name}</div>
+            </div>
+            <span class="shop-card-stack">Owned ${owned}</span>
+          </div>
+          <div class="upgrade-desc">${def.desc}</div>
+        `;
+
+        const btn = document.createElement("button");
+        btn.className = `btn ${canFit && canAfford ? "primary" : "secondary"} small`;
+        btn.disabled = !canFit || !canAfford;
+        btn.textContent = !canFit ? "BELT FULL" : `Buy · ${money(def.cost)}`;
+        btn.addEventListener("click", () => {
+          if (callbacks.onBuyToolBeltItem) callbacks.onBuyToolBeltItem(itemId);
+        });
+        card.appendChild(btn);
+
+        els.shopGrid.appendChild(card);
       }
     }
 
@@ -543,6 +696,7 @@
         els.hudHpBar.style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
       }
       els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
+      renderToolBeltGrid(p);
 
       if (bp.isHideout) {
         const nextSeed = activeSeed || bp.seed;

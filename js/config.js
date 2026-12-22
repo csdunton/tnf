@@ -406,11 +406,103 @@
       maxLevel: 5,
       baseCost: 500,
       costMult: 1.8
+    },
+    {
+      id: "toolbelt",
+      name: "Tool Belt",
+      desc: "Add +1 extra gear slot to your tool belt (up to 3 slots).",
+      maxLevel: 2,
+      baseCost: 400,
+      costMult: 2.0
     }
   ];
 
+  const TOOLBELT_ITEMS = {
+    silent_lockpick: {
+      id: "silent_lockpick",
+      name: "Silent Lockpick",
+      shortName: "Silent Pick",
+      cost: 220,
+      maxStack: 3,
+      color: "#38bdf8",
+      desc: "Steal your next alarmed item without setting off the alarm. Consumed on use. Stacks up to 3."
+    },
+    speed_lockpick: {
+      id: "speed_lockpick",
+      name: "Speed Lockpick",
+      shortName: "Speed Pick",
+      cost: 160,
+      maxStack: 3,
+      color: "#f5b942",
+      desc: "Lockpick your next locked door 2× faster. Consumed on unlock. Stacks up to 3."
+    },
+    armor_plate: {
+      id: "armor_plate",
+      name: "Armor Plate",
+      shortName: "Armor Plate",
+      cost: 260,
+      maxStack: 3,
+      color: "#60a5fa",
+      desc: "Absorb the next police bullet hit without taking damage. Consumed on hit. Stacks up to 3."
+    }
+  };
+
+  const TOOLBELT_SHOP_ORDER = ["silent_lockpick", "speed_lockpick", "armor_plate"];
+
   function upgradeCost(upgradeDef, currentLevel) {
     return Math.round((upgradeDef.baseCost * Math.pow(upgradeDef.costMult, currentLevel)) / 10) * 10;
+  }
+
+  function maxToolBeltSlots(upgrades) {
+    return TUNING.baseToolBeltSlots + Math.min(2, Math.max(0, (upgrades && upgrades.toolbelt) || 0));
+  }
+
+  function cloneToolBelt(toolBelt) {
+    if (!Array.isArray(toolBelt)) return [];
+    return toolBelt.map((slot) => ({ id: slot.id, count: slot.count }));
+  }
+
+  function sanitizeToolBelt(rawBelt, maxSlots) {
+    if (!Array.isArray(rawBelt)) return [];
+    const cap = Math.max(0, maxSlots || 0);
+    const out = [];
+    for (let i = 0; i < rawBelt.length && out.length < cap; i++) {
+      const slot = rawBelt[i];
+      if (!slot || typeof slot !== "object") continue;
+      const def = TOOLBELT_ITEMS[slot.id];
+      if (!def) continue;
+      const count = Math.floor(Number(slot.count));
+      if (!Number.isFinite(count) || count <= 0) continue;
+      out.push({ id: def.id, count: Math.min(def.maxStack, count) });
+    }
+    return out;
+  }
+
+  function canAddToolBeltItem(toolBelt, maxSlots, itemId) {
+    const def = TOOLBELT_ITEMS[itemId];
+    if (!def || !Array.isArray(toolBelt)) return false;
+    for (let i = 0; i < toolBelt.length; i++) {
+      if (toolBelt[i].id === itemId && toolBelt[i].count < def.maxStack) {
+        return true;
+      }
+    }
+    return toolBelt.length < maxSlots;
+  }
+
+  function addToolBeltItem(toolBelt, maxSlots, itemId) {
+    const def = TOOLBELT_ITEMS[itemId];
+    if (!def || !Array.isArray(toolBelt)) return false;
+    for (let i = 0; i < toolBelt.length; i++) {
+      if (toolBelt[i].id === itemId && toolBelt[i].count < def.maxStack) {
+        toolBelt[i].count += 1;
+        return true;
+      }
+    }
+    if (toolBelt.length < maxSlots) {
+      toolBelt.push({ id: itemId, count: 1 });
+      return true;
+    }
+    return false;
   }
 
   function defaultSave() {
@@ -428,8 +520,10 @@
         shoes: 0,
         stealth: 0,
         smoke: 0,
-        fence: 0
-      }
+        fence: 0,
+        toolbelt: 0
+      },
+      toolBelt: []
     };
   }
 
@@ -441,10 +535,12 @@
       if (!raw) return defaultSave();
       const parsed = JSON.parse(raw);
       const base = defaultSave();
+      const mergedUpgrades = { ...base.upgrades, ...(parsed.upgrades || {}) };
       return {
         ...base,
         ...parsed,
-        upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) }
+        upgrades: mergedUpgrades,
+        toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades))
       };
     } catch (_) {
       return defaultSave();
@@ -474,6 +570,7 @@
     playerRadius: 13,
     copRadius: 14,
     baseBagSlots: 6,
+    baseToolBeltSlots: 1,
     rawHotPenalty: 0.55,
     hotCategoryBonus: 0.4,
     fenceSellTime: 0.85,
@@ -522,8 +619,15 @@
     HOT_CATEGORIES,
     RARITY_INFO,
     UPGRADES,
+    TOOLBELT_ITEMS,
+    TOOLBELT_SHOP_ORDER,
     TUNING,
     upgradeCost,
+    maxToolBeltSlots,
+    cloneToolBelt,
+    sanitizeToolBelt,
+    canAddToolBeltItem,
+    addToolBeltItem,
     defaultSave,
     loadSave,
     persistSave

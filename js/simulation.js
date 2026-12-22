@@ -186,10 +186,11 @@
 
   // --- Simulation ---
   function computePlayerStats(upgrades) {
-    const { TUNING } = window.TF.config;
+    const { TUNING, maxToolBeltSlots } = window.TF.config;
     const u = upgrades || {};
     return {
       bagSlots: TUNING.baseBagSlots + (u.bag || 0) * 2,
+      toolBeltSlots: maxToolBeltSlots(u),
       lootSpeedMult: 1 + (u.lockpick || 0) * 0.16,
       moveSpeed: 185 + (u.shoes || 0) * 14,
       sprintMult: 1.56 + (u.shoes || 0) * 0.04,
@@ -199,6 +200,30 @@
       smokeCharges: 2 + (u.smoke || 0),
       fenceMult: 1 + (u.fence || 0) * 0.12
     };
+  }
+
+  function hasToolBeltItem(p, itemId) {
+    if (!p || !Array.isArray(p.toolBelt)) return false;
+    for (let i = 0; i < p.toolBelt.length; i++) {
+      if (p.toolBelt[i].id === itemId && p.toolBelt[i].count > 0) return true;
+    }
+    return false;
+  }
+
+  function consumeToolBeltItem(p, itemId) {
+    if (!p || !Array.isArray(p.toolBelt)) return false;
+    for (let i = p.toolBelt.length - 1; i >= 0; i--) {
+      const slot = p.toolBelt[i];
+      if (slot.id === itemId && slot.count > 0) {
+        slot.count -= 1;
+        if (slot.count <= 0) {
+          p.toolBelt.splice(i, 1);
+        }
+        p.toolBeltDirty = true;
+        return true;
+      }
+    }
+    return false;
   }
 
   const HEAT_THRESHOLDS = [0, 10, 30, 55, 80];
@@ -341,6 +366,8 @@
         dashDirX: 0,
         dashDirY: -1,
         smokes: stats.smokeCharges,
+        toolBelt: window.TF.config.sanitizeToolBelt(save.toolBelt, stats.toolBeltSlots),
+        toolBeltDirty: false,
         bag: [], // [{ id, name, kind, category, value }]
         fencedCash: 0,
         cashCollected: 0,
@@ -1834,13 +1861,18 @@
     if (bestLoot) {
       const isCash = bestLoot.def.kind === "cash";
       const full = !isCash && p.bag.length >= p.stats.bagSlots;
+      const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
+      const wouldAlarm =
+        !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
+        (Boolean(vaultRoom) || bestLoot.def.value >= 680);
       if (full) {
         state.prompt = { key: "!", text: "Bag full! Sell at Fence or Extract" };
         p.activeAction = null;
       } else {
+        const silentHint = wouldAlarm && hasToolBeltItem(p, "silent_lockpick") ? " · Silent Pick" : "";
         state.prompt = {
           key: "E",
-          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})`
+          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})${silentHint}`
         };
         if (input.interact) {
           const duration = bestLoot.def.lootTime / p.stats.lootSpeedMult;
@@ -1862,11 +1894,13 @@
               addHeat(state, bestLoot.def.heatGain * (p.sneaking ? 0.72 : 1), bestLoot.x, bestLoot.y);
             }
             alertCiviliansOnTheft(state, bestLoot.lotId, bestLoot.x, bestLoot.y);
-            const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
-            if (!isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y)) {
-              if (vaultRoom) {
+            if (wouldAlarm) {
+              if (consumeToolBeltItem(p, "silent_lockpick")) {
+                addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM BYPASSED!", "#38bdf8");
+                state.events.push({ type: "unlock" });
+              } else if (vaultRoom) {
                 triggerVaultAlarm(state, vaultRoom, bestLoot.x, bestLoot.y);
-              } else if (bestLoot.def.value >= 680) {
+              } else {
                 addHeat(state, 16, bestLoot.x, bestLoot.y);
                 emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
                 addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
@@ -1918,13 +1952,15 @@
       const dcx = bestDoor.x + bestDoor.w / 2;
       const dcy = bestDoor.y + bestDoor.h / 2;
       const doorAlarmed = Boolean(bestDoor.isExterior && !isBuildingSecurityDisabled(state, bestDoor.lotId, dcx, dcy));
+      const hasSpeedPick = hasToolBeltItem(p, "speed_lockpick");
+      const speedHint = !observer && hasSpeedPick ? " · 2× Speed Pick" : "";
       state.prompt = {
         key: "E",
         text: observer
           ? `Can't pick unseen! (${observer.kind} has sight!)`
           : doorAlarmed
-          ? `Hold to pick ${bestDoor.label} (ALARMED!)`
-          : `Hold to pick ${bestDoor.label} (stay unseen)`
+          ? `Hold to pick ${bestDoor.label} (ALARMED!)${speedHint}`
+          : `Hold to pick ${bestDoor.label} (stay unseen)${speedHint}`
       };
       if (input.interact) {
         if (observer) {
@@ -1942,9 +1978,11 @@
           }
           p.activeAction = null;
         } else {
-          const duration = bestDoor.pickTime / p.stats.lootSpeedMult;
+          const duration = bestDoor.pickTime / (p.stats.lootSpeedMult * (hasSpeedPick ? 2 : 1));
           if (!p.activeAction || p.activeAction.kind !== "lockpick" || p.activeAction.targetId !== bestDoor.id) {
             p.activeAction = { kind: "lockpick", targetId: bestDoor.id, label: "Picking Lock...", progress: 0, duration };
+          } else {
+            p.activeAction.duration = duration;
           }
           p.activeAction.progress += dt / p.activeAction.duration;
           alertCiviliansOnTheft(state, bestDoor.lotId, p.x, p.y);
@@ -1953,6 +1991,9 @@
               state.committedCrime = true;
             }
             bestDoor.locked = false;
+            if (hasSpeedPick && consumeToolBeltItem(p, "speed_lockpick")) {
+              addPopup(state, dcx, bestDoor.y - 24, "2× SPEED PICK!", "#f5b942");
+            }
             if (doorAlarmed) {
               triggerDoorAlarm(state, bestDoor, dcx, dcy);
             } else {
@@ -2258,10 +2299,16 @@
     if (hitT !== null && hitT < endDist) {
       endDist = hitT;
       hitPlayer = true;
-      p.hp = Math.max(0, p.hp - TUNING.copBulletDamage);
-      p.hitFlashTimer = 0.24;
-      addPopup(state, p.x, p.y - 24, `-${TUNING.copBulletDamage} HP`, "#ef4444");
-      state.events.push({ type: "player_hit" });
+      if (consumeToolBeltItem(p, "armor_plate")) {
+        p.hitFlashTimer = 0.14;
+        addPopup(state, p.x, p.y - 24, "ARMOR BLOCKED!", "#60a5fa");
+        state.events.push({ type: "armor_block" });
+      } else {
+        p.hp = Math.max(0, p.hp - TUNING.copBulletDamage);
+        p.hitFlashTimer = 0.24;
+        addPopup(state, p.x, p.y - 24, `-${TUNING.copBulletDamage} HP`, "#ef4444");
+        state.events.push({ type: "player_hit" });
+      }
     } else if (hitWindow) {
       breakWindow(state, hitWindow, cop.x + sdx * endDist, cop.y + sdy * endDist, sdx, sdy);
     }
@@ -2681,6 +2728,8 @@
     findPathOnNav,
     findVaultRoomAt,
     resolveAlertTarget,
-    getCopSpeed
+    getCopSpeed,
+    hasToolBeltItem,
+    consumeToolBeltItem
   };
 })();
