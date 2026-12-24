@@ -916,5 +916,117 @@
     }
   }
 
+  // Dev/inspection teleport helper: snaps player & camera yaw directly in front of target
+  window.TF.debugJump = function (label) {
+    if (screen !== "playing") {
+      startHeistRun(activeSeed || "48219");
+    }
+    const bp = runState && runState.blueprint;
+    const p = runState && runState.players && runState.players[0];
+    if (!bp || !p) return { ok: false, reason: "no_state" };
+    const key = String(label || "").toLowerCase();
+    let target = null;
+    if (key === "pond") {
+      const pond = (bp.zones || []).find((z) => z.kind === "pond");
+      if (pond) {
+        const tx = pond.x + pond.w / 2;
+        const ty = pond.y + pond.h / 2;
+        target = { x: tx - 28, y: pond.y + pond.h + 44, lookX: tx, lookY: ty };
+      }
+    } else if (key === "vault") {
+      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.roomKind === "vault" && pr.inGlassCase && pr.slotCount >= 2)
+        || (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.roomKind === "vault" && pr.inGlassCase)
+        || (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.inGlassCase);
+      if (unit) {
+        const cx = unit.x + unit.w / 2;
+        const cy = unit.y + unit.h / 2;
+        const room = (bp.rooms || []).find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+        if (room) {
+          const rcx = room.x + room.w / 2;
+          const rcy = room.y + room.h / 2;
+          const dx = rcx - cx;
+          const dy = rcy - cy;
+          const dlen = Math.max(1, Math.hypot(dx, dy));
+          target = { x: cx + (dx / dlen) * 52, y: cy + (dy / dlen) * 52, lookX: cx, lookY: cy };
+        } else {
+          target = { x: cx, y: cy - 48, lookX: cx, lookY: cy };
+        }
+      }
+    } else if (key === "register") {
+      const reg = (runState.loot || []).find((it) => !it.taken && it.def && it.def.id === "register_cash");
+      if (reg) {
+        const ang = (reg.facing != null ? reg.facing : Math.PI / 2);
+        target = { x: reg.x + Math.cos(ang) * 34, y: reg.y + Math.sin(ang) * 34, lookX: reg.x, lookY: reg.y };
+      }
+    } else if (key === "storefront") {
+      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.roomKind !== "vault")
+        || (bp.props || []).find((pr) => pr.kind === "display_unit");
+      if (unit) {
+        const cx = unit.x + unit.w / 2;
+        const cy = unit.y + unit.h / 2;
+        target = { x: cx + (unit.orientation === "v" ? 46 : 0), y: cy + (unit.orientation === "h" ? 46 : 0), lookX: cx, lookY: cy };
+      }
+    } else if (key === "perimeter") {
+      const northWall = (bp.walls || []).find((w) => w.kind === "perimeter" && w.w > w.h && w.y < bp.world.height / 2);
+      if (northWall) {
+        const px = northWall.x + 260;
+        const wy = northWall.y + northWall.h;
+        target = { x: px + 24, y: wy + 72, lookX: px, lookY: wy };
+      }
+    } else if (key === "walkway") {
+      const wz = (bp.zones || []).find((z) => z.kind === "walkway");
+      if (wz) {
+        const cx = wz.x + wz.w / 2;
+        const cy = wz.y + wz.h / 2;
+        const horiz = wz.w >= wz.h;
+        target = horiz
+          ? { x: cx - 50, y: wz.y + wz.h + 44, lookX: cx, lookY: cy }
+          : { x: wz.x + wz.w + 44, y: cy + 20, lookX: cx, lookY: cy };
+      }
+    } else if (key === "panel") {
+      const sp = (bp.securityPanels || [])[0];
+      if (sp) {
+        const dist = 44;
+        let ox = 0, oy = dist;
+        if (sp.side === "N") { ox = 0; oy = -dist; }
+        else if (sp.side === "S") { ox = 0; oy = dist; }
+        else if (sp.side === "W") { ox = -dist; oy = 0; }
+        else if (sp.side === "E") { ox = dist; oy = 0; }
+        target = { x: sp.x + ox, y: sp.y + oy, lookX: sp.x, lookY: sp.y };
+      }
+    } else if (key === "cabinet" || key === "chair") {
+      const wantStyle = key === "cabinet" ? "filing_cabinet" : "lounge_chair";
+      const pr = (bp.props || []).find((p0) => p0.kind === "filler_furniture" && p0.style === wantStyle);
+      if (pr) {
+        const cx = pr.x + (pr.w || 18) / 2;
+        const cy = pr.y + (pr.h || 18) / 2;
+        const dist = 38;
+        let ox = 0, oy = dist;
+        if (pr.wallSide === "N") { ox = 0; oy = dist; }
+        else if (pr.wallSide === "S") { ox = 0; oy = -dist; }
+        else if (pr.wallSide === "W") { ox = dist; oy = 0; }
+        else if (pr.wallSide === "E") { ox = -dist; oy = 0; }
+        target = { x: cx + ox, y: cy + oy, lookX: cx, lookY: cy };
+      }
+    }
+    if (!target) return { ok: false, reason: "target_not_found", label: key };
+    p.x = target.x;
+    p.y = target.y;
+    p.angle = Math.atan2(target.lookY - target.y, target.lookX - target.x);
+    p.vx = 0;
+    p.vy = 0;
+    if (typeof syncFpsAnglesFromPlayer === "function") syncFpsAnglesFromPlayer();
+    renderer.render(runState, false);
+    return { ok: true, label: key, x: Math.round(p.x), y: Math.round(p.y), angle: Number(p.angle.toFixed(2)) };
+  };
+
+  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|panel|cabinet|chair
+  try {
+    const _jumpParam = new URLSearchParams(window.location.search).get("jump");
+    if (_jumpParam) {
+      setTimeout(() => window.TF.debugJump(_jumpParam), 120);
+    }
+  } catch (_) {}
+
   requestAnimationFrame(frame);
 })();

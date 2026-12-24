@@ -540,6 +540,7 @@
         onDesk: !!s.onDesk,
         roomKind: s.roomKind || "main",
         inGlassCase: !!s.inGlassCase,
+        glassCaseId: s.glassCaseId || null,
         caseBroken: false,
         facing: s.facing != null ? s.facing : null
       };
@@ -2463,10 +2464,10 @@
     for (const item of state.loot) {
       if (item.taken) continue;
       const d = dist(p.x, p.y, item.x, item.y);
-      const maxDist = item.onDesk ? 44 : (item.def && item.def.id === "atm_cash" ? 42 : 36);
+      const maxDist = item.onDesk ? 50 : (item.def && item.def.id === "atm_cash" ? 48 : 45);
       if (d > maxDist) continue;
       const angDiff = Math.abs(normalizeAng(Math.atan2(item.y - p.y, item.x - p.x) - p.angle));
-      const maxCone = d < 20 ? 0.62 : 0.48;
+      const maxCone = d < 24 ? 1.05 : 0.82;
       if (angDiff > maxCone) continue;
       if (d > 14 && !hasLineOfSight(p.x, p.y, item.x, item.y, solidWalls, [], state.lockedDoors)) continue;
       const score = angDiff * 42 + d * 0.55;
@@ -2507,9 +2508,10 @@
       const isCash = bestLoot.def.kind === "cash";
       const full = !isCash && p.bag.length >= p.stats.bagSlots;
       const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
+      const isVaultLoot = Boolean(vaultRoom) || bestLoot.roomKind === "vault";
       const wouldAlarm =
         !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
-        (Boolean(vaultRoom) || bestLoot.def.value >= 680);
+        (bestLoot.inGlassCase ? isVaultLoot : (isVaultLoot || bestLoot.def.value >= 680));
       if (full) {
         state.prompt = { key: "!", text: "Bag full! Sell at Fence or Extract" };
         p.activeAction = null;
@@ -2532,6 +2534,13 @@
             bestLoot.taken = true;
             if (bestLoot.inGlassCase && !bestLoot.caseBroken) {
               bestLoot.caseBroken = true;
+              if (bestLoot.glassCaseId) {
+                for (let li = 0; li < state.loot.length; li++) {
+                  if (state.loot[li].glassCaseId === bestLoot.glassCaseId) {
+                    state.loot[li].caseBroken = true;
+                  }
+                }
+              }
               emitNoise(state, bestLoot.x, bestLoot.y, 240, true);
               addPopup(state, bestLoot.x, bestLoot.y - 22, "CASE SHATTERED!", "#7dd3fc");
               state.events.push({ type: "window_break" });
