@@ -21,21 +21,21 @@
     webgl.shadowMap.enabled = false;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x04070e);
-    scene.fog = new THREE.FogExp2(0x04070e, 0.00145);
+    scene.background = new THREE.Color(0x010204);
+    scene.fog = new THREE.FogExp2(0x010204, 0.00145);
 
     const camera = new THREE.PerspectiveCamera(72, 16 / 9, 1.5, 2400);
     scene.add(camera);
 
     // Very dark night-heist lighting (streets stay dark unless near a light source)
-    const hemiLight = new THREE.HemisphereLight(0x22324d, 0x06080e, 0.10);
+    const hemiLight = new THREE.HemisphereLight(0x22324d, 0x06080e, 0.075);
     scene.add(hemiLight);
 
-    const moonLight = new THREE.DirectionalLight(0x6b88b8, 0.10);
+    const moonLight = new THREE.DirectionalLight(0x6b88b8, 0.075);
     moonLight.position.set(600, 1200, -450);
     scene.add(moonLight);
 
-    const rimLight = new THREE.DirectionalLight(0x1e293b, 0.04);
+    const rimLight = new THREE.DirectionalLight(0x1e293b, 0.03);
     rimLight.position.set(-700, 500, 600);
     scene.add(rimLight);
 
@@ -49,12 +49,12 @@
     skyGradCanvas.height = 256;
     const sgCtx = skyGradCanvas.getContext("2d");
     const sg = sgCtx.createLinearGradient(0, 0, 0, 256);
-    sg.addColorStop(0.0, "#02040a");
-    sg.addColorStop(0.28, "#050a16");
-    sg.addColorStop(0.46, "#091326");
-    sg.addColorStop(0.54, "#0b1629");
-    sg.addColorStop(0.62, "#04070e");
-    sg.addColorStop(1.0, "#03050a");
+    sg.addColorStop(0.0, "#000102");
+    sg.addColorStop(0.28, "#010206");
+    sg.addColorStop(0.46, "#02050b");
+    sg.addColorStop(0.54, "#03060d");
+    sg.addColorStop(0.62, "#010204");
+    sg.addColorStop(1.0, "#000102");
     sgCtx.fillStyle = sg;
     sgCtx.fillRect(0, 0, 64, 256);
     const skyGradTex = new THREE.CanvasTexture(skyGradCanvas);
@@ -101,7 +101,7 @@
       sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.48,
       fog: false,
       depthWrite: false
     });
@@ -115,8 +115,8 @@
     moonCanvas.height = 256;
     const mCtx = moonCanvas.getContext("2d");
     const halo = mCtx.createRadialGradient(128, 128, 34, 128, 128, 126);
-    halo.addColorStop(0.0, "rgba(210, 226, 255, 0.55)");
-    halo.addColorStop(0.35, "rgba(130, 165, 220, 0.18)");
+    halo.addColorStop(0.0, "rgba(210, 226, 255, 0.42)");
+    halo.addColorStop(0.35, "rgba(130, 165, 220, 0.13)");
     halo.addColorStop(1.0, "rgba(80, 115, 180, 0.0)");
     mCtx.fillStyle = halo;
     mCtx.fillRect(0, 0, 256, 256);
@@ -136,7 +136,7 @@
     moonTex.encoding = THREE.sRGBEncoding;
     const moonMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(360, 360),
-      new THREE.MeshBasicMaterial({ map: moonTex, transparent: true, fog: false, depthWrite: false })
+      new THREE.MeshBasicMaterial({ map: moonTex, transparent: true, opacity: 0.52, fog: false, depthWrite: false })
     );
     const moonDir = new THREE.Vector3(520, 720, -760).normalize().multiplyScalar(1620);
     moonMesh.position.copy(moonDir);
@@ -151,8 +151,8 @@
     const cCtx = cloudCanvas.getContext("2d");
     [[72, 74, 48], [128, 56, 56], [182, 74, 46], [102, 82, 42], [156, 80, 44]].forEach(([px, py, pr]) => {
       const cg = cCtx.createRadialGradient(px, py, 4, px, py, pr);
-      cg.addColorStop(0.0, "rgba(100, 122, 158, 0.55)");
-      cg.addColorStop(0.6, "rgba(42, 58, 86, 0.25)");
+      cg.addColorStop(0.0, "rgba(72, 92, 126, 0.48)");
+      cg.addColorStop(0.6, "rgba(30, 42, 66, 0.22)");
       cg.addColorStop(1.0, "rgba(18, 28, 46, 0.0)");
       cCtx.fillStyle = cg;
       cCtx.beginPath();
@@ -164,7 +164,7 @@
     const cloudMat = new THREE.MeshBasicMaterial({
       map: cloudTex,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.10,
       fog: false,
       depthWrite: false,
       side: THREE.DoubleSide
@@ -314,22 +314,30 @@
       return mat;
     }
 
-    // Signboard texture cache
-    function makeSignTexture(text, accentColor, bgColor) {
+    // Signboard texture cache (matches 3D sign aspect ratio and auto-fits label text)
+    function makeSignTexture(text, accentColor, bgColor, aspect = 4) {
+      const ch = 128;
+      const cw = Math.max(256, Math.round(ch * aspect));
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 128;
+      c.width = cw;
+      c.height = ch;
       const ctx = c.getContext("2d");
       ctx.fillStyle = bgColor || "#0f172a";
-      ctx.fillRect(0, 0, 512, 128);
+      ctx.fillRect(0, 0, cw, ch);
       ctx.strokeStyle = accentColor || "#f5b942";
       ctx.lineWidth = 8;
-      ctx.strokeRect(6, 6, 500, 116);
+      ctx.strokeRect(6, 6, cw - 12, ch - 12);
+      const label = String(text || "").toUpperCase();
+      let fontSize = 62;
+      ctx.font = `900 ${fontSize}px Segoe UI, sans-serif`;
+      while (ctx.measureText(label).width > cw - 48 && fontSize > 22) {
+        fontSize -= 2;
+        ctx.font = `900 ${fontSize}px Segoe UI, sans-serif`;
+      }
       ctx.fillStyle = accentColor || "#f8fafc";
-      ctx.font = "900 50px Segoe UI, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(text || "").toUpperCase(), 256, 66);
+      ctx.fillText(label, cw / 2, ch / 2 + 2);
       const tex = new THREE.CanvasTexture(c);
       tex.encoding = THREE.sRGBEncoding;
       return tex;
@@ -368,7 +376,7 @@
       map: radialGlowTex,
       color: 0xffc970,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.055,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
@@ -458,6 +466,7 @@
     let animatedLights = []; // { x, y, z, color, intensity, distance, kind, phase }
     let vanBeacons = []; // { mesh, phase }
     let signalHeads = []; // { pr, mat }
+    let flickeringStreetlights = []; // { bulbMat, glowMat, baseGlowOpacity, lightEntry, baseIntensity, seed }
     let minimapCache = { bp: null, canvas: null, scale: 1 };
 
     function trackDisposable(obj) {
@@ -529,6 +538,7 @@
       animatedLights = [];
       vanBeacons = [];
       signalHeads = [];
+      flickeringStreetlights = [];
       minimapCache = { bp: null, canvas: null, scale: 1 };
     }
 
@@ -615,7 +625,18 @@
         }
       }
       for (let i = 0; i < lots.length; i++) {
-        const r = lots[i].buildingRect || lots[i].rect;
+        const l = lots[i];
+        const b1 = l.buildingRect;
+        if (b1 && x >= b1.x - 4 && x <= b1.x + b1.w + 4 && y >= b1.y - 4 && y <= b1.y + b1.h + 4) {
+          return l;
+        }
+        const b2 = l.extraRect;
+        if (b2 && x >= b2.x - 4 && x <= b2.x + b2.w + 4 && y >= b2.y - 4 && y <= b2.y + b2.h + 4) {
+          return l;
+        }
+      }
+      for (let i = 0; i < lots.length; i++) {
+        const r = lots[i].rect;
         if (r && x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) {
           return lots[i];
         }
@@ -904,108 +925,146 @@
       const trimMat = getSimpleMat("roofTrim", 0x334155, { roughness: 0.6, metalness: 0.25 });
       const lightStripMat = getBasicMat("ceilLight", 0xfff3d6);
 
+      function isDoorLocked(d) {
+        for (let i = 0; i < (bp.lockedDoors || []).length; i++) {
+          const ld = bp.lockedDoors[i];
+          if (Math.hypot(ld.x + ld.w / 2 - d.x, ld.y + ld.h / 2 - d.y) < 28) return true;
+        }
+        return false;
+      }
+
       for (const lot of bp.lots || []) {
-        if (!lot.isIndoor || !lot.buildingRect) continue;
-        const br = lot.buildingRect;
+        if (!lot.isIndoor) continue;
+        const buildingRects = [];
+        if (lot.buildingRect) buildingRects.push(lot.buildingRect);
+        if (lot.extraRect) buildingRects.push(lot.extraRect);
+        if (!buildingRects.length) continue;
         const wallH = getLotWallHeight(lot);
         const palette = getLotAccent(lot);
 
-        // Roof slab / ceiling
-        if (lot.type === "hideout_tent") {
-          const tentRoofMat = getSimpleMat("tentRoof", 0x6b7f5d, { roughness: 0.95, side: THREE.DoubleSide });
-          const ridge = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), tentRoofMat);
-          ridge.position.set(br.x + br.w / 2, wallH + 18, br.y + br.h / 2);
-          ridge.rotation.y = Math.PI / 4;
-          ridge.scale.set(br.w * 0.75, 36, br.h * 0.75);
-          worldGroup.add(ridge);
-        } else {
-          addBox(worldGroup, br.x - 2, wallH, br.y - 2, br.w + 4, 8, br.h + 4, roofMat);
-          addFlatRect(worldGroup, br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat);
-          // Interior ceiling fluorescent strips + warm room point light source
-          const cols = br.w > 400 ? 2 : 1;
-          const rows = br.h > 400 ? 2 : 1;
-          const roomTint =
-            lot.type === "electronics" || lot.type === "atm_plaza"
-              ? 0xbfe7ff
-              : lot.type === "jewelry"
-              ? 0xf7d6f0
-              : lot.type === "pawn_shop"
-              ? 0xffdfa8
-              : 0xfff0d1;
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const lx = br.x + (br.w / (cols + 1)) * (c + 1);
-              const lz = br.y + (br.h / (rows + 1)) * (r + 1);
-              addBox(worldGroup, lx - 28, wallH - 2, lz - 4, 56, 2, 8, lightStripMat);
-              animatedLights.push({
-                key: `rm_${lx}_${lz}`,
-                x: lx,
-                y: wallH - 12,
-                z: lz,
-                color: roomTint,
-                intensity: 1.65,
-                distance: 340,
-                kind: "room"
-              });
+        for (const br of buildingRects) {
+          // Roof slab / ceiling
+          if (lot.type === "hideout_tent") {
+            const tentRoofMat = getSimpleMat("tentRoof", 0x6b7f5d, { roughness: 0.95, side: THREE.DoubleSide });
+            const ridge = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), tentRoofMat);
+            ridge.position.set(br.x + br.w / 2, wallH + 18, br.y + br.h / 2);
+            ridge.rotation.y = Math.PI / 4;
+            ridge.scale.set(br.w * 0.75, 36, br.h * 0.75);
+            worldGroup.add(ridge);
+          } else {
+            addBox(worldGroup, br.x - 2, wallH, br.y - 2, br.w + 4, 8, br.h + 4, roofMat);
+            queueStaticInstance("plane", ceilingMat, br.x + br.w / 2, wallH - 0.15, br.y + br.h / 2, br.w - 4, br.h - 4, 1, Math.PI / 2, 0, 0);
+            // Interior ceiling fluorescent strips + warm room point light source
+            const cols = br.w > 400 ? 2 : 1;
+            const rows = br.h > 400 ? 2 : 1;
+            const roomTint =
+              lot.type === "electronics" || lot.type === "atm_plaza"
+                ? 0xbfe7ff
+                : lot.type === "jewelry"
+                ? 0xf7d6f0
+                : lot.type === "pawn_shop"
+                ? 0xffdfa8
+                : 0xfff0d1;
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                const lx = br.x + (br.w / (cols + 1)) * (c + 1);
+                const lz = br.y + (br.h / (rows + 1)) * (r + 1);
+                addBox(worldGroup, lx - 28, wallH - 2, lz - 4, 56, 2, 8, lightStripMat);
+                animatedLights.push({
+                  key: `rm_${lx}_${lz}`,
+                  x: lx,
+                  y: wallH - 12,
+                  z: lz,
+                  color: roomTint,
+                  intensity: 1.65,
+                  distance: 340,
+                  kind: "room"
+                });
+              }
             }
-          }
-          // Accent parapet strip around roof edge
-          const accentRoofMat = getSimpleMat(`accent_${lot.type}`, new THREE.Color(palette.accent).getHex(), {
-            roughness: 0.5,
-            metalness: 0.25,
-            emissive: new THREE.Color(palette.accent).getHex(),
-            emissiveIntensity: 0.2
-          });
-          addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, br.w + 6, 3.5, 4, accentRoofMat);
-          addBox(worldGroup, br.x - 3, wallH - 1, br.y + br.h - 1, br.w + 6, 3.5, 4, accentRoofMat);
-          addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
-          addBox(worldGroup, br.x + br.w - 1, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
-          // Roof AC box for silhouette interest
-          if (lot.type !== "hideout_rv" && lot.type !== "hideout_shed") {
-            addBox(worldGroup, br.x + 28, wallH + 8, br.y + 28, 42, 16, 32, trimMat);
+            // Accent parapet strip around roof edge
+            const accentRoofMat = getSimpleMat(`accent_${lot.type}`, new THREE.Color(palette.accent).getHex(), {
+              roughness: 0.5,
+              metalness: 0.25,
+              emissive: new THREE.Color(palette.accent).getHex(),
+              emissiveIntensity: 0.2
+            });
+            addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, br.w + 6, 3.5, 4, accentRoofMat);
+            addBox(worldGroup, br.x - 3, wallH - 1, br.y + br.h - 1, br.w + 6, 3.5, 4, accentRoofMat);
+            addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
+            addBox(worldGroup, br.x + br.w - 1, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
+            // Roof AC box for silhouette interest
+            if (lot.type !== "hideout_rv" && lot.type !== "hideout_shed") {
+              addBox(worldGroup, br.x + 28, wallH + 8, br.y + 28, 42, 16, 32, trimMat);
+            }
           }
         }
 
-        // Storefront sign facing outward from primary door
-        if (lot.label && lot.doors && lot.doors.length && lot.type !== "hideout_tent") {
-          const d0 = lot.doors[0];
-          const tex = trackDisposable(makeSignTexture(lot.label, palette.accent, palette.signBg));
-          const smat = trackDisposable(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
-          const sign = new THREE.Mesh(unitPlaneGeo, smat);
-          const signW = Math.min(br.w * 0.6, 130);
-          const signH = 24;
-          const sy = Math.min(wallH - 6, 86);
-          if (d0.side === "N") {
-            sign.position.set(d0.x, sy, br.y - 1.5);
-            sign.rotation.y = Math.PI;
-          } else if (d0.side === "S") {
-            sign.position.set(d0.x, sy, br.y + br.h + 1.5);
-          } else if (d0.side === "W") {
-            sign.position.set(br.x - 1.5, sy, d0.y);
-            sign.rotation.y = -Math.PI / 2;
-          } else {
-            sign.position.set(br.x + br.w + 1.5, sy, d0.y);
-            sign.rotation.y = Math.PI / 2;
+        const br = lot.buildingRect || buildingRects[0];
+        const doorH = lot.type === "hideout_tent" ? 48 : 72;
+        const topBound = wallH - 1;
+        const availH = topBound - doorH;
+
+        // Storefront signs centered between top of doorframe and roof parapet, on unlocked entrances only
+        if (lot.label && lot.doors && lot.doors.length && lot.type !== "hideout_tent" && availH >= 12) {
+          const signH = Math.min(24, availH - 4);
+          const sy = (doorH + topBound) / 2;
+          const unlockedDoors = lot.doors.filter((d) => !isDoorLocked(d));
+
+          for (const r of buildingRects) {
+            const wingDoors = unlockedDoors.filter((d) =>
+              (d.side === "N" && Math.abs(d.y - r.y) < 1 && d.x >= r.x - 1 && d.x <= r.x + r.w + 1) ||
+              (d.side === "S" && Math.abs(d.y - (r.y + r.h)) < 1 && d.x >= r.x - 1 && d.x <= r.x + r.w + 1) ||
+              (d.side === "W" && Math.abs(d.x - r.x) < 1 && d.y >= r.y - 1 && d.y <= r.y + r.h + 1) ||
+              (d.side === "E" && Math.abs(d.x - (r.x + r.w)) < 1 && d.y >= r.y - 1 && d.y <= r.y + r.h + 1)
+            );
+            if (!wingDoors.length) continue;
+            const doubleDoors = wingDoors.filter((d) => d.variant === "double");
+            const signDoors = doubleDoors.length ? doubleDoors : [wingDoors[0]];
+
+            for (const d of signDoors) {
+              const faceSpan = d.side === "N" || d.side === "S" ? r.w : r.h;
+              const signW = Math.min(faceSpan - 16, Math.max(signH * 5.2, 92), 132);
+              const tex = trackDisposable(makeSignTexture(lot.label, palette.accent, palette.signBg, signW / signH));
+              const smat = trackDisposable(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+              const sign = new THREE.Mesh(unitPlaneGeo, smat);
+              const halfW = signW / 2 + 4;
+              if (d.side === "N") {
+                const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
+                sign.position.set(cx, sy, d.y - 1.5);
+                sign.rotation.y = Math.PI;
+              } else if (d.side === "S") {
+                const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
+                sign.position.set(cx, sy, d.y + 1.5);
+              } else if (d.side === "W") {
+                const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
+                sign.position.set(d.x - 1.5, sy, cz);
+                sign.rotation.y = -Math.PI / 2;
+              } else {
+                const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
+                sign.position.set(d.x + 1.5, sy, cz);
+                sign.rotation.y = Math.PI / 2;
+              }
+              sign.scale.set(signW, signH, 1);
+              worldGroup.add(sign);
+            }
           }
-          sign.scale.set(signW, signH, 1);
-          worldGroup.add(sign);
         }
 
         // Doorway lintel headers so doorways feel like real openings (y = 72..wallH)
-        const doorH = lot.type === "hideout_tent" ? 48 : 72;
         if (wallH > doorH && lot.doors) {
           const wt = bp.world.wallThickness || 16;
           const headerMat = getSimpleMat(`lintel_${lot.type}`, palette.ext, { roughness: 0.85 });
           for (const d of lot.doors) {
             const dw = d.w || 38;
             if (d.side === "N") {
-              addBox(worldGroup, d.x - dw / 2, doorH, br.y, dw, wallH - doorH, wt, headerMat);
+              addBox(worldGroup, d.x - dw / 2, doorH, d.y, dw, wallH - doorH, wt, headerMat);
             } else if (d.side === "S") {
-              addBox(worldGroup, d.x - dw / 2, doorH, br.y + br.h - wt, dw, wallH - doorH, wt, headerMat);
+              addBox(worldGroup, d.x - dw / 2, doorH, d.y - wt, dw, wallH - doorH, wt, headerMat);
             } else if (d.side === "W") {
-              addBox(worldGroup, br.x, doorH, d.y - dw / 2, wt, wallH - doorH, dw, headerMat);
+              addBox(worldGroup, d.x, doorH, d.y - dw / 2, wt, wallH - doorH, dw, headerMat);
             } else if (d.side === "E") {
-              addBox(worldGroup, br.x + br.w - wt, doorH, d.y - dw / 2, wt, wallH - doorH, dw, headerMat);
+              addBox(worldGroup, d.x - wt, doorH, d.y - dw / 2, wt, wallH - doorH, dw, headerMat);
             }
           }
         }
@@ -1081,8 +1140,9 @@
           const wallColor = getLotAccent(lot).ext;
           const sillMat = getSimpleMat(`wSill_${lot ? lot.type : "gen"}`, wallColor, { roughness: 0.85 });
 
-          // Low sill (0..8) and top lintel header (72..wallH)
+          // Low sill (0..8), continuous baseboard trim (0..5), and top lintel header (72..wallH)
           addBox(worldGroup, w.x, 0, w.y, w.w, 8, w.h, sillMat);
+          addBox(worldGroup, w.x - 0.3, 0, w.y - 0.3, w.w + 0.6, 5, w.h + 0.6, frameMat);
           if (wallH > 72) {
             addBox(worldGroup, w.x, 72, w.y, w.w, wallH - 72, w.h, sillMat);
           }
@@ -1218,10 +1278,42 @@
           const armDz = lz - pr.y;
           const armLen = Math.max(4, Math.hypot(armDx, armDz));
           queueStaticInstance("box", metalMat, (pr.x + lx) / 2, 114, (pr.y + lz) / 2, armLen, 3.5, 3.5, 0, -Math.atan2(armDz, armDx), 0);
-          queueStaticInstance("box", warmGlowMat, lx, 111, lz, 9, 4, 9);
-          // Persistent static ground light pool so distant streetlights never pop off
-          queueStaticInstance("plane", streetGlowPoolMat, lx, 0.28, lz, 250, 250, 1, -Math.PI / 2, 0, 0, 1);
-          animatedLights.push({ key: `st_${lx}_${lz}`, x: lx, y: 102, z: lz, color: 0xffc970, intensity: 2.15, distance: 330, kind: "street" });
+          const lightState = pr.lightState || "normal";
+          if (lightState === "broken") {
+            queueStaticInstance("box", getSimpleMat("deadBulb", 0x1e2530), lx, 111, lz, 9, 4, 9);
+          } else if (lightState === "damaged") {
+            const bulbMat = trackDisposable(new THREE.MeshBasicMaterial({ color: 0x9c8658 }));
+            const bulbMesh = new THREE.Mesh(unitBoxGeo, bulbMat);
+            bulbMesh.position.set(lx, 111, lz);
+            bulbMesh.scale.set(9, 4, 9);
+            worldGroup.add(bulbMesh);
+
+            const baseGlowOpacity = 0.0275;
+            const glowMat = trackDisposable(new THREE.MeshBasicMaterial({
+              map: radialGlowTex,
+              color: 0xffc970,
+              transparent: true,
+              opacity: baseGlowOpacity,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false
+            }));
+            const glowMesh = new THREE.Mesh(unitPlaneGeo, glowMat);
+            glowMesh.position.set(lx, 0.28, lz);
+            glowMesh.rotation.x = -Math.PI / 2;
+            glowMesh.scale.set(250, 250, 1);
+            glowMesh.renderOrder = 1;
+            worldGroup.add(glowMesh);
+
+            const baseIntensity = 0.27;
+            const lightEntry = { key: `st_${lx}_${lz}`, x: lx, y: 102, z: lz, color: 0xffc970, intensity: baseIntensity, distance: 320, kind: "street", flicker: true };
+            animatedLights.push(lightEntry);
+            flickeringStreetlights.push({ bulbMat, glowMat, baseGlowOpacity, lightEntry, baseIntensity, seed: pr.flickerSeed || 0 });
+          } else {
+            queueStaticInstance("box", getBasicMat("streetBulb", 0xcfb67e), lx, 111, lz, 9, 4, 9);
+            // Persistent static ground light pool so distant streetlights never pop off
+            queueStaticInstance("plane", streetGlowPoolMat, lx, 0.28, lz, 250, 250, 1, -Math.PI / 2, 0, 0, 1);
+            animatedLights.push({ key: `st_${lx}_${lz}`, x: lx, y: 102, z: lz, color: 0xffc970, intensity: 0.54, distance: 320, kind: "street" });
+          }
 
           if (pr.signalAngle != null) {
             const sigGroup = new THREE.Group();
@@ -1821,6 +1913,23 @@
         }
       }
 
+      // Occasional flicker on damaged streetlights
+      for (let i = 0; i < flickeringStreetlights.length; i++) {
+        const fs = flickeringStreetlights[i];
+        const t = sigTime + fs.seed;
+        const inBurst = Math.sin(t * 0.73) > 0.62 || Math.sin(t * 1.17 + 2.1) > 0.78;
+        let f;
+        if (!inBurst) {
+          f = 0.94 + 0.06 * Math.sin(t * 6.0);
+        } else {
+          const p1 = Math.sin(t * 37.0) * Math.sin(t * 61.0 + 1.3);
+          f = p1 > 0.12 ? 0.06 : p1 < -0.25 ? 0.35 : 0.78;
+        }
+        fs.lightEntry.intensity = fs.baseIntensity * f;
+        fs.glowMat.opacity = fs.baseGlowOpacity * f;
+        fs.bulbMat.color.setRGB(0.10 + 0.54 * f, 0.10 + 0.44 * f, 0.12 + 0.25 * f);
+      }
+
       // Collect visible vision cones and round-robin raycast at most 3 per frame for flat CPU time
       for (const entry of coneMeshes.values()) {
         entry.mesh.visible = false;
@@ -1898,20 +2007,43 @@
       for (const cam of state.cameras || []) {
         let entry = camMeshes.get(cam.id);
         if (!entry) {
+          const camLot = findLotAt(bp.lots || [], cam.x, cam.y, cam.lotId);
+          const ceilY = camLot && camLot.isIndoor ? getLotWallHeight(camLot) - 0.15 : 76;
           const pivot = new THREE.Group();
-          pivot.position.set(cam.x, 76, cam.y);
-          const mount = new THREE.Mesh(unitBoxGeo, getSimpleMat("camMount", 0x334155));
-          mount.scale.set(6, 6, 6);
-          pivot.add(mount);
+          pivot.position.set(cam.x, ceilY, cam.y);
+          const mountMat = getSimpleMat("camMount", 0x334155);
+          const basePlate = new THREE.Mesh(unitBoxGeo, mountMat);
+          basePlate.position.set(0, -1, 0);
+          basePlate.scale.set(10, 2, 10);
+          pivot.add(basePlate);
+
           const head = new THREE.Group();
-          const body = new THREE.Mesh(unitBoxGeo, getSimpleMat("camBody", 0xe2e8f0, { roughness: 0.4 }));
-          body.position.set(5, -2, 0);
-          body.scale.set(12, 6, 6);
-          head.add(body);
-          const led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("camLed", 0xef4444));
-          led.position.set(11.5, -2, 0);
-          led.scale.set(2, 2, 2);
-          head.add(led);
+          let led;
+          if (cam.style === "dome") {
+            const dome = new THREE.Mesh(lowPolySphereGeo, getSimpleMat("camDome", 0x0f172a, { roughness: 0.25, metalness: 0.5 }));
+            dome.position.set(0, -2.5, 0);
+            dome.scale.set(6.5, 4.5, 6.5);
+            pivot.add(dome);
+            head.position.set(0, -4.5, 0);
+            led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("camLed", 0xef4444));
+            led.position.set(5.5, -1, 0);
+            led.scale.set(1.8, 1.8, 1.8);
+            head.add(led);
+          } else {
+            const stem = new THREE.Mesh(unitBoxGeo, mountMat);
+            stem.position.set(0, -4.5, 0);
+            stem.scale.set(2.8, 6, 2.8);
+            pivot.add(stem);
+            head.position.set(0, -8, 0);
+            const body = new THREE.Mesh(unitBoxGeo, getSimpleMat("camBody", 0xe2e8f0, { roughness: 0.4 }));
+            body.position.set(4.5, 0, 0);
+            body.scale.set(12, 5.5, 5.5);
+            head.add(body);
+            led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("camLed", 0xef4444));
+            led.position.set(10.8, 0, 0);
+            led.scale.set(1.8, 1.8, 1.8);
+            head.add(led);
+          }
           pivot.add(head);
           entityGroup.add(pivot);
           entry = { pivot, head, led };
@@ -2269,6 +2401,7 @@
           color: al.color,
           intensity: al.intensity * fade,
           distance: al.distance,
+          flicker: !!al.flicker,
           prio: 400 - d * 0.5
         });
       }
@@ -2288,7 +2421,8 @@
           pl.position.set(c.x, c.y, c.z);
           pl.color.setHex(c.color);
           pl.distance = c.distance;
-          pl.intensity += (c.intensity - pl.intensity) * lerpAlpha;
+          const alpha = c.flicker ? Math.min(1, (dt || 0.016) * 28) : lerpAlpha;
+          pl.intensity += (c.intensity - pl.intensity) * alpha;
           usedLights.add(i);
           assignedKeys.add(c.key);
         }

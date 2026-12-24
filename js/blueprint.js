@@ -664,7 +664,7 @@
       }
     }
 
-    // Place 2 diagonal streetlights + 2 crosswalk poles at every intersection, each with a Walk/Don't Walk indicator
+    // Place 1 streetlight + 3 crosswalk poles at every intersection, each with a Walk/Don't Walk indicator
     const cornerOff = roadW / 2 + 7;
     for (let iy = 0; iy <= rows; iy++) {
       for (let ix = 0; ix <= cols; ix++) {
@@ -678,7 +678,7 @@
         const armW = ix > 0 && !blockedEdges.has(edgeKey(u, nodeIndex(ix - 1, iy)));
         const armE = ix < cols && !blockedEdges.has(edgeKey(u, nodeIndex(ix + 1, iy)));
 
-        const diagA = rng.next() < 0.5;
+        const lightCornerIdx = Math.floor(rng.next() * 4);
         const clockwise = rng.next() < 0.5;
         const signalPhase = rng.range(0, 22);
         const signalCycle = rng.range(18, 24);
@@ -706,23 +706,27 @@
           }
         ];
 
+        const lightCornerId = corners[lightCornerIdx].id;
+
         for (const c of corners) {
           const px = nx + c.sx * cornerOff;
           const py = ny + c.sy * cornerOff;
           const primary = clockwise ? c.cw : c.ccw;
           const secondary = clockwise ? c.ccw : c.cw;
           const chosen = primary.active ? primary : secondary.active ? secondary : primary;
-          const isLight =
-            (diagA && (c.id === "NW" || c.id === "SE")) ||
-            (!diagA && (c.id === "NE" || c.id === "SW"));
+          const isLight = c.id === lightCornerId;
 
           if (isLight) {
+            const lightRoll = rng.next();
+            const lightState = lightRoll < 0.10 ? "broken" : lightRoll < 0.20 ? "damaged" : "normal";
             props.push({
               kind: "streetlight",
               x: px,
               y: py,
               lampX: px - c.sx * 24,
               lampY: py - c.sy * 24,
+              lightState,
+              flickerSeed: rng.range(0, 1000),
               signalAngle: chosen.angle,
               signalAxis: chosen.axis,
               signalPhase,
