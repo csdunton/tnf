@@ -538,6 +538,9 @@
         def,
         taken: false,
         onDesk: !!s.onDesk,
+        roomKind: s.roomKind || "main",
+        inGlassCase: !!s.inGlassCase,
+        caseBroken: false,
         facing: s.facing != null ? s.facing : null
       };
     });
@@ -2449,13 +2452,26 @@
     const inExtract = bp.extractZone && pointInRect(p.x, p.y, bp.extractZone);
     const totals = calcBagTotals(p, bp);
 
+    const normalizeAng = (a) => {
+      while (a > Math.PI) a -= Math.PI * 2;
+      while (a < -Math.PI) a += Math.PI * 2;
+      return a;
+    };
+    const solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
     let bestLoot = null;
-    let bestLootD = 54;
+    let bestLootScore = Infinity;
     for (const item of state.loot) {
       if (item.taken) continue;
       const d = dist(p.x, p.y, item.x, item.y);
-      if (d < bestLootD) {
-        bestLootD = d;
+      const maxDist = item.onDesk ? 44 : (item.def && item.def.id === "atm_cash" ? 42 : 36);
+      if (d > maxDist) continue;
+      const angDiff = Math.abs(normalizeAng(Math.atan2(item.y - p.y, item.x - p.x) - p.angle));
+      const maxCone = d < 20 ? 0.62 : 0.48;
+      if (angDiff > maxCone) continue;
+      if (d > 14 && !hasLineOfSight(p.x, p.y, item.x, item.y, solidWalls, [], state.lockedDoors)) continue;
+      const score = angDiff * 42 + d * 0.55;
+      if (score < bestLootScore) {
+        bestLootScore = score;
         bestLoot = item;
       }
     }
@@ -2499,9 +2515,10 @@
         p.activeAction = null;
       } else {
         const silentHint = wouldAlarm && hasToolBeltItem(p, "silent_lockpick") ? " · Silent Pick" : "";
+        const caseHint = bestLoot.inGlassCase && !bestLoot.caseBroken ? " · Glass Case" : "";
         state.prompt = {
           key: "E",
-          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})${silentHint}`
+          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})${caseHint}${silentHint}`
         };
         if (input.interact) {
           const duration = bestLoot.def.lootTime / p.stats.lootSpeedMult;
@@ -2513,6 +2530,39 @@
           alertCiviliansOnTheft(state, bestLoot.lotId, p.x, p.y);
           if (p.activeAction.progress >= 1) {
             bestLoot.taken = true;
+            if (bestLoot.inGlassCase && !bestLoot.caseBroken) {
+              bestLoot.caseBroken = true;
+              emitNoise(state, bestLoot.x, bestLoot.y, 240, true);
+              addPopup(state, bestLoot.x, bestLoot.y - 22, "CASE SHATTERED!", "#7dd3fc");
+              state.events.push({ type: "window_break" });
+              if (!state.glassShards) state.glassShards = [];
+              const tints = ["#e0f2fe", "#bae6fd", "#7dd3fc"];
+              const shardCount = 18;
+              for (let si = 0; si < shardCount; si++) {
+                const ang = (si / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+                const spd = 48 + Math.random() * 115;
+                const sides = Math.random() < 0.6 ? 3 : 4;
+                const baseR = 2.0 + Math.random() * 4.2;
+                const pts = [];
+                for (let v = 0; v < sides; v++) {
+                  const va = (v / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+                  const vr = baseR * (0.55 + Math.random() * 0.55);
+                  pts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
+                }
+                state.glassShards.push({
+                  x: bestLoot.x + Math.cos(ang) * 6,
+                  y: bestLoot.y + Math.sin(ang) * 6,
+                  vx: Math.cos(ang) * spd,
+                  vy: Math.sin(ang) * spd,
+                  rot: Math.random() * Math.PI * 2,
+                  vrot: (Math.random() - 0.5) * 14,
+                  pts,
+                  alpha: 0.58 + Math.random() * 0.28,
+                  tint: tints[si % tints.length],
+                  settleTime: 0.2 + Math.random() * 0.12
+                });
+              }
+            }
             if (isCash) {
               p.cashCollected += bestLoot.def.value;
             } else {

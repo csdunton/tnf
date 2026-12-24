@@ -3495,7 +3495,244 @@
       if (minEdge === dT) return Math.PI / 2;  // South
       return -Math.PI / 2;                     // North
     };
+    // --- World Polish Post-Pass: Loot Density Boost, roomKind tagging & Non-Blocking Filler Furniture ---
+    const LOOT_DENSITY_CONFIG = {
+      standardRoomExtra: 2,
+      vaultTargetByTier: { 1: 5, 2: 6, 3: 8 },
+      extraRoomTarget: 5,
+      minLootSpacing: 36,
+      furnitureSpacing: 56,
+      doorClearance: 54
+    };
+    window.TF.LOOT_DENSITY_CONFIG = LOOT_DENSITY_CONFIG;
+
+    const lotsByIdMap = new Map();
+    for (const l of lots) lotsByIdMap.set(l.id, l);
+
+    // Collect all doorway centers (exterior, locked interior, open interior)
+    const allDoorCenters = [];
+    for (const l of lots) {
+      if (l.doors) {
+        for (const d of l.doors) allDoorCenters.push({ x: d.x, y: d.y });
+      }
+    }
+    for (const ld of lockedDoors) {
+      allDoorCenters.push({ x: ld.x + ld.w / 2, y: ld.y + ld.h / 2 });
+    }
+    for (const idoor of interiorDoors) {
+      allDoorCenters.push({ x: idoor.x, y: idoor.y });
+    }
+
+    const nearAnyDoor = (px, py, radius) => {
+      for (let i = 0; i < allDoorCenters.length; i++) {
+        if (Math.hypot(allDoorCenters[i].x - px, allDoorCenters[i].y - py) < radius) return true;
+      }
+      return false;
+    };
+
+    const hitsAnyWall = (px, py, pad) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (px >= w.x - pad && px <= w.x + w.w + pad && py >= w.y - pad && py <= w.y + w.h + pad) return true;
+      }
+      return false;
+    };
+
+    const nearAnyCiv = (px, py, radius) => {
+      for (let i = 0; i < civilians.length; i++) {
+        if (Math.hypot(civilians[i].x - px, civilians[i].y - py) < radius) return true;
+      }
+      return false;
+    };
+
+    const nearAnyLoot = (px, py, radius) => {
+      for (let i = 0; i < lootSockets.length; i++) {
+        if (Math.hypot(lootSockets[i].x - px, lootSockets[i].y - py) < radius) return true;
+      }
+      return false;
+    };
+
+    // Tag existing loot sockets with roomKind
     for (const sock of lootSockets) {
+      if (sock.roomKind) continue;
+      let kind = "main";
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (sock.x >= r.x && sock.x <= r.x + r.w && sock.y >= r.y && sock.y <= r.y + r.h) {
+          kind = r.kind;
+          break;
+        }
+      }
+      sock.roomKind = kind;
+    }
+
+    // Helper: pick valid item ID pool for room kind & lot type
+    const getLootPoolForRoom = (lot, roomKind) => {
+      const cfg = lot && MULTI_THEMES[lot.type];
+      let raw = [];
+      if (cfg) {
+        if (roomKind === "vault") raw = cfg.vaultLoot.flat();
+        else if (roomKind === "extra") raw = cfg.extraRoomLoot.flat();
+        else raw = [...(cfg.wing1Loot || []).flat(), ...(cfg.wing2Loot || []).flat()];
+      }
+      const filtered = raw.filter((id) => ITEMS[id] && id !== "atm_cash");
+      if (filtered.length) return filtered;
+      return ["watch_tray", "phone_box", "tablet_slate", "gold_bracelet"].filter((id) => ITEMS[id]);
+    };
+
+    // Deterministic Fisher-Yates shuffle using blueprint rng
+    const shuffleArr = (arr) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng.next() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+      return arr;
+    };
+
+    // Boost loot density across standard rooms, extra rooms, and especially vaults
+    for (const room of rooms) {
+      const lot = lotsByIdMap.get(room.lotId);
+      if (!lot || !lot.isIndoor) continue;
+      const existing = lootSockets.filter(
+        (s) => s.x >= room.x && s.x <= room.x + room.w && s.y >= room.y && s.y <= room.y + room.h
+      ).length;
+      const tier = lot.tier || 1;
+      let target = existing;
+      if (room.kind === "vault") {
+        target = Math.max(existing, LOOT_DENSITY_CONFIG.vaultTargetByTier[tier] || 6);
+      } else if (room.kind === "extra") {
+        target = Math.max(existing + 1, LOOT_DENSITY_CONFIG.extraRoomTarget);
+      } else {
+        target = Math.min(8, existing + LOOT_DENSITY_CONFIG.standardRoomExtra);
+      }
+      const need = target - existing;
+      if (need <= 0) continue;
+
+      const candidates = [];
+      const pad = 26;
+      const step = 34;
+      const minX = room.x + pad;
+      const maxX = room.x + room.w - pad;
+      const minY = room.y + pad;
+      const maxY = room.y + room.h - pad;
+      for (let cy = minY; cy <= maxY; cy += step) {
+        for (let cx = minX; cx <= maxX; cx += step) {
+          if (nearAnyDoor(cx, cy, 44)) continue;
+          if (hitsAnyWall(cx, cy, 20)) continue;
+          if (nearAnyCiv(cx, cy, 28)) continue;
+          if (nearAnyLoot(cx, cy, LOOT_DENSITY_CONFIG.minLootSpacing)) continue;
+          candidates.push({ x: cx, y: cy });
+        }
+      }
+      // For narrow rooms (e.g. 84x328 vaults), also include center-line spots
+      if (room.w < 120) {
+        const midX = room.x + room.w / 2;
+        for (let cy = minY; cy <= maxY; cy += step) {
+          if (nearAnyDoor(midX, cy, 44) || hitsAnyWall(midX, cy, 18) || nearAnyCiv(midX, cy, 28)) continue;
+          candidates.push({ x: midX, y: cy });
+        }
+      } else if (room.h < 120) {
+        const midY = room.y + room.h / 2;
+        for (let cx = minX; cx <= maxX; cx += step) {
+          if (nearAnyDoor(cx, midY, 44) || hitsAnyWall(cx, midY, 18) || nearAnyCiv(cx, midY, 28)) continue;
+          candidates.push({ x: cx, y: midY });
+        }
+      }
+
+      shuffleArr(candidates);
+      const pool = getLootPoolForRoom(lot, room.kind);
+      let added = 0;
+      for (const c of candidates) {
+        if (added >= need) break;
+        if (nearAnyLoot(c.x, c.y, LOOT_DENSITY_CONFIG.minLootSpacing)) continue;
+        const itemId = pool[Math.floor(rng.next() * pool.length)];
+        addLoot(room.lotId, c.x, c.y, itemId, { roomKind: room.kind });
+        lootSockets[lootSockets.length - 1].roomKind = room.kind;
+        added++;
+      }
+    }
+
+    // Add non-blocking wall-hugging interior filler furniture (no collision walls added)
+    const placedFurniture = [];
+    const nearAnyFurniture = (px, py, radius) => {
+      for (let i = 0; i < placedFurniture.length; i++) {
+        if (Math.hypot(placedFurniture[i].x - px, placedFurniture[i].y - py) < radius) return true;
+      }
+      return false;
+    };
+
+    const getFillerStyles = (lot, roomKind) => {
+      if (roomKind === "vault" || roomKind === "extra") return ["storage_crates", "filing_cabinet"];
+      if (!lot) return ["retail_shelf"];
+      if (lot.type === "bank" || lot.type === "jewelry") return ["velvet_stand", "display_cabinet"];
+      if (lot.type === "electronics") return ["tech_rack", "display_cabinet"];
+      if (lot.type === "pawn_shop") return ["wood_shelf", "side_table"];
+      return ["retail_shelf", "filing_cabinet"];
+    };
+
+    for (const room of rooms) {
+      const lot = lotsByIdMap.get(room.lotId);
+      if (!lot || !lot.isIndoor) continue;
+      if (room.w < 70 || room.h < 70) continue;
+
+      const maxItems = room.kind === "vault" ? 2 : (room.w * room.h > 45000 ? 4 : 3);
+      const fStyles = getFillerStyles(lot, room.kind);
+      const wallSpots = [];
+      const inset = 14;
+      const step = 48;
+      // Top & bottom walls (horizontal)
+      for (let x = room.x + 28; x <= room.x + room.w - 28; x += step) {
+        wallSpots.push({ cx: x, cy: room.y + inset, w: 28, h: 14, orientation: "h" });
+        wallSpots.push({ cx: x, cy: room.y + room.h - inset, w: 28, h: 14, orientation: "h" });
+      }
+      // Left & right walls (vertical)
+      for (let y = room.y + 28; y <= room.y + room.h - 28; y += step) {
+        wallSpots.push({ cx: room.x + inset, cy: y, w: 14, h: 28, orientation: "v" });
+        wallSpots.push({ cx: room.x + room.w - inset, cy: y, w: 14, h: 28, orientation: "v" });
+      }
+      shuffleArr(wallSpots);
+
+      let placed = 0;
+      for (const sp of wallSpots) {
+        if (placed >= maxItems) break;
+        if (nearAnyDoor(sp.cx, sp.cy, LOOT_DENSITY_CONFIG.doorClearance)) continue;
+        if (nearAnyLoot(sp.cx, sp.cy, 34)) continue;
+        if (nearAnyCiv(sp.cx, sp.cy, 28)) continue;
+        if (hitsAnyWall(sp.cx, sp.cy, 12)) continue;
+        if (nearAnyFurniture(sp.cx, sp.cy, LOOT_DENSITY_CONFIG.furnitureSpacing)) continue;
+        const style = fStyles[Math.floor(rng.next() * fStyles.length)];
+        props.push({
+          kind: "filler_furniture",
+          style,
+          x: sp.cx - sp.w / 2,
+          y: sp.cy - sp.h / 2,
+          w: sp.w,
+          h: sp.h,
+          orientation: sp.orientation,
+          lotId: room.lotId,
+          roomKind: room.kind
+        });
+        placedFurniture.push({ x: sp.cx, y: sp.cy });
+        placed++;
+      }
+    }
+
+    for (const sock of lootSockets) {
+      if (!sock.onDesk && sock.itemId !== "atm_cash") {
+        const lot = lotsByIdMap.get(sock.lotId);
+        const itemDef = ITEMS[sock.itemId];
+        sock.inGlassCase = Boolean(
+          lot && (
+            lot.type === "jewelry" ||
+            lot.type === "bank" ||
+            lot.type === "electronics" ||
+            sock.roomKind === "vault" ||
+            (itemDef && itemDef.value >= 300)
+          )
+        );
+      }
       if (sock.facing != null) continue;
       if (sock.itemId === "atm_cash") {
         sock.facing = facingIntoContainer(sock);
