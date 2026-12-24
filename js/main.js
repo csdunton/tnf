@@ -969,9 +969,9 @@
     } else if (key === "perimeter") {
       const northWall = (bp.walls || []).find((w) => w.kind === "perimeter" && w.w > w.h && w.y < bp.world.height / 2);
       if (northWall) {
-        const px = northWall.x + 260;
+        const px = northWall.x + 560;
         const wy = northWall.y + northWall.h;
-        target = { x: px + 24, y: wy + 72, lookX: px, lookY: wy };
+        target = { x: px + 40, y: wy + 195, lookX: px, lookY: wy };
       }
     } else if (key === "walkway") {
       const wz = (bp.zones || []).find((z) => z.kind === "walkway");
@@ -1008,6 +1008,39 @@
         else if (pr.wallSide === "E") { ox = -dist; oy = 0; }
         target = { x: cx + ox, y: cy + oy, lookX: cx, lookY: cy };
       }
+    } else if (key === "silicon") {
+      const lot = (bp.lots || []).find((l) => l.isIndoor && /SILICON/i.test(l.label || ""))
+        || (bp.lots || []).find((l) => l.isIndoor && l.type === "electronics");
+      if (lot) {
+        const rm = (bp.rooms || []).find((r) => r.lotId === lot.id && r.kind === "main");
+        if (rm) {
+          const cx = rm.x + rm.w / 2;
+          target = { x: cx, y: rm.y + 18, lookX: cx, lookY: rm.y + rm.h * 0.72 };
+        }
+      }
+    } else if (key === "street") {
+      const sc = (bp.props || []).find((p0) => p0.kind === "street_clutter");
+      if (sc) {
+        const dx = Math.cos(sc.facing || 0);
+        const dy = Math.sin(sc.facing || 0);
+        target = { x: sc.x + dx * 68 - dy * 42, y: sc.y + dy * 68 + dx * 42, lookX: sc.x, lookY: sc.y };
+      }
+    } else if (key === "secdoor") {
+      const ld = (bp.lockedDoors || []).find((d) => d.isExterior);
+      if (ld) {
+        const cx = ld.x + ld.w / 2;
+        const cy = ld.y + ld.h / 2;
+        const lot = (bp.lots || []).find((l) => l.id === ld.lotId);
+        const br = lot && lot.buildingRect;
+        let ox = 0, oy = 56;
+        if (br) {
+          const lcx = br.x + br.w / 2;
+          const lcy = br.y + br.h / 2;
+          if (ld.w >= ld.h) { ox = 0; oy = cy < lcy ? -56 : 56; }
+          else { ox = cx < lcx ? -56 : 56; oy = 0; }
+        }
+        target = { x: cx + ox, y: cy + oy, lookX: cx, lookY: cy };
+      }
     }
     if (!target) return { ok: false, reason: "target_not_found", label: key };
     p.x = target.x;
@@ -1020,7 +1053,7 @@
     return { ok: true, label: key, x: Math.round(p.x), y: Math.round(p.y), angle: Number(p.angle.toFixed(2)) };
   };
 
-  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|panel|cabinet|chair
+  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|panel|cabinet|chair|silicon|street|secdoor
   try {
     const _jumpParam = new URLSearchParams(window.location.search).get("jump");
     if (_jumpParam) {

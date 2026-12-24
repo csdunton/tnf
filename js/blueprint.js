@@ -3591,13 +3591,60 @@
       return arr;
     };
 
+    // Helper: detect unlocked exterior doors & build straight front-entry walking corridors
+    const isLockedDoorCenter = (dx, dy) => {
+      for (let i = 0; i < lockedDoors.length; i++) {
+        const ld = lockedDoors[i];
+        if (Math.hypot(ld.x + ld.w / 2 - dx, ld.y + ld.h / 2 - dy) < 28) return true;
+      }
+      return false;
+    };
+
+    const getRoomEntryCorridors = (room) => {
+      if (!room || room.kind === "vault") return [];
+      const lot = lotsByIdMap.get(room.lotId);
+      if (!lot || !lot.doors || !lot.doors.length) return [];
+      const corrs = [];
+      const halfCorridor = 28; // 56-unit wide unobstructed center corridor
+      for (const d of lot.doors) {
+        if (isLockedDoorCenter(d.x, d.y)) continue;
+        if (d.side === "N" || d.side === "S") {
+          const onEdge = d.side === "N" ? Math.abs(d.y - (room.y - wt)) <= 22 : Math.abs(d.y - (room.y + room.h + wt)) <= 22;
+          if (onEdge && d.x >= room.x - 10 && d.x <= room.x + room.w + 10) {
+            corrs.push({ x0: d.x - halfCorridor, x1: d.x + halfCorridor, y0: room.y - 8, y1: room.y + room.h + 8 });
+          }
+        } else {
+          const onEdge = d.side === "W" ? Math.abs(d.x - (room.x - wt)) <= 22 : Math.abs(d.x - (room.x + room.w + wt)) <= 22;
+          if (onEdge && d.y >= room.y - 10 && d.y <= room.y + room.h + 10) {
+            corrs.push({ x0: room.x - 8, x1: room.x + room.w + 8, y0: d.y - halfCorridor, y1: d.y + halfCorridor });
+          }
+        }
+      }
+      return corrs;
+    };
+
+    const rectHitsCorridors = (cx, cy, uw, uh, corrs) => {
+      if (!corrs || !corrs.length) return false;
+      const x0 = cx - uw / 2;
+      const x1 = cx + uw / 2;
+      const y0 = cy - uh / 2;
+      const y1 = cy + uh / 2;
+      for (let i = 0; i < corrs.length; i++) {
+        const c = corrs[i];
+        if (x1 > c.x0 && x0 < c.x1 && y1 > c.y0 && y0 < c.y1) return true;
+      }
+      return false;
+    };
+
     // Boost loot density using structured multi-slot display units (2-3 items) + single fallbacks
     const displayUnits = [];
     let displayUnitCounter = 0;
 
-    const unitHitsObstacle = (cx, cy, uw, uh, doorPad = 46) => {
+    const unitHitsObstacle = (cx, cy, uw, uh, doorPad = 46, corrs = null) => {
       const halfW = uw / 2;
       const halfH = uh / 2;
+      // Reject if blocking the straight front-entry walking corridor
+      if (rectHitsCorridors(cx, cy, uw, uh, corrs)) return true;
       // Reject if near any doorway
       for (let i = 0; i < allDoorCenters.length; i++) {
         const d = allDoorCenters[i];
@@ -3628,9 +3675,14 @@
       return false;
     };
 
+    const roomCorridorsMap = new Map();
     for (const room of rooms) {
       const lot = lotsByIdMap.get(room.lotId);
       if (!lot || !lot.isIndoor) continue;
+      const isNarrow = room.kind !== "vault" && (room.w < 160 || room.h < 160);
+      const corrs = getRoomEntryCorridors(room);
+      roomCorridorsMap.set(room.id, corrs);
+
       const existing = lootSockets.filter(
         (s) => s.x >= room.x && s.x <= room.x + room.w && s.y >= room.y && s.y <= room.y + room.h
       ).length;
@@ -3643,6 +3695,9 @@
       } else {
         target = Math.min(8, existing + LOOT_DENSITY_CONFIG.standardRoomExtra);
       }
+      if (isNarrow) {
+        target = Math.min(target, existing + 1, 5);
+      }
       let need = target - existing;
       if (need <= 0) continue;
 
@@ -3651,26 +3706,30 @@
 
       // 1. Prefer structured multi-slot (2-3 item) display units aligned along clear room walls
       const unitSpots = [];
-      const wallInset = 18;
+      const wallInset = isNarrow ? 12 : 18;
       const unitStep = 94;
       const tryPushSpot = (cx, cy, slots, horiz) => {
         const longSpan = slots === 3 ? 82 : 56;
         const uw = horiz ? longSpan : 20;
         const uh = horiz ? 20 : longSpan;
-        if (cx - uw / 2 < room.x + 6 || cx + uw / 2 > room.x + room.w - 6) return;
-        if (cy - uh / 2 < room.y + 6 || cy + uh / 2 > room.y + room.h - 6) return;
+        if (cx - uw / 2 < room.x + (isNarrow ? 2 : 6) || cx + uw / 2 > room.x + room.w - (isNarrow ? 2 : 6)) return;
+        if (cy - uh / 2 < room.y + (isNarrow ? 2 : 6) || cy + uh / 2 > room.y + room.h - (isNarrow ? 2 : 6)) return;
         unitSpots.push({ cx, cy, uw, uh, slots, horiz });
       };
 
       const prefSlots = room.kind === "vault" ? [3, 2] : [2, 3];
       for (const slots of prefSlots) {
-        for (let x = room.x + 56; x <= room.x + room.w - 56; x += unitStep) {
-          tryPushSpot(x, room.y + wallInset, slots, true);
-          tryPushSpot(x, room.y + room.h - wallInset, slots, true);
+        if (!isNarrow || room.h < 160) {
+          for (let x = room.x + 56; x <= room.x + room.w - 56; x += unitStep) {
+            tryPushSpot(x, room.y + wallInset, slots, true);
+            tryPushSpot(x, room.y + room.h - wallInset, slots, true);
+          }
         }
-        for (let y = room.y + 56; y <= room.y + room.h - 56; y += unitStep) {
-          tryPushSpot(room.x + wallInset, y, slots, false);
-          tryPushSpot(room.x + room.w - wallInset, y, slots, false);
+        if (!isNarrow || room.w < 160) {
+          for (let y = room.y + 56; y <= room.y + room.h - 56; y += unitStep) {
+            tryPushSpot(room.x + wallInset, y, slots, false);
+            tryPushSpot(room.x + room.w - wallInset, y, slots, false);
+          }
         }
       }
       shuffleArr(unitSpots);
@@ -3684,7 +3743,7 @@
         const longSpan = useSlots === 3 ? 82 : 56;
         const uw = sp.horiz ? longSpan : 20;
         const uh = sp.horiz ? 20 : longSpan;
-        if (unitHitsObstacle(sp.cx, sp.cy, uw, uh, 46)) continue;
+        if (unitHitsObstacle(sp.cx, sp.cy, uw, uh, 46, corrs)) continue;
 
         const unitId = `du_${displayUnitCounter++}`;
         const unit = {
@@ -3717,8 +3776,8 @@
         need -= useSlots;
       }
 
-      // 2. Fallback: place any remaining needed items cleanly (later grouped into multi-slot or single display units)
-      if (need > 0) {
+      // 2. Fallback: place any remaining needed items cleanly (never inside entry corridor; never centerline in non-vault rooms)
+      if (need > 0 && !isNarrow) {
         const candidates = [];
         const pad = 26;
         const step = 34;
@@ -3728,6 +3787,7 @@
         const maxY = room.y + room.h - pad;
         for (let cy = minY; cy <= maxY; cy += step) {
           for (let cx = minX; cx <= maxX; cx += step) {
+            if (rectHitsCorridors(cx, cy, 24, 24, corrs)) continue;
             if (nearAnyDoor(cx, cy, 44)) continue;
             if (hitsAnyWall(cx, cy, 20)) continue;
             if (nearAnyCiv(cx, cy, 28)) continue;
@@ -3735,17 +3795,19 @@
             candidates.push({ x: cx, y: cy });
           }
         }
-        if (room.w < 120) {
-          const midX = room.x + room.w / 2;
-          for (let cy = minY; cy <= maxY; cy += step) {
-            if (nearAnyDoor(midX, cy, 44) || hitsAnyWall(midX, cy, 18) || nearAnyCiv(midX, cy, 28)) continue;
-            candidates.push({ x: midX, y: cy });
-          }
-        } else if (room.h < 120) {
-          const midY = room.y + room.h / 2;
-          for (let cx = minX; cx <= maxX; cx += step) {
-            if (nearAnyDoor(cx, midY, 44) || hitsAnyWall(cx, midY, 18) || nearAnyCiv(cx, midY, 28)) continue;
-            candidates.push({ x: cx, y: midY });
+        if (room.kind === "vault") {
+          if (room.w < 120) {
+            const midX = room.x + room.w / 2;
+            for (let cy = minY; cy <= maxY; cy += step) {
+              if (nearAnyDoor(midX, cy, 44) || hitsAnyWall(midX, cy, 18) || nearAnyCiv(midX, cy, 28)) continue;
+              candidates.push({ x: midX, y: cy });
+            }
+          } else if (room.h < 120) {
+            const midY = room.y + room.h / 2;
+            for (let cx = minX; cx <= maxX; cx += step) {
+              if (nearAnyDoor(cx, midY, 44) || hitsAnyWall(cx, midY, 18) || nearAnyCiv(cx, midY, 28)) continue;
+              candidates.push({ x: cx, y: midY });
+            }
           }
         }
         shuffleArr(candidates);
@@ -3756,6 +3818,51 @@
           addLoot(room.lotId, c.x, c.y, itemId);
           lootSockets[lootSockets.length - 1].roomKind = room.kind;
           need--;
+        }
+      }
+    }
+
+    // Snap loose standalone loot in narrow non-vault rooms against the side wall AND nudge any socket out of straight front-entry corridors
+    for (const room of rooms) {
+      const lot = lotsByIdMap.get(room.lotId);
+      if (!lot || !lot.isIndoor || room.kind === "vault") continue;
+      const isNarrow = room.w < 160 || room.h < 160;
+      const corrs = roomCorridorsMap.get(room.id) || [];
+      if (!isNarrow && !corrs.length) continue;
+      for (const s of lootSockets) {
+        if (s.onDesk || s.itemId === "atm_cash" || s.displayUnitId) continue;
+        if (s.x < room.x || s.x > room.x + room.w || s.y < room.y || s.y > room.y + room.h) continue;
+        if (isNarrow) {
+          if (room.w < 160) {
+            const leftX = room.x + 12;
+            const rightX = room.x + room.w - 12;
+            const snapX = Math.abs(s.x - leftX) <= Math.abs(s.x - rightX) ? leftX : rightX;
+            if (!rectHitsCorridors(snapX, s.y, 20, 22, corrs) && !hitsAnyWall(snapX, s.y, 8)) {
+              s.x = snapX;
+            }
+          } else if (room.h < 160) {
+            const topY = room.y + 12;
+            const botY = room.y + room.h - 12;
+            const snapY = Math.abs(s.y - topY) <= Math.abs(s.y - botY) ? topY : botY;
+            if (!rectHitsCorridors(s.x, snapY, 22, 20, corrs) && !hitsAnyWall(s.x, snapY, 8)) {
+              s.y = snapY;
+            }
+          }
+        }
+        if (rectHitsCorridors(s.x, s.y, 22, 20, corrs)) {
+          for (const c of corrs) {
+            if (s.x + 11 <= c.x0 || s.x - 11 >= c.x1 || s.y + 10 <= c.y0 || s.y - 10 >= c.y1) continue;
+            const verticalCorr = (c.y1 - c.y0) >= (c.x1 - c.x0);
+            if (verticalCorr) {
+              const candX = [c.x0 - 16, c.x1 + 16, c.x0 - 30, c.x1 + 30]
+                .filter((x) => x >= room.x + 14 && x <= room.x + room.w - 14 && !hitsAnyWall(x, s.y, 12) && !rectHitsCorridors(x, s.y, 22, 20, corrs));
+              if (candX.length) s.x = candX[0];
+            } else {
+              const candY = [c.y0 - 16, c.y1 + 16, c.y0 - 30, c.y1 + 30]
+                .filter((y) => y >= room.y + 14 && y <= room.y + room.h - 14 && !hitsAnyWall(s.x, y, 12) && !rectHitsCorridors(s.x, y, 22, 20, corrs));
+              if (candY.length) s.y = candY[0];
+            }
+          }
         }
       }
     }
@@ -3774,13 +3881,13 @@
         for (let j = i + 1; j < standalone.length; j++) {
           const b = standalone[j];
           if (assigned.has(b.id) || b.lotId !== a.lotId || b.roomKind !== a.roomKind) continue;
-          const sameLine = axis === "h" ? Math.abs(b.y - a.y) <= 4 : Math.abs(b.x - a.x) <= 4;
+          const sameLine = axis === "h" ? Math.abs(b.y - a.y) <= 6 : Math.abs(b.x - a.x) <= 6;
           const gap = axis === "h" ? Math.abs(b.x - a.x) : Math.abs(b.y - a.y);
-          if (sameLine && gap >= 22 && gap <= 48) cand.push(b);
+          if (sameLine && gap >= 22 && gap <= 68) cand.push(b);
         }
         if (cand.length) {
           const sorted = [a, ...cand].sort((u, v) => axis === "h" ? u.x - v.x : u.y - v.y);
-          const spanOk = (axis === "h" ? sorted[sorted.length - 1].x - sorted[0].x : sorted[sorted.length - 1].y - sorted[0].y) <= 64;
+          const spanOk = (axis === "h" ? sorted[sorted.length - 1].x - sorted[0].x : sorted[sorted.length - 1].y - sorted[0].y) <= 76;
           if (spanOk && sorted.length <= 3) {
             group.length = 0;
             for (const s of sorted) group.push(s);
@@ -3944,6 +4051,85 @@
         } else {
           sock.facing = facingIntoContainer(sock);
         }
+      }
+    }
+
+    // Non-blocking exterior sidewalk street clutter (trash cans, newspaper boxes, fire hydrants)
+    const placedClutter = [];
+    const walkwayZones = zones.filter((z) => z.kind === "walkway");
+    const streetPropObst = props.filter((pr) =>
+      pr.kind === "streetlight" || pr.kind === "crosswalk_pole" || pr.kind === "bollard" ||
+      pr.kind === "bench" || pr.kind === "tree" || pr.kind === "flowerbed" || pr.kind === "fountain" || pr.kind === "statue"
+    );
+    const clutterClearOfZones = (px, py) => {
+      // Crosswalk / intersection corner clearance
+      const cornerClear = roadW / 2 + 48;
+      for (let iy = 0; iy < roadCentersY.length; iy++) {
+        for (let ix = 0; ix < roadCentersX.length; ix++) {
+          if (Math.hypot(px - roadCentersX[ix], py - roadCentersY[iy]) < cornerClear) return false;
+        }
+      }
+      // Two-tile shop walkway clearance
+      for (let i = 0; i < walkwayZones.length; i++) {
+        const z = walkwayZones[i];
+        if (px >= z.x - 14 && px <= z.x + z.w + 14 && py >= z.y - 14 && py <= z.y + z.h + 14) return false;
+      }
+      // Security panel clearance
+      for (let i = 0; i < securityPanels.length; i++) {
+        const sp = securityPanels[i];
+        if (Math.hypot(px - sp.x, py - sp.y) < 28) return false;
+      }
+      // Existing street prop clearance
+      for (let i = 0; i < streetPropObst.length; i++) {
+        const pr = streetPropObst[i];
+        const ox = pr.x + (pr.w ? pr.w / 2 : 0);
+        const oy = pr.y + (pr.h ? pr.h / 2 : 0);
+        if (Math.hypot(px - ox, py - oy) < 34) return false;
+      }
+      // Spacing between clutter props
+      for (let i = 0; i < placedClutter.length; i++) {
+        if (Math.hypot(px - placedClutter[i].x, py - placedClutter[i].y) < 72) return false;
+      }
+      return true;
+    };
+
+    const clutterRng = createRng(`${seed}_street_clutter`);
+    for (const lot of lots) {
+      if (!lot.isIndoor && lot.type !== "park") continue;
+      const lr = lot.rect;
+      if (!lr) continue;
+      const spots = [];
+      const curbOff = 10;
+      const step = 108;
+      for (let x = lr.x + 88; x <= lr.x + lr.w - 88; x += step) {
+        spots.push({ x, y: lr.y + curbOff, facing: -Math.PI / 2 });
+        spots.push({ x, y: lr.y + lr.h - curbOff, facing: Math.PI / 2 });
+      }
+      for (let y = lr.y + 88; y <= lr.y + lr.h - 88; y += step) {
+        spots.push({ x: lr.x + curbOff, y, facing: Math.PI });
+        spots.push({ x: lr.x + lr.w - curbOff, y, facing: 0 });
+      }
+      shuffleArr(spots);
+      let lotPlaced = 0;
+      const lotCap = (lr.w > 500 || lr.h > 500) ? 3 : 2;
+      for (const sp of spots) {
+        if (lotPlaced >= lotCap) break;
+        if (nearAnyDoor(sp.x, sp.y, 64)) continue;
+        if (hitsAnyWall(sp.x, sp.y, 12)) continue;
+        if (!clutterClearOfZones(sp.x, sp.y)) continue;
+        const r = clutterRng.next();
+        const style = r < 0.20 ? "fire_hydrant" : (r < 0.65 ? "trash_can" : "newspaper_box");
+        const entry = {
+          kind: "street_clutter",
+          style,
+          x: sp.x,
+          y: sp.y,
+          facing: sp.facing,
+          variant: Math.floor(clutterRng.next() * 3)
+        };
+        props.push(entry);
+        placedClutter.push(entry);
+        lotPlaced++;
       }
     }
 

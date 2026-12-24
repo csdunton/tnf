@@ -55,8 +55,14 @@
       doorMatY: 0.48,
       hedgeTileSize: 36,
       parkGrassTileSize: 72,
-      exteriorDecalSlotSpacing: 62,
-      perimeterDecalChance: 0.72
+      exteriorDecalSlotSpacing: 78,
+      perimeterDecalChance: 0.56,
+      largeDecalChance: 0.34,
+      megaDecalChance: 0.28,
+      interiorDecalChance: 0.45,
+      interiorDecalEdgeMargin: 12,
+      stormGrateInterMult: 0.88,
+      ceilingTileSize: 56
     };
     window.TF.WORLD_POLISH = WORLD_POLISH;
 
@@ -463,7 +469,10 @@
       map: makeContactShadowTex(),
       transparent: true,
       opacity: 1,
-      depthWrite: false
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
 
     // --- Procedural Material Texture Pools (128x128 cached, zero external assets) ---
@@ -1315,318 +1324,799 @@
       for (let i = 0; i < 90; i++) ctx.fillRect(dr() * s, dr() * s, 2 + dr() * 3, 2);
     }, 1, 1);
 
-    // Expanded Exterior Decal Pool (5 cached transparent decals)
-    function makeDecalMat(key, size, drawFn) {
-      const tex = makeCanvasTex(`decal_tex_${key}`, size, (ctx, s) => {
-        ctx.clearRect(0, 0, s, s);
-        drawFn(ctx, s);
-      }, 1, 1);
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      return new THREE.MeshLambertMaterial({
-        map: tex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1
-      });
+    // --- Shared Batched Procedural Decal Atlas (1024x1024) — 2 draw calls total (wall + road) ---
+    const DECAL_ATLAS_SIZE = 1024;
+    const DECAL_ATLAS_RECTS = {};
+    const decalAtlasCanvas = document.createElement("canvas");
+    decalAtlasCanvas.width = DECAL_ATLAS_SIZE;
+    decalAtlasCanvas.height = DECAL_ATLAS_SIZE;
+    const daCtx = decalAtlasCanvas.getContext("2d");
+    daCtx.clearRect(0, 0, DECAL_ATLAS_SIZE, DECAL_ATLAS_SIZE);
+
+    function drawAtlasSprite(key, x, y, w, h, drawFn) {
+      const pad = 2;
+      daCtx.save();
+      daCtx.beginPath();
+      daCtx.rect(x + pad, y + pad, w - pad * 2, h - pad * 2);
+      daCtx.clip();
+      daCtx.translate(x, y);
+      // Helper draws in normalized coordinates passed as (ctx, w, h)
+      drawFn(daCtx, w, h);
+      daCtx.restore();
+      const ix = x + pad;
+      const iy = y + pad;
+      const iw = w - pad * 2;
+      const ih = h - pad * 2;
+      DECAL_ATLAS_RECTS[key] = {
+        u0: ix / DECAL_ATLAS_SIZE,
+        u1: (ix + iw) / DECAL_ATLAS_SIZE,
+        v0: 1 - (iy + ih) / DECAL_ATLAS_SIZE,
+        v1: 1 - iy / DECAL_ATLAS_SIZE
+      };
     }
 
-    const posterTex = makeCanvasTex("wall_poster", 64, (ctx, s) => {
-      ctx.clearRect(0, 0, s, s);
-      ctx.fillStyle = "#c8b89a";
-      ctx.fillRect(4, 4, 26, 36);
-      ctx.fillStyle = "#7a3b3b";
-      ctx.fillRect(6, 7, 22, 8);
-      ctx.fillStyle = "#3a4556";
-      ctx.fillRect(6, 18, 18, 3);
-      ctx.fillRect(6, 24, 20, 2);
-      ctx.fillRect(6, 29, 14, 2);
-      ctx.fillStyle = "#94a3b8";
-      ctx.fillRect(32, 16, 26, 30);
-      ctx.fillStyle = "#2b3f54";
-      ctx.fillRect(34, 18, 22, 10);
-      ctx.fillStyle = "rgba(220, 214, 196, 0.72)";
-      ctx.fillRect(18, 42, 22, 18);
-      // Tape strips
-      ctx.fillStyle = "rgba(235, 232, 210, 0.45)";
-      ctx.fillRect(12, 2, 10, 3);
-      ctx.fillRect(40, 14, 10, 3);
-      ctx.fillStyle = "rgba(0,0,0,0.22)";
-      for (let i = 0; i < 36; i++) ctx.fillRect((i * 17) % s, (i * 29) % s, 3, 2);
-    }, 1, 1);
-    posterTex.wrapS = THREE.ClampToEdgeWrapping;
-    posterTex.wrapT = THREE.ClampToEdgeWrapping;
-    const posterMat = new THREE.MeshLambertMaterial({
-      map: posterTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1
-    });
+    function drawScaled64(ctx, cw, ch, fn) {
+      ctx.save();
+      ctx.scale(cw / 64, ch / 64);
+      fn(ctx, 64);
+      ctx.restore();
+    }
 
-    const decalNoticesMat = makeDecalMat("notices", 64, (ctx) => {
-      ctx.fillStyle = "#cfc8b8";
-      ctx.fillRect(8, 6, 34, 44);
-      ctx.fillStyle = "#9e3636";
-      ctx.fillRect(10, 8, 30, 7);
-      ctx.fillStyle = "#334155";
-      for (let y = 19; y <= 40; y += 5) ctx.fillRect(11, y, 22 - (y % 7), 2);
-      // Torn second scrap
-      ctx.fillStyle = "#b8b0a0";
-      ctx.fillRect(36, 28, 20, 26);
-      ctx.fillStyle = "#475569";
-      ctx.fillRect(39, 32, 14, 3);
-      ctx.fillRect(39, 39, 11, 2);
-      // Dark wear flecks
-      ctx.fillStyle = "rgba(18,22,28,0.28)";
-      for (let i = 0; i < 24; i++) ctx.fillRect(8 + ((i * 13) % 46), 6 + ((i * 19) % 46), 3, 2);
-    });
-
-    const decalGraffitiMat = makeDecalMat("graffiti", 64, (ctx) => {
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.72)";
-      ctx.lineWidth = 4;
+    // Row 0 & 1 (y=0..256): 4 Large-Scale Exterior Pieces (256x128 each)
+    drawAtlasSprite("mural_wildstyle", 0, 0, 256, 128, (ctx, w, h) => {
+      // Soft dark spray drop-shadow backing
+      const g = ctx.createRadialGradient(w * 0.5, h * 0.52, 16, w * 0.5, h * 0.52, w * 0.48);
+      g.addColorStop(0, "rgba(10, 14, 22, 0.55)");
+      g.addColorStop(1, "rgba(10, 14, 22, 0.0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      // Bold jagged wildstyle letters/shards (mostly light-neutral so vertex tinting pops)
+      ctx.lineJoin = "round";
       ctx.lineCap = "round";
+      ctx.fillStyle = "rgba(218, 228, 240, 0.88)";
+      ctx.strokeStyle = "rgba(15, 20, 30, 0.94)";
+      ctx.lineWidth = 6;
+      const shards = [
+        [[18, 92], [32, 26], [66, 22], [58, 96]],
+        [[62, 34], [98, 18], [116, 48], [100, 102], [68, 94]],
+        [[108, 96], [124, 20], [164, 28], [156, 70], [180, 94]],
+        [[166, 30], [218, 22], [238, 60], [214, 100], [176, 86]]
+      ];
+      for (const poly of shards) {
+        ctx.beginPath();
+        ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Accent inner slash + arrows + highlights
+      ctx.fillStyle = "rgba(148, 163, 184, 0.55)";
+      ctx.fillRect(26, 62, 198, 16);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.moveTo(6, 40);
-      ctx.bezierCurveTo(18, 12, 26, 48, 42, 18);
-      ctx.bezierCurveTo(48, 8, 52, 42, 58, 26);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(244, 114, 182, 0.58)";
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(10, 44);
-      ctx.lineTo(54, 38);
+      ctx.moveTo(14, 72); ctx.lineTo(38, 42);
+      ctx.moveTo(192, 42); ctx.lineTo(240, 36);
+      ctx.moveTo(230, 26); ctx.lineTo(242, 36); ctx.lineTo(228, 46);
       ctx.stroke();
       // Paint drips
-      ctx.fillStyle = "rgba(56, 189, 248, 0.52)";
-      [18, 34, 48].forEach((dx, i) => ctx.fillRect(dx, 30 + (i % 2) * 4, 2, 14 + (i * 5) % 10));
+      ctx.fillStyle = "rgba(218, 228, 240, 0.72)";
+      [42, 86, 134, 186, 212].forEach((dx, i) => ctx.fillRect(dx, 86, 4.5, 16 + (i * 7) % 18));
     });
 
-    const decalCautionMat = makeDecalMat("caution", 64, (ctx) => {
-      ctx.fillStyle = "#1e293b";
-      ctx.fillRect(6, 16, 52, 32);
-      ctx.strokeStyle = "#f5b942";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(8, 18, 48, 28);
-      ctx.fillStyle = "#f5b942";
-      ctx.fillRect(10, 20, 44, 9);
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(14, 23, 36, 3);
-      ctx.fillStyle = "#cbd5e1";
-      ctx.fillRect(16, 34, 32, 2.5);
-      ctx.fillRect(20, 39, 24, 2);
-      ctx.fillStyle = "rgba(0,0,0,0.22)";
-      ctx.fillRect(6, 38, 52, 10);
+    drawAtlasSprite("mural_throwup", 256, 0, 256, 128, (ctx, w, h) => {
+      ctx.lineJoin = "round";
+      ctx.fillStyle = "rgba(210, 218, 228, 0.88)";
+      ctx.strokeStyle = "rgba(12, 16, 24, 0.95)";
+      ctx.lineWidth = 7;
+      const letters = [[42, 64, 30, 42], [96, 60, 32, 46], [154, 65, 32, 42], [208, 60, 30, 44]];
+      letters.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath();
+        ctx.ellipse(bx, by, rx, ry, -0.06, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+      // Chrome lower gradient sheen
+      const cg = ctx.createLinearGradient(0, 24, 0, 106);
+      cg.addColorStop(0, "rgba(255,255,255,0.42)");
+      cg.addColorStop(0.5, "rgba(100,116,139,0.22)");
+      cg.addColorStop(1, "rgba(30,41,59,0.55)");
+      ctx.fillStyle = cg;
+      letters.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath();
+        ctx.ellipse(bx, by, rx - 4, ry - 4, -0.06, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Gloss arcs & vertical drips
+      ctx.fillStyle = "rgba(255,255,255,0.68)";
+      letters.forEach(([bx, by]) => ctx.fillRect(bx - 12, by - 26, 16, 7));
+      ctx.fillStyle = "rgba(210,218,228,0.65)";
+      [34, 88, 164, 218].forEach((dx, i) => ctx.fillRect(dx, 94, 4, 14 + (i * 5) % 14));
     });
 
-    const decalGrimeMat = makeDecalMat("grime", 64, (ctx, s) => {
+    drawAtlasSprite("mural_stencil_art", 512, 0, 256, 128, (ctx, w, h) => {
+      // Soft atmospheric overspray backing
+      const g = ctx.createRadialGradient(w * 0.5, h * 0.52, 18, w * 0.5, h * 0.52, 118);
+      g.addColorStop(0, "rgba(15, 23, 42, 0.58)");
+      g.addColorStop(1, "rgba(15, 23, 42, 0.0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      // City skyline stencil silhouette + large crown emblem
+      ctx.fillStyle = "rgba(226, 232, 240, 0.80)";
+      const bars = [[22, 64, 26, 46], [52, 42, 28, 68], [86, 56, 22, 54], [116, 30, 32, 80], [154, 48, 28, 62], [188, 60, 24, 50], [216, 40, 20, 70]];
+      bars.forEach(([bx, by, bw, bh]) => ctx.fillRect(bx, by, bw, bh));
+      // Stencil crown hovering above skyline
+      ctx.fillStyle = "rgba(232, 198, 92, 0.86)";
+      ctx.beginPath();
+      ctx.moveTo(92, 40); ctx.lineTo(100, 10); ctx.lineTo(118, 28);
+      ctx.lineTo(132, 6); ctx.lineTo(146, 28); ctx.lineTo(164, 10);
+      ctx.lineTo(172, 40); ctx.closePath(); ctx.fill();
+      // Cutout window dots
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      for (let i = 0; i < bars.length; i++) {
+        const [bx, by, bw, bh] = bars[i];
+        for (let wy = by + 8; wy < by + bh - 8; wy += 12) {
+          ctx.fillRect(bx + 5, wy, 5, 6);
+          if (bw > 22) ctx.fillRect(bx + 14, wy, 5, 6);
+        }
+      }
+      // Splatter flecks
+      ctx.fillStyle = "rgba(232, 198, 92, 0.5)";
+      for (let i = 0; i < 30; i++) ctx.fillRect(16 + ((i * 23) % 224), 12 + ((i * 31) % 100), 3, 3);
+    });
+
+    drawAtlasSprite("wheatpaste_wall", 768, 0, 256, 128, (ctx) => {
+      const sheets = [
+        { x: 10, y: 12, w: 62, h: 92, col: "#c4b69b", hdr: "#7a3b3b", rot: -0.05 },
+        { x: 64, y: 18, w: 58, h: 88, col: "#9aa8b8", hdr: "#2a445c", rot: 0.04 },
+        { x: 118, y: 8, w: 66, h: 96, col: "#b9865c", hdr: "#232a36", rot: -0.03 },
+        { x: 178, y: 16, w: 66, h: 94, col: "#c8c0ae", hdr: "#5a3d6e", rot: 0.05 },
+        { x: 46, y: 50, w: 64, h: 66, col: "#a87088", hdr: "#2b1d2e", rot: -0.04 },
+        { x: 146, y: 46, w: 68, h: 68, col: "#cfc5b2", hdr: "#8e2d2d", rot: 0.03 }
+      ];
+      sheets.forEach((sh) => {
+        ctx.save();
+        ctx.translate(sh.x + sh.w / 2, sh.y + sh.h / 2);
+        ctx.rotate(sh.rot);
+        ctx.fillStyle = sh.col;
+        ctx.fillRect(-sh.w / 2, -sh.h / 2, sh.w, sh.h);
+        ctx.fillStyle = sh.hdr;
+        ctx.fillRect(-sh.w / 2 + 4, -sh.h / 2 + 5, sh.w - 8, 16);
+        ctx.fillStyle = "rgba(30, 41, 59, 0.72)";
+        for (let ly = -sh.h / 2 + 28; ly < sh.h / 2 - 12; ly += 10) {
+          ctx.fillRect(-sh.w / 2 + 6, ly, sh.w - 14 - ((ly + 100) % 14), 4);
+        }
+        ctx.restore();
+      });
+      // Tape strips & weathered rain grime
+      ctx.fillStyle = "rgba(232, 228, 208, 0.45)";
+      ctx.fillRect(28, 6, 22, 6); ctx.fillRect(140, 4, 24, 6); ctx.fillRect(202, 12, 20, 5);
+      ctx.fillStyle = "rgba(10, 12, 16, 0.25)";
+      for (let i = 0; i < 60; i++) ctx.fillRect((i * 29) % 250, (i * 19) % 122, 4, 3);
+    });
+
+    // Helper for 128x128 grid slots starting at y=128
+    const sSlot = (col, row) => [col * 128, 128 + row * 128, 128, 128];
+
+    // Row 1 (y=128..256): 8 existing exterior decals
+    drawAtlasSprite("posters", ...sSlot(0, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c, s) => {
+      c.fillStyle = "#c8b89a"; c.fillRect(4, 4, 26, 36);
+      c.fillStyle = "#7a3b3b"; c.fillRect(6, 7, 22, 8);
+      c.fillStyle = "#3a4556"; c.fillRect(6, 18, 18, 3); c.fillRect(6, 24, 20, 2); c.fillRect(6, 29, 14, 2);
+      c.fillStyle = "#94a3b8"; c.fillRect(32, 16, 26, 30);
+      c.fillStyle = "#2b3f54"; c.fillRect(34, 18, 22, 10);
+      c.fillStyle = "rgba(220, 214, 196, 0.72)"; c.fillRect(18, 42, 22, 18);
+      c.fillStyle = "rgba(235, 232, 210, 0.45)"; c.fillRect(12, 2, 10, 3); c.fillRect(40, 14, 10, 3);
+      c.fillStyle = "rgba(0,0,0,0.22)";
+      for (let i = 0; i < 36; i++) c.fillRect((i * 17) % s, (i * 29) % s, 3, 2);
+    }));
+
+    drawAtlasSprite("notices", ...sSlot(1, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#cfc8b8"; c.fillRect(8, 6, 34, 44);
+      c.fillStyle = "#9e3636"; c.fillRect(10, 8, 30, 7);
+      c.fillStyle = "#334155";
+      for (let y = 19; y <= 40; y += 5) c.fillRect(11, y, 22 - (y % 7), 2);
+      c.fillStyle = "#b8b0a0"; c.fillRect(36, 28, 20, 26);
+      c.fillStyle = "#475569"; c.fillRect(39, 32, 14, 3); c.fillRect(39, 39, 11, 2);
+      c.fillStyle = "rgba(18,22,28,0.28)";
+      for (let i = 0; i < 24; i++) c.fillRect(8 + ((i * 13) % 46), 6 + ((i * 19) % 46), 3, 2);
+    }));
+
+    drawAtlasSprite("graffiti", ...sSlot(2, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.strokeStyle = "rgba(220, 232, 244, 0.85)";
+      c.lineWidth = 4; c.lineCap = "round";
+      c.beginPath(); c.moveTo(6, 40);
+      c.bezierCurveTo(18, 12, 26, 48, 42, 18);
+      c.bezierCurveTo(48, 8, 52, 42, 58, 26); c.stroke();
+      c.strokeStyle = "rgba(180, 195, 215, 0.68)"; c.lineWidth = 2.5;
+      c.beginPath(); c.moveTo(10, 44); c.lineTo(54, 38); c.stroke();
+      c.fillStyle = "rgba(220, 232, 244, 0.6)";
+      [18, 34, 48].forEach((dx, i) => c.fillRect(dx, 30 + (i % 2) * 4, 2, 14 + (i * 5) % 10));
+    }));
+
+    drawAtlasSprite("caution", ...sSlot(3, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#1e293b"; c.fillRect(6, 16, 52, 32);
+      c.strokeStyle = "#f5b942"; c.lineWidth = 3; c.strokeRect(8, 18, 48, 28);
+      c.fillStyle = "#f5b942"; c.fillRect(10, 20, 44, 9);
+      c.fillStyle = "#0f172a"; c.fillRect(14, 23, 36, 3);
+      c.fillStyle = "#cbd5e1"; c.fillRect(16, 34, 32, 2.5); c.fillRect(20, 39, 24, 2);
+      c.fillStyle = "rgba(0,0,0,0.22)"; c.fillRect(6, 38, 52, 10);
+    }));
+
+    drawAtlasSprite("grime", ...sSlot(4, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c, s) => {
       for (let i = 0; i < 6; i++) {
         const sx = 12 + i * 7;
-        const g = ctx.createLinearGradient(0, 0, 0, s);
+        const g = c.createLinearGradient(0, 0, 0, s);
         g.addColorStop(0.0, "rgba(8, 10, 14, 0.52)");
         g.addColorStop(0.65, "rgba(18, 14, 10, 0.24)");
         g.addColorStop(1.0, "rgba(18, 14, 10, 0.0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(sx, 0, 5 + (i % 3) * 3, s * (0.7 + (i % 2) * 0.28));
+        c.fillStyle = g;
+        c.fillRect(sx, 0, 5 + (i % 3) * 3, s * (0.7 + (i % 2) * 0.28));
       }
-    });
+    }));
 
-    // 3x expanded graffiti, poster, flyer, stencil & urban notice decal variants
-    const decalPostersTornMat = makeDecalMat("posters_torn", 64, (ctx) => {
-      ctx.fillStyle = "#b8a88c";
-      ctx.beginPath();
-      ctx.moveTo(6, 5); ctx.lineTo(44, 7); ctx.lineTo(46, 36);
-      ctx.lineTo(38, 42); ctx.lineTo(34, 38); ctx.lineTo(25, 49);
-      ctx.lineTo(15, 44); ctx.lineTo(6, 52); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#6e323c";
-      ctx.fillRect(9, 10, 31, 11);
-      ctx.fillStyle = "#2b3648";
-      ctx.fillRect(10, 25, 24, 3);
-      ctx.fillRect(10, 31, 18, 2.5);
-      // Exposed backing scrap
-      ctx.fillStyle = "#8a98a8";
-      ctx.fillRect(36, 28, 20, 28);
-      ctx.fillStyle = "#3b4252";
-      ctx.fillRect(39, 32, 14, 8);
-      ctx.fillStyle = "#d6c8a8";
-      ctx.fillRect(40, 44, 12, 2);
-      // Masking tape strips & grime
-      ctx.fillStyle = "rgba(225, 220, 198, 0.48)";
-      ctx.fillRect(16, 2, 12, 4);
-      ctx.fillRect(41, 25, 10, 3.5);
-      ctx.fillStyle = "rgba(12, 16, 22, 0.26)";
-      for (let i = 0; i < 28; i++) ctx.fillRect((i * 19) % 58, (i * 23) % 58, 3, 2);
-    });
+    drawAtlasSprite("posters_torn", ...sSlot(5, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#b8a88c";
+      c.beginPath();
+      c.moveTo(6, 5); c.lineTo(44, 7); c.lineTo(46, 36);
+      c.lineTo(38, 42); c.lineTo(34, 38); c.lineTo(25, 49);
+      c.lineTo(15, 44); c.lineTo(6, 52); c.closePath(); c.fill();
+      c.fillStyle = "#6e323c"; c.fillRect(9, 10, 31, 11);
+      c.fillStyle = "#2b3648"; c.fillRect(10, 25, 24, 3); c.fillRect(10, 31, 18, 2.5);
+      c.fillStyle = "#8a98a8"; c.fillRect(36, 28, 20, 28);
+      c.fillStyle = "#3b4252"; c.fillRect(39, 32, 14, 8);
+      c.fillStyle = "#d6c8a8"; c.fillRect(40, 44, 12, 2);
+      c.fillStyle = "rgba(225, 220, 198, 0.48)"; c.fillRect(16, 2, 12, 4); c.fillRect(41, 25, 10, 3.5);
+      c.fillStyle = "rgba(12, 16, 22, 0.26)";
+      for (let i = 0; i < 28; i++) c.fillRect((i * 19) % 58, (i * 23) % 58, 3, 2);
+    }));
 
-    const decalPostersGigMat = makeDecalMat("posters_gig", 64, (ctx) => {
-      // Wheatpaste overlapping gig flyers
-      ctx.save();
-      ctx.translate(18, 30); ctx.rotate(-0.08);
-      ctx.fillStyle = "#b98658"; ctx.fillRect(-13, -21, 26, 42);
-      ctx.fillStyle = "#1f2937"; ctx.fillRect(-10, -16, 20, 12);
-      ctx.fillStyle = "#e2d5bd"; ctx.fillRect(-9, 1, 18, 3); ctx.fillRect(-9, 7, 14, 2.5);
-      ctx.restore();
-      ctx.save();
-      ctx.translate(42, 34); ctx.rotate(0.06);
-      ctx.fillStyle = "#a87088"; ctx.fillRect(-14, -22, 28, 44);
-      ctx.fillStyle = "#2b1d2e"; ctx.beginPath(); ctx.arc(0, -6, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#f1e4ec"; ctx.fillRect(-10, 6, 20, 3); ctx.fillRect(-10, 12, 15, 2.5);
-      ctx.restore();
-      // Weathered wheatpaste crease lines
-      ctx.strokeStyle = "rgba(25, 20, 16, 0.28)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.moveTo(6, 18); ctx.lineTo(58, 22); ctx.moveTo(8, 42); ctx.lineTo(54, 38); ctx.stroke();
-    });
+    drawAtlasSprite("posters_gig", ...sSlot(6, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.save(); c.translate(18, 30); c.rotate(-0.08);
+      c.fillStyle = "#b98658"; c.fillRect(-13, -21, 26, 42);
+      c.fillStyle = "#1f2937"; c.fillRect(-10, -16, 20, 12);
+      c.fillStyle = "#e2d5bd"; c.fillRect(-9, 1, 18, 3); c.fillRect(-9, 7, 14, 2.5);
+      c.restore();
+      c.save(); c.translate(42, 34); c.rotate(0.06);
+      c.fillStyle = "#a87088"; c.fillRect(-14, -22, 28, 44);
+      c.fillStyle = "#2b1d2e"; c.beginPath(); c.arc(0, -6, 8, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#f1e4ec"; c.fillRect(-10, 6, 20, 3); c.fillRect(-10, 12, 15, 2.5);
+      c.restore();
+      c.strokeStyle = "rgba(25, 20, 16, 0.28)"; c.lineWidth = 1.5;
+      c.beginPath(); c.moveTo(6, 18); c.lineTo(58, 22); c.moveTo(8, 42); c.lineTo(54, 38); c.stroke();
+    }));
 
-    const decalNoticesFlyersMat = makeDecalMat("notices_flyers", 64, (ctx) => {
-      ctx.fillStyle = "#c4bfb0";
-      ctx.fillRect(10, 6, 36, 40);
-      ctx.fillStyle = "#3f5266";
-      ctx.fillRect(13, 9, 30, 8);
-      ctx.fillStyle = "#334155";
-      for (let y = 21; y <= 37; y += 5) ctx.fillRect(13, y, 26 - (y % 6), 2);
-      // Tear-off contact tabs along bottom
+    drawAtlasSprite("notices_flyers", ...sSlot(7, 0), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#c4bfb0"; c.fillRect(10, 6, 36, 40);
+      c.fillStyle = "#3f5266"; c.fillRect(13, 9, 30, 8);
+      c.fillStyle = "#334155";
+      for (let y = 21; y <= 37; y += 5) c.fillRect(13, y, 26 - (y % 6), 2);
       for (let tx = 11; tx <= 41; tx += 6) {
-        if (tx === 23) continue; // missing torn tab
-        ctx.fillStyle = tx % 12 === 5 ? "#b4ae9e" : "#c8c2b2";
-        ctx.fillRect(tx, 46, 4.5, 11);
-        ctx.fillStyle = "#475569";
-        ctx.fillRect(tx + 1.5, 48, 1.5, 7);
+        if (tx === 23) continue;
+        c.fillStyle = tx % 12 === 5 ? "#b4ae9e" : "#c8c2b2";
+        c.fillRect(tx, 46, 4.5, 11);
+        c.fillStyle = "#475569"; c.fillRect(tx + 1.5, 48, 1.5, 7);
       }
-      // Water stain bottom corner
-      ctx.fillStyle = "rgba(62, 50, 36, 0.26)";
-      ctx.beginPath(); ctx.arc(42, 42, 10, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "rgba(180, 190, 205, 0.7)";
-      ctx.fillRect(11, 4, 3, 3); ctx.fillRect(42, 4, 3, 3);
-    });
+      c.fillStyle = "rgba(62, 50, 36, 0.26)";
+      c.beginPath(); c.arc(42, 42, 10, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "rgba(180, 190, 205, 0.7)";
+      c.fillRect(11, 4, 3, 3); c.fillRect(42, 4, 3, 3);
+    }));
 
-    const decalNoticesUrbanMat = makeDecalMat("notices_urban", 64, (ctx) => {
-      ctx.fillStyle = "#cbc2b2";
-      ctx.fillRect(12, 8, 40, 48);
-      // Red official stamp header
-      ctx.fillStyle = "#8e2d2d";
-      ctx.fillRect(15, 11, 34, 9);
-      ctx.fillStyle = "#e8dfd2";
-      ctx.fillRect(19, 14, 26, 3);
-      // Portrait/icon box
-      ctx.strokeStyle = "#475569";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(16, 24, 15, 17);
-      ctx.fillStyle = "#64748b";
-      ctx.beginPath(); ctx.arc(23.5, 30, 3.5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillRect(19, 34, 9, 6);
-      // Text lines & diagonal red stamp
-      ctx.fillStyle = "#334155";
-      for (let y = 25; y <= 49; y += 5) ctx.fillRect(y > 41 ? 16 : 34, y, y > 41 ? 30 : 14, 2);
-      ctx.strokeStyle = "rgba(153, 27, 27, 0.55)";
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(22, 48); ctx.lineTo(48, 36); ctx.stroke();
-      // Staples
-      ctx.fillStyle = "#94a3b8";
-      ctx.fillRect(15, 6, 4, 2); ctx.fillRect(45, 6, 4, 2);
-    });
+    // Row 2 (y=256..384): 5 remaining exterior decals + 3 interior decals
+    drawAtlasSprite("notices_urban", ...sSlot(0, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#cbc2b2"; c.fillRect(12, 8, 40, 48);
+      c.fillStyle = "#8e2d2d"; c.fillRect(15, 11, 34, 9);
+      c.fillStyle = "#e8dfd2"; c.fillRect(19, 14, 26, 3);
+      c.strokeStyle = "#475569"; c.lineWidth = 1.5; c.strokeRect(16, 24, 15, 17);
+      c.fillStyle = "#64748b";
+      c.beginPath(); c.arc(23.5, 30, 3.5, 0, Math.PI * 2); c.fill();
+      c.fillRect(19, 34, 9, 6);
+      c.fillStyle = "#334155";
+      for (let y = 25; y <= 49; y += 5) c.fillRect(y > 41 ? 16 : 34, y, y > 41 ? 30 : 14, 2);
+      c.strokeStyle = "rgba(153, 27, 27, 0.55)"; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(22, 48); c.lineTo(48, 36); c.stroke();
+      c.fillStyle = "#94a3b8"; c.fillRect(15, 6, 4, 2); c.fillRect(45, 6, 4, 2);
+    }));
 
-    const decalGraffitiStencilMat = makeDecalMat("graffiti_stencil", 64, (ctx) => {
-      // Soft overspray halo
-      const g = ctx.createRadialGradient(32, 32, 6, 32, 32, 30);
+    drawAtlasSprite("graffiti_stencil", ...sSlot(1, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      const g = c.createRadialGradient(32, 32, 6, 32, 32, 30);
       g.addColorStop(0, "rgba(15, 23, 42, 0.45)");
       g.addColorStop(1, "rgba(15, 23, 42, 0.0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(2, 2, 60, 60);
-      // Stylized crown + skull-badge street stencil
-      ctx.fillStyle = "rgba(218, 178, 76, 0.82)";
-      ctx.beginPath();
-      ctx.moveTo(16, 26); ctx.lineTo(19, 10); ctx.lineTo(27, 20);
-      ctx.lineTo(32, 8); ctx.lineTo(37, 20); ctx.lineTo(45, 10);
-      ctx.lineTo(48, 26); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
-      ctx.fillRect(16, 29, 32, 5);
-      ctx.beginPath(); ctx.arc(32, 42, 11, Math.PI, 0); ctx.lineTo(40, 52); ctx.lineTo(24, 52); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-      ctx.beginPath(); ctx.arc(28, 41, 2.5, 0, Math.PI * 2); ctx.arc(36, 41, 2.5, 0, Math.PI * 2); ctx.fill();
-      // Paint speckles
-      ctx.fillStyle = "rgba(218, 178, 76, 0.48)";
-      for (let i = 0; i < 18; i++) ctx.fillRect(10 + ((i * 11) % 44), 12 + ((i * 17) % 42), 2, 2);
-    });
+      c.fillStyle = g; c.fillRect(2, 2, 60, 60);
+      c.fillStyle = "rgba(218, 178, 76, 0.86)";
+      c.beginPath();
+      c.moveTo(16, 26); c.lineTo(19, 10); c.lineTo(27, 20);
+      c.lineTo(32, 8); c.lineTo(37, 20); c.lineTo(45, 10);
+      c.lineTo(48, 26); c.closePath(); c.fill();
+      c.fillStyle = "rgba(226, 232, 240, 0.82)";
+      c.fillRect(16, 29, 32, 5);
+      c.beginPath(); c.arc(32, 42, 11, Math.PI, 0); c.lineTo(40, 52); c.lineTo(24, 52); c.closePath(); c.fill();
+      c.fillStyle = "rgba(15, 23, 42, 0.85)";
+      c.beginPath(); c.arc(28, 41, 2.5, 0, Math.PI * 2); c.arc(36, 41, 2.5, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "rgba(218, 178, 76, 0.48)";
+      for (let i = 0; i < 18; i++) c.fillRect(10 + ((i * 11) % 44), 12 + ((i * 17) % 42), 2, 2);
+    }));
 
-    const decalGraffitiBubbleMat = makeDecalMat("graffiti_bubble", 64, (ctx) => {
-      // Chunky throw-up bubble-letter tag
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.fillStyle = "rgba(163, 214, 92, 0.76)";
-      ctx.strokeStyle = "rgba(17, 24, 39, 0.85)";
-      ctx.lineWidth = 3;
+    drawAtlasSprite("graffiti_bubble", ...sSlot(2, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.lineJoin = "round"; c.lineCap = "round";
+      c.fillStyle = "rgba(218, 226, 234, 0.86)";
+      c.strokeStyle = "rgba(17, 24, 39, 0.9)"; c.lineWidth = 3;
       const blobs = [[14, 32, 10, 14], [28, 30, 11, 16], [42, 33, 10, 13], [52, 31, 8, 12]];
       blobs.forEach(([bx, by, rx, ry]) => {
-        ctx.beginPath(); ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        c.beginPath(); c.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2); c.fill(); c.stroke();
       });
-      // Violet lower fill accent & highlights
-      ctx.fillStyle = "rgba(148, 108, 214, 0.52)";
-      ctx.beginPath(); ctx.ellipse(28, 36, 8, 7, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "rgba(240, 253, 244, 0.45)";
-      blobs.forEach(([bx, by]) => { ctx.fillRect(bx - 3, by - 8, 4, 3); });
-      // Drips
-      ctx.fillStyle = "rgba(163, 214, 92, 0.62)";
-      [14, 31, 44].forEach((dx, i) => ctx.fillRect(dx, 42, 2.2, 8 + (i * 4) % 9));
-    });
+      c.fillStyle = "rgba(148, 163, 184, 0.48)";
+      c.beginPath(); c.ellipse(28, 36, 8, 7, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "rgba(255, 255, 255, 0.55)";
+      blobs.forEach(([bx, by]) => c.fillRect(bx - 3, by - 8, 4, 3));
+      c.fillStyle = "rgba(218, 226, 234, 0.65)";
+      [14, 31, 44].forEach((dx, i) => c.fillRect(dx, 42, 2.2, 8 + (i * 4) % 9));
+    }));
 
-    const decalGraffitiTagRedMat = makeDecalMat("graffiti_tag_red", 64, (ctx) => {
-      ctx.strokeStyle = "rgba(220, 82, 68, 0.8)";
-      ctx.lineWidth = 4;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
+    drawAtlasSprite("graffiti_tag_red", ...sSlot(3, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.strokeStyle = "rgba(226, 232, 240, 0.86)";
+      c.lineWidth = 4; c.lineCap = "round"; c.lineJoin = "round";
+      c.beginPath();
+      c.moveTo(6, 36); c.lineTo(14, 14); c.lineTo(22, 38);
+      c.lineTo(31, 12); c.lineTo(36, 34); c.lineTo(48, 16);
+      c.lineTo(56, 32); c.stroke();
+      c.strokeStyle = "rgba(203, 213, 225, 0.72)"; c.lineWidth = 3;
+      c.beginPath(); c.moveTo(5, 44); c.lineTo(58, 39); c.stroke();
+      c.fillStyle = "rgba(226, 232, 240, 0.62)";
+      [14, 22, 36, 52].forEach((dx, i) => c.fillRect(dx, 34, 2, 10 + (i * 5) % 12));
+      for (let i = 0; i < 12; i++) c.fillRect(8 + ((i * 13) % 48), 10 + ((i * 19) % 36), 2, 2);
+    }));
+
+    drawAtlasSprite("caution_cctv", ...sSlot(4, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#17202e"; c.fillRect(8, 10, 48, 44);
+      c.strokeStyle = "#cbd5e1"; c.lineWidth = 2.5; c.strokeRect(10, 12, 44, 40);
+      c.fillStyle = "#b91c1c"; c.fillRect(12, 14, 40, 10);
+      c.fillStyle = "#f1f5f9"; c.fillRect(16, 17.5, 32, 3);
+      c.fillStyle = "#cbd5e1"; c.fillRect(20, 30, 18, 9); c.fillRect(38, 32, 6, 5); c.fillRect(22, 39, 3, 7);
+      c.fillStyle = "#64748b"; c.fillRect(18, 46, 28, 2.5);
+    }));
+
+    // Interior wall decals
+    drawAtlasSprite("int_promo_retail", ...sSlot(5, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#1b2434"; c.fillRect(8, 4, 48, 56);
+      c.strokeStyle = "#64748b"; c.lineWidth = 2; c.strokeRect(9, 5, 46, 54);
+      c.fillStyle = "#b45309"; c.fillRect(12, 8, 40, 14);
+      c.fillStyle = "#fef3c7"; c.fillRect(16, 12, 32, 5);
+      // Graphic product block
+      c.fillStyle = "#334155"; c.fillRect(14, 26, 36, 20);
+      c.fillStyle = "#eab308"; c.beginPath(); c.arc(32, 36, 7, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#cbd5e1"; c.fillRect(16, 50, 32, 3); c.fillRect(20, 55, 24, 2);
+    }));
+
+    drawAtlasSprite("int_promo_tech", ...sSlot(6, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#0f172a"; c.fillRect(8, 4, 48, 56);
+      c.strokeStyle = "#38bdf8"; c.lineWidth = 2; c.strokeRect(10, 6, 44, 52);
+      c.fillStyle = "#0c4a6e"; c.fillRect(12, 8, 40, 16);
+      c.fillStyle = "#7dd3fc"; c.fillRect(16, 13, 32, 5);
+      // Circuit / device wireframe motif
+      c.strokeStyle = "#38bdf8"; c.lineWidth = 2;
+      c.strokeRect(18, 28, 28, 16);
+      c.fillStyle = "#38bdf8"; c.fillRect(22, 32, 20, 8);
+      c.fillStyle = "#e2e8f0"; c.fillRect(16, 49, 32, 3); c.fillRect(22, 54, 20, 2);
+    }));
+
+    drawAtlasSprite("int_employees_only", ...sSlot(7, 1), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#e2e8f0"; c.fillRect(6, 16, 52, 32);
+      c.strokeStyle = "#1e293b"; c.lineWidth = 2.5; c.strokeRect(7, 17, 50, 30);
+      c.fillStyle = "#991b1b"; c.fillRect(9, 19, 46, 12);
+      c.fillStyle = "#f8fafc"; c.fillRect(14, 23, 36, 4);
+      c.fillStyle = "#1e293b"; c.fillRect(14, 35, 36, 3); c.fillRect(18, 40, 28, 2.5);
+    }));
+
+    // Row 3 (y=384..512): remaining interior decals + 2 road surface decals
+    drawAtlasSprite("int_cctv_notice", ...sSlot(0, 2), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      c.fillStyle = "#f1f5f9"; c.fillRect(10, 10, 44, 44);
+      c.strokeStyle = "#0f172a"; c.lineWidth = 2.5; c.strokeRect(11, 11, 42, 42);
+      c.fillStyle = "#d97706"; c.fillRect(13, 13, 38, 10);
+      c.fillStyle = "#0f172a"; c.fillRect(18, 16, 28, 4);
+      // Camera icon
+      c.fillStyle = "#1e293b"; c.fillRect(20, 29, 18, 9); c.fillRect(38, 31, 6, 5); c.fillRect(22, 38, 3, 7);
+      c.fillStyle = "#475569"; c.fillRect(16, 46, 32, 3);
+    }));
+
+    drawAtlasSprite("int_framed_art", ...sSlot(1, 2), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      // Dark gallery frame
+      c.fillStyle = "#111827"; c.fillRect(4, 10, 56, 44);
+      c.fillStyle = "#cbd5e1"; c.fillRect(8, 14, 48, 36);
+      // Minimalist geometric art blocks
+      c.fillStyle = "#1e293b"; c.fillRect(12, 18, 20, 28);
+      c.fillStyle = "#b45309"; c.beginPath(); c.arc(40, 28, 9, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#475569"; c.fillRect(32, 40, 18, 6);
+    }));
+
+    drawAtlasSprite("road_manhole", ...sSlot(2, 2), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      // Cast-iron collar
+      c.fillStyle = "#262c36";
+      c.beginPath(); c.arc(32, 32, 29, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#3a4250";
+      c.beginPath(); c.arc(32, 32, 25, 0, Math.PI * 2); c.fill();
+      // Concentric weathered rings
+      c.strokeStyle = "#1b2028"; c.lineWidth = 2.5;
+      c.beginPath(); c.arc(32, 32, 21, 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.arc(32, 32, 13, 0, Math.PI * 2); c.stroke();
+      // Crosshatch iron lugs
+      c.strokeStyle = "#252b36"; c.lineWidth = 2;
+      for (let i = -18; i <= 18; i += 6) {
+        c.beginPath(); c.moveTo(32 + i, 14); c.lineTo(32 + i, 50); c.stroke();
+        c.beginPath(); c.moveTo(14, 32 + i); c.lineTo(50, 32 + i); c.stroke();
+      }
+      // Subtle rim highlight & pry notches
+      c.strokeStyle = "rgba(180, 195, 215, 0.25)"; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(32, 32, 24, -Math.PI * 0.85, -Math.PI * 0.15); c.stroke();
+      c.fillStyle = "#0e1218";
+      c.fillRect(12, 30.5, 4, 3); c.fillRect(48, 30.5, 4, 3);
+    }));
+
+    drawAtlasSprite("road_storm_grate", ...sSlot(3, 2), (ctx, cw, ch) => drawScaled64(ctx, cw, ch, (c) => {
+      // Concrete apron border
+      c.fillStyle = "#343b48"; c.fillRect(2, 14, 60, 36);
+      // Dark pit interior
+      c.fillStyle = "#0a0d12"; c.fillRect(6, 18, 52, 28);
+      // Cast-iron frame
+      c.strokeStyle = "#475060"; c.lineWidth = 3; c.strokeRect(6, 18, 52, 28);
+      // Parallel grate bars
+      c.fillStyle = "#434c5c";
+      for (let bx = 11; bx <= 51; bx += 6) {
+        c.fillRect(bx, 18, 3, 28);
+      }
+      c.fillRect(6, 30.5, 52, 3);
+      c.fillStyle = "rgba(255,255,255,0.08)";
+      c.fillRect(6, 18, 52, 1.5);
+    }));
+
+    // Row 4 & 5 (y=512..1024): 4 Mega-Scale Exterior Pieces (512x256 each — 2x large / ~4x small)
+    drawAtlasSprite("mega_wildstyle_mural", 0, 512, 512, 256, (ctx, w, h) => {
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.52, 28, w * 0.5, h * 0.52, w * 0.48);
+      bg.addColorStop(0, "rgba(10, 14, 22, 0.62)");
+      bg.addColorStop(1, "rgba(10, 14, 22, 0.0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      // 3D block shadow layer
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      const glyphs = [
+        [[28, 198], [52, 46], [116, 38], [102, 206]],
+        [[112, 62], [186, 32], [218, 96], [188, 212], [122, 196]],
+        [[206, 202], [234, 34], [312, 50], [296, 138], [340, 196]],
+        [[314, 54], [412, 34], [456, 118], [410, 210], [336, 178]],
+        [[432, 64], [486, 48], [492, 184], [440, 198]]
+      ];
+      ctx.fillStyle = "rgba(8, 12, 20, 0.9)";
+      for (const poly of glyphs) {
+        ctx.beginPath(); ctx.moveTo(poly[0][0] + 10, poly[0][1] + 12);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0] + 10, poly[i][1] + 12);
+        ctx.closePath(); ctx.fill();
+      }
+      // Bold foreground burner fill (light neutral for crisp vertex tinting)
+      ctx.fillStyle = "rgba(222, 232, 244, 0.92)";
+      ctx.strokeStyle = "rgba(10, 14, 22, 0.96)";
+      ctx.lineWidth = 10;
+      for (const poly of glyphs) {
+        ctx.beginPath(); ctx.moveTo(poly[0][0], poly[0][1]);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+      // Mid-fade gradient stripe & glossy slash highlights
+      ctx.fillStyle = "rgba(148, 163, 184, 0.48)";
+      ctx.fillRect(44, 126, 424, 30);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.72)"; ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(6, 36); ctx.lineTo(14, 14); ctx.lineTo(22, 38);
-      ctx.lineTo(31, 12); ctx.lineTo(36, 34); ctx.lineTo(48, 16);
-      ctx.lineTo(56, 32); ctx.stroke();
-      // Amber underline slash
-      ctx.strokeStyle = "rgba(232, 168, 72, 0.72)";
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(5, 44); ctx.lineTo(58, 39); ctx.stroke();
-      // Drips & splatter
-      ctx.fillStyle = "rgba(220, 82, 68, 0.58)";
-      [14, 22, 36, 52].forEach((dx, i) => ctx.fillRect(dx, 34, 2, 10 + (i * 5) % 12));
-      for (let i = 0; i < 12; i++) ctx.fillRect(8 + ((i * 13) % 48), 10 + ((i * 19) % 36), 2, 2);
+      ctx.moveTo(22, 148); ctx.lineTo(74, 82);
+      ctx.moveTo(396, 78); ctx.lineTo(486, 62);
+      ctx.moveTo(466, 44); ctx.lineTo(488, 62); ctx.lineTo(464, 82);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(222, 232, 244, 0.72)";
+      [62, 134, 222, 304, 386, 452].forEach((dx, i) => ctx.fillRect(dx, 186, 7, 26 + (i * 11) % 34));
     });
 
-    const decalCautionCctvMat = makeDecalMat("caution_cctv", 64, (ctx) => {
-      ctx.fillStyle = "#17202e";
-      ctx.fillRect(8, 10, 48, 44);
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(10, 12, 44, 40);
-      ctx.fillStyle = "#b91c1c";
-      ctx.fillRect(12, 14, 40, 10);
-      ctx.fillStyle = "#f1f5f9";
-      ctx.fillRect(16, 17.5, 32, 3);
-      // Simple camera silhouette
-      ctx.fillStyle = "#cbd5e1";
-      ctx.fillRect(20, 30, 18, 9);
-      ctx.fillRect(38, 32, 6, 5);
-      ctx.fillRect(22, 39, 3, 7);
-      ctx.fillStyle = "#64748b";
-      ctx.fillRect(18, 46, 28, 2.5);
+    drawAtlasSprite("mega_street_mural", 512, 512, 512, 256, (ctx, w, h) => {
+      // Dark nocturnal spray-painted mural backdrop
+      const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 32, w * 0.5, h * 0.5, 244);
+      bg.addColorStop(0, "rgba(24, 38, 62, 0.88)");
+      bg.addColorStop(0.65, "rgba(15, 23, 42, 0.62)");
+      bg.addColorStop(1, "rgba(10, 14, 22, 0.0)");
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      // Giant rising sun / street-art halo disc
+      ctx.fillStyle = "rgba(218, 126, 72, 0.76)";
+      ctx.beginPath(); ctx.arc(256, 138, 92, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = "rgba(236, 198, 98, 0.56)";
+      ctx.beginPath(); ctx.arc(256, 138, 62, Math.PI, 0); ctx.fill();
+      // Sweeping dark skyline silhouette across bottom
+      ctx.fillStyle = "rgba(18, 24, 36, 0.94)";
+      const bldgs = [[32, 144, 48, 86], [84, 108, 42, 122], [130, 126, 56, 104], [190, 74, 52, 156], [246, 52, 58, 178], [308, 96, 48, 134], [360, 120, 46, 110], [410, 92, 54, 138], [468, 148, 26, 82]];
+      bldgs.forEach(([bx, by, bw, bh]) => ctx.fillRect(bx, by, bw, bh));
+      // Lit stencil windows & bold diagonal paint streaks
+      ctx.fillStyle = "rgba(236, 212, 138, 0.75)";
+      bldgs.forEach(([bx, by, bw, bh]) => {
+        for (let wy = by + 14; wy < by + bh - 18; wy += 20) {
+          if ((bx + wy) % 3 !== 0) ctx.fillRect(bx + 10, wy, 9, 11);
+          if (bw > 44 && (bx + wy) % 2 === 0) ctx.fillRect(bx + 28, wy, 9, 11);
+        }
+      });
+      // Floating stencil crown above center spire
+      ctx.fillStyle = "rgba(236, 202, 92, 0.9)";
+      ctx.beginPath();
+      ctx.moveTo(234, 48); ctx.lineTo(240, 14); ctx.lineTo(260, 34);
+      ctx.lineTo(275, 10); ctx.lineTo(290, 34); ctx.lineTo(310, 14);
+      ctx.lineTo(316, 48); ctx.closePath(); ctx.fill();
+      // Overspray splatter border
+      ctx.fillStyle = "rgba(218, 126, 72, 0.45)";
+      for (let i = 0; i < 48; i++) ctx.fillRect(28 + ((i * 37) % 456), 18 + ((i * 29) % 210), 4, 4);
+    });
+
+    drawAtlasSprite("mega_throwup_piece", 0, 768, 512, 256, (ctx) => {
+      ctx.lineJoin = "round";
+      const bubbles = [
+        [68, 126, 54, 82], [156, 118, 58, 90], [250, 128, 60, 84],
+        [342, 116, 58, 92], [432, 128, 54, 82]
+      ];
+      // Deep drop shadow
+      ctx.fillStyle = "rgba(10, 14, 22, 0.88)";
+      bubbles.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath(); ctx.ellipse(bx + 10, by + 12, rx, ry, -0.05, 0, Math.PI * 2); ctx.fill();
+      });
+      // Main chrome/white fill + bold outline
+      ctx.fillStyle = "rgba(216, 224, 236, 0.92)";
+      ctx.strokeStyle = "rgba(10, 14, 22, 0.96)";
+      ctx.lineWidth = 12;
+      bubbles.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath(); ctx.ellipse(bx, by, rx, ry, -0.05, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      });
+      const mg = ctx.createLinearGradient(0, 44, 0, 206);
+      mg.addColorStop(0, "rgba(255,255,255,0.42)");
+      mg.addColorStop(0.5, "rgba(100,116,139,0.28)");
+      mg.addColorStop(1, "rgba(30,41,59,0.58)");
+      ctx.fillStyle = mg;
+      bubbles.forEach(([bx, by, rx, ry]) => {
+        ctx.beginPath(); ctx.ellipse(bx, by, rx - 8, ry - 8, -0.05, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.fillStyle = "rgba(255,255,255,0.72)";
+      bubbles.forEach(([bx, by]) => ctx.fillRect(bx - 22, by - 50, 28, 12));
+      ctx.fillStyle = "rgba(216, 224, 236, 0.68)";
+      [58, 148, 256, 356, 444].forEach((dx, i) => ctx.fillRect(dx, 188, 6.5, 24 + (i * 9) % 28));
+    });
+
+    drawAtlasSprite("mega_wheatpaste_wall", 512, 768, 512, 256, (ctx) => {
+      const sheets = [
+        { x: 14, y: 18, w: 94, h: 144, col: "#c4b69b", hdr: "#7a3b3b", rot: -0.05 },
+        { x: 96, y: 24, w: 92, h: 138, col: "#9aa8b8", hdr: "#2a445c", rot: 0.04 },
+        { x: 178, y: 12, w: 102, h: 148, col: "#b9865c", hdr: "#232a36", rot: -0.03 },
+        { x: 274, y: 22, w: 96, h: 142, col: "#c8c0ae", hdr: "#5a3d6e", rot: 0.05 },
+        { x: 364, y: 16, w: 108, h: 146, col: "#a87088", hdr: "#2b1d2e", rot: -0.04 },
+        { x: 52, y: 106, w: 98, h: 128, col: "#cfc5b2", hdr: "#8e2d2d", rot: 0.03 },
+        { x: 146, y: 98, w: 96, h: 136, col: "#9ab0a2", hdr: "#1f3a32", rot: -0.04 },
+        { x: 238, y: 108, w: 104, h: 128, col: "#b98c64", hdr: "#3b2316", rot: 0.04 },
+        { x: 332, y: 94, w: 98, h: 140, col: "#b8a8b8", hdr: "#3d2648", rot: -0.03 },
+        { x: 408, y: 108, w: 88, h: 126, col: "#c4bfb0", hdr: "#334155", rot: 0.05 }
+      ];
+      sheets.forEach((sh) => {
+        ctx.save();
+        ctx.translate(sh.x + sh.w / 2, sh.y + sh.h / 2);
+        ctx.rotate(sh.rot);
+        ctx.fillStyle = sh.col; ctx.fillRect(-sh.w / 2, -sh.h / 2, sh.w, sh.h);
+        ctx.fillStyle = sh.hdr; ctx.fillRect(-sh.w / 2 + 6, -sh.h / 2 + 8, sh.w - 12, 24);
+        ctx.fillStyle = "rgba(30, 41, 59, 0.72)";
+        for (let ly = -sh.h / 2 + 44; ly < sh.h / 2 - 18; ly += 15) {
+          ctx.fillRect(-sh.w / 2 + 10, ly, sh.w - 22 - ((ly + 140) % 24), 6);
+        }
+        ctx.restore();
+      });
+      // Tape strips & weathered rain grime
+      ctx.fillStyle = "rgba(232, 228, 208, 0.45)";
+      [48, 198, 312, 428].forEach((tx, i) => ctx.fillRect(tx, 10 + (i % 2) * 8, 34, 8));
+      ctx.fillStyle = "rgba(10, 12, 16, 0.28)";
+      for (let i = 0; i < 110; i++) ctx.fillRect((i * 41) % 500, (i * 29) % 246, 5, 4);
+    });
+
+    const decalAtlasTex = new THREE.CanvasTexture(decalAtlasCanvas);
+    decalAtlasTex.encoding = THREE.sRGBEncoding;
+    decalAtlasTex.wrapS = THREE.ClampToEdgeWrapping;
+    decalAtlasTex.wrapT = THREE.ClampToEdgeWrapping;
+    decalAtlasTex.generateMipmaps = true;
+    decalAtlasTex.minFilter = THREE.LinearMipmapLinearFilter;
+
+    // Only 2 shared batched decal materials for the entire map!
+    const wallDecalMat = new THREE.MeshLambertMaterial({
+      map: decalAtlasTex,
+      transparent: true,
+      alphaTest: 0.02,
+      depthWrite: false,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const roadDecalMat = new THREE.MeshLambertMaterial({
+      map: decalAtlasTex,
+      transparent: true,
+      alphaTest: 0.02,
+      depthWrite: false,
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
 
     const EXT_DECAL_POOL = [
-      { key: "posters", mat: posterMat, w: 22, h: 22, tier3: false },
-      { key: "posters_torn", mat: decalPostersTornMat, w: 22, h: 24, tier3: false },
-      { key: "posters_gig", mat: decalPostersGigMat, w: 20, h: 26, tier3: false },
-      { key: "notices", mat: decalNoticesMat, w: 18, h: 24, tier3: false },
-      { key: "notices_flyers", mat: decalNoticesFlyersMat, w: 20, h: 24, tier3: false },
-      { key: "notices_urban", mat: decalNoticesUrbanMat, w: 18, h: 22, tier3: false },
-      { key: "graffiti", mat: decalGraffitiMat, w: 34, h: 20, tier3: false },
-      { key: "graffiti_stencil", mat: decalGraffitiStencilMat, w: 28, h: 24, tier3: false },
-      { key: "graffiti_bubble", mat: decalGraffitiBubbleMat, w: 36, h: 22, tier3: false },
-      { key: "graffiti_tag_red", mat: decalGraffitiTagRedMat, w: 32, h: 18, tier3: false },
-      { key: "caution", mat: decalCautionMat, w: 16, h: 12, tier3: true },
-      { key: "caution_cctv", mat: decalCautionCctvMat, w: 16, h: 14, tier3: true },
-      { key: "grime", mat: decalGrimeMat, w: 24, h: 34, tier3: true }
+      { key: "posters", w: 22, h: 22, tier3: false, tintable: false, tilt: true },
+      { key: "posters_torn", w: 22, h: 24, tier3: false, tintable: false, tilt: true },
+      { key: "posters_gig", w: 20, h: 26, tier3: false, tintable: false, tilt: true },
+      { key: "notices", w: 18, h: 24, tier3: false, tintable: false, tilt: true },
+      { key: "notices_flyers", w: 20, h: 24, tier3: false, tintable: false, tilt: true },
+      { key: "notices_urban", w: 18, h: 22, tier3: false, tintable: false, tilt: true },
+      { key: "graffiti", w: 34, h: 20, tier3: false, tintable: true, tilt: false },
+      { key: "graffiti_stencil", w: 28, h: 24, tier3: false, tintable: false, tilt: false },
+      { key: "graffiti_bubble", w: 36, h: 22, tier3: false, tintable: true, tilt: false },
+      { key: "graffiti_tag_red", w: 32, h: 18, tier3: false, tintable: true, tilt: false },
+      { key: "caution", w: 16, h: 12, tier3: true, tintable: false, tilt: false },
+      { key: "caution_cctv", w: 16, h: 14, tier3: true, tintable: false, tilt: false },
+      { key: "grime", w: 24, h: 34, tier3: true, tintable: false, tilt: false }
+    ];
+    const EXT_DECAL_LARGE_POOL = [
+      { key: "mural_wildstyle", w: 86, h: 42, tintable: true, tilt: false },
+      { key: "mural_throwup", w: 74, h: 38, tintable: true, tilt: false },
+      { key: "mural_stencil_art", w: 68, h: 38, tintable: false, tilt: false },
+      { key: "wheatpaste_wall", w: 72, h: 38, tintable: false, tilt: false }
+    ];
+    const EXT_DECAL_MEGA_POOL = [
+      { key: "mega_wildstyle_mural", w: 148, h: 66, tintable: true, tilt: false },
+      { key: "mega_street_mural", w: 142, h: 68, tintable: false, tilt: false },
+      { key: "mega_throwup_piece", w: 140, h: 62, tintable: true, tilt: false },
+      { key: "mega_wheatpaste_wall", w: 144, h: 64, tintable: false, tilt: false }
     ];
     const EXT_DECAL_POOL_T3 = EXT_DECAL_POOL.filter((d) => d.tier3);
     const EXT_DECAL_POOL_STREET = EXT_DECAL_POOL.filter((d) => !d.tier3);
-    const GRAFFITI_POSTER_VARIANT_COUNT = EXT_DECAL_POOL_STREET.length;
+    const GRAFFITI_POSTER_VARIANT_COUNT = EXT_DECAL_POOL_STREET.length + EXT_DECAL_LARGE_POOL.length + EXT_DECAL_MEGA_POOL.length;
+    const GRAFFITI_TINTS = [0xffffff, 0x7dd3fc, 0xf472b6, 0xfacc15, 0xa3e635, 0xfb923c, 0xc084fc];
+
+    // Sparse nocturnal window-dot texture for distant skyline silhouettes
+    const skylineWinTex = makeCanvasTex("skyline_win_dots", 128, (ctx, s) => {
+      const sr = makeLcg(99431);
+      ctx.fillStyle = "#060a12";
+      ctx.fillRect(0, 0, s, s);
+      // Subtle vertical architectural facade ribs
+      ctx.fillStyle = "rgba(18, 26, 40, 0.55)";
+      for (let x = 0; x < s; x += 16) ctx.fillRect(x, 0, 2, s);
+      // Sparse lit window dots in muted warm amber, cool slate & dim off-white
+      const colors = ["#b88c44", "#5a7ca3", "#8a99ad", "#a67c3b"];
+      for (let y = 14; y < s - 14; y += 9) {
+        for (let x = 5; x < s - 5; x += 8) {
+          if (sr() < 0.11) {
+            ctx.fillStyle = colors[Math.floor(sr() * colors.length)];
+            ctx.globalAlpha = 0.45 + sr() * 0.4;
+            ctx.fillRect(x, y, 4, 5);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }, 1, 1);
+
+    // Cached procedural ceiling, door & street-clutter textures
+    const ceilingTileTex = makeCanvasTex("ceiling_acoustic", 128, (ctx, s) => {
+      const cr = makeLcg(44821);
+      ctx.fillStyle = "#2b3342";
+      ctx.fillRect(0, 0, s, s);
+      // 2x2 acoustic drop-ceiling panels with subtle tone variation
+      const half = s / 2;
+      for (let ry = 0; ry < 2; ry++) {
+        for (let cx = 0; cx < 2; cx++) {
+          const v = Math.round((cr() - 0.5) * 10);
+          ctx.fillStyle = `rgb(${43 + v},${51 + v},${66 + v})`;
+          ctx.fillRect(cx * half + 2, ry * half + 2, half - 4, half - 4);
+        }
+      }
+      // Crisp dark T-bar grid seams
+      ctx.fillStyle = "#181e28";
+      ctx.fillRect(0, 0, s, 3);
+      ctx.fillRect(0, half - 1.5, s, 3);
+      ctx.fillRect(0, 0, 3, s);
+      ctx.fillRect(half - 1.5, 0, 3, s);
+      // Subtle acoustic perforation speckles
+      ctx.fillStyle = "rgba(0,0,0,0.28)";
+      for (let i = 0; i < 190; i++) ctx.fillRect(cr() * s, cr() * s, 1.5, 1.5);
+      ctx.fillStyle = "rgba(255,255,255,0.04)";
+      for (let i = 0; i < 90; i++) ctx.fillRect(cr() * s, cr() * s, 1.5, 1.5);
+    }, 1, 1);
+
+    const brushedMetalDoorTex = makeCanvasTex("brushed_metal_door", 128, (ctx, s) => {
+      const mr = makeLcg(77213);
+      ctx.fillStyle = "#313c4e";
+      ctx.fillRect(0, 0, s, s);
+      // Horizontal brushed steel micro-streaks
+      for (let y = 0; y < s; y += 2) {
+        const a = 0.03 + mr() * 0.05;
+        ctx.fillStyle = mr() > 0.5 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${a + 0.03})`;
+        ctx.fillRect(0, y, s, 1.5);
+      }
+      // Recessed upper & lower panel frames
+      ctx.strokeStyle = "rgba(12, 16, 24, 0.65)";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(14, 12, s - 28, 42);
+      ctx.strokeRect(14, 68, s - 28, 44);
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(16, 14, s - 32, 38);
+      ctx.strokeRect(16, 70, s - 32, 40);
+      // Corner rivets
+      ctx.fillStyle = "rgba(148,163,184,0.45)";
+      [[10, 10], [s - 10, 10], [10, s - 10], [s - 10, s - 10], [10, 62], [s - 10, 62]].forEach(([rx, ry]) => {
+        ctx.beginPath(); ctx.arc(rx, ry, 2, 0, Math.PI * 2); ctx.fill();
+      });
+      // Lower kick-plate scuffing
+      ctx.fillStyle = "rgba(18, 22, 30, 0.35)";
+      ctx.fillRect(0, s - 18, s, 18);
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      for (let i = 0; i < 40; i++) ctx.fillRect(mr() * s, s - 16 + mr() * 14, 6 + mr() * 10, 1.5);
+    }, 1, 1);
+
+    const woodDoorPanelTex = makeCanvasTex("wood_door_panel", 128, (ctx, s) => {
+      const wr = makeLcg(88317);
+      ctx.fillStyle = "#3f2e22";
+      ctx.fillRect(0, 0, s, s);
+      // Subtle vertical wood grain streaks
+      for (let x = 0; x < s; x += 2) {
+        const a = 0.05 + wr() * 0.08;
+        ctx.fillStyle = wr() > 0.45 ? `rgba(18,12,8,${a})` : `rgba(130,96,68,${a * 0.7})`;
+        ctx.fillRect(x, 0, 2, s);
+      }
+      // Architectural rail-and-stile molding bevels
+      ctx.strokeStyle = "rgba(15, 10, 6, 0.65)";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(14, 14, s - 28, 42);
+      ctx.strokeRect(14, 70, s - 28, 44);
+      ctx.strokeStyle = "rgba(210, 175, 138, 0.14)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(16, 16, s - 32, 38);
+      ctx.strokeRect(16, 72, s - 32, 40);
+    }, 1, 1);
+
+    const trashCanTex = makeCanvasTex("trash_can_ribbed", 64, (ctx, s) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, s);
+      grad.addColorStop(0, "#515b6a");
+      grad.addColorStop(0.6, "#3b4452");
+      grad.addColorStop(1, "#232934");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+      // Ribbed vertical flutes
+      for (let x = 0; x < s; x += 6) {
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        ctx.fillRect(x, 6, 2, s - 12);
+        ctx.fillStyle = "rgba(255,255,255,0.08)";
+        ctx.fillRect(x + 2, 6, 1.5, s - 12);
+      }
+      ctx.fillStyle = "rgba(15, 20, 28, 0.45)";
+      ctx.fillRect(0, 0, s, 6);
+      ctx.fillRect(0, s - 6, s, 6);
+    }, 1, 1);
+
+    const newsBoxTex = makeCanvasTex("news_box_front", 64, (ctx, s) => {
+      ctx.fillStyle = "#d4dce8";
+      ctx.fillRect(0, 0, s, s);
+      // Top header banner strip
+      ctx.fillStyle = "rgba(18, 24, 36, 0.72)";
+      ctx.fillRect(4, 4, s - 8, 12);
+      ctx.fillStyle = "rgba(241, 245, 249, 0.85)";
+      ctx.fillRect(10, 8, s - 20, 4);
+      // Display glass window showing folded newspaper inside
+      ctx.fillStyle = "#1b2432";
+      ctx.fillRect(8, 22, s - 16, 26);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillRect(12, 26, s - 24, 18);
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(15, 29, s - 30, 3);
+      ctx.fillRect(15, 35, 16, 2);
+      ctx.fillRect(15, 39, 22, 2);
+      // Coin slot & handle
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(14, 52, 36, 6);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillRect(22, 53.5, 20, 3);
+    }, 1, 1);
 
     // Cached procedural bollard & security panel faceplate textures
     const bollardTex = makeCanvasTex("bollard_body", 64, (ctx, s) => {
@@ -1973,6 +2463,79 @@
       );
     }
 
+    function queueWorldCeiling(x, z, w, d, yElev, mat, tileSize = 56, renderOrder = 0) {
+      if (w <= 0 || d <= 0) return;
+      const x1 = x + w;
+      const z1 = z + d;
+      const ts = tileSize || 56;
+      pushWorldQuad(
+        mat,
+        [x, yElev, z], [x1, yElev, z], [x1, yElev, z1], [x, yElev, z1],
+        0, -1, 0,
+        x / ts, z / ts, x1 / ts, z / ts, x1 / ts, z1 / ts, x / ts, z1 / ts,
+        renderOrder
+      );
+    }
+
+    // Batched merged decal geometry builder (renders all decals in ~2 draw calls)
+    const decalBatches = new Map();
+    const _decVec = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _decNorm = new THREE.Vector3();
+    const _decEuler = new THREE.Euler();
+    const _decQuat = new THREE.Quaternion();
+    const _decColor = new THREE.Color();
+
+    function pushDecalQuad(mat, spriteKey, px, py, pz, w, h, rx = 0, ry = 0, rz = 0, tintHex = 0xffffff, renderOrder = 1) {
+      const uv = DECAL_ATLAS_RECTS[spriteKey];
+      if (!uv) return;
+      const key = `${mat.uuid}_${renderOrder}`;
+      let b = decalBatches.get(key);
+      if (!b) {
+        b = { mat, renderOrder, pos: [], norm: [], uv: [], col: [], idx: [] };
+        decalBatches.set(key, b);
+      }
+      _decEuler.set(rx, ry, rz, "YXZ");
+      _decQuat.setFromEuler(_decEuler);
+      _decNorm.set(0, 0, 1).applyQuaternion(_decQuat);
+      _decColor.setHex(tintHex);
+      const hw = w * 0.5;
+      const hh = h * 0.5;
+      _decVec[0].set(-hw, -hh, 0).applyQuaternion(_decQuat);
+      _decVec[1].set(hw, -hh, 0).applyQuaternion(_decQuat);
+      _decVec[2].set(hw, hh, 0).applyQuaternion(_decQuat);
+      _decVec[3].set(-hw, hh, 0).applyQuaternion(_decQuat);
+      const base = b.pos.length / 3;
+      for (let i = 0; i < 4; i++) {
+        b.pos.push(px + _decVec[i].x, py + _decVec[i].y, pz + _decVec[i].z);
+        b.norm.push(_decNorm.x, _decNorm.y, _decNorm.z);
+        b.col.push(_decColor.r, _decColor.g, _decColor.b);
+      }
+      b.uv.push(uv.u0, uv.v0, uv.u1, uv.v0, uv.u1, uv.v1, uv.u0, uv.v1);
+      b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+
+    function flushDecalBatches() {
+      let drawCalls = 0;
+      for (const b of decalBatches.values()) {
+        if (!b.idx.length) continue;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
+        geo.setAttribute("color", new THREE.Float32BufferAttribute(b.col, 3));
+        geo.setIndex(b.idx);
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, b.mat);
+        mesh.renderOrder = b.renderOrder;
+        mesh.frustumCulled = false;
+        worldGroup.add(mesh);
+        trackDisposable(geo);
+        drawCalls++;
+      }
+      decalBatches.clear();
+      return drawCalls;
+    }
+
     function flushWorldBatches() {
       for (const b of worldBatches.values()) {
         if (!b.idx.length) continue;
@@ -1989,9 +2552,74 @@
       worldBatches.clear();
     }
 
+    function flushDecalBatches() {
+      let drawCalls = 0;
+      for (const b of decalBatches.values()) {
+        if (!b.idx.length) continue;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
+        geo.setAttribute("color", new THREE.Float32BufferAttribute(b.col, 3));
+        geo.setIndex(b.idx);
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, b.mat);
+        mesh.renderOrder = b.renderOrder;
+        mesh.frustumCulled = false;
+        worldGroup.add(mesh);
+        trackDisposable(geo);
+        drawCalls++;
+      }
+      decalBatches.clear();
+      return drawCalls;
+    }
+
+    // Single-draw-call merged contact shadow batch (trees, benches, display units, filler furniture, street clutter)
+    let contactShadowBatch = { pos: [], norm: [], uv: [], idx: [] };
+    let _contactShadowCount = 0;
+
+    function pushContactShadow(cx, cz, w, d, yElev = 0.32) {
+      if (w <= 0 || d <= 0) return;
+      const hw = w * 0.5;
+      const hd = d * 0.5;
+      const b = contactShadowBatch;
+      const base = b.pos.length / 3;
+      b.pos.push(
+        cx - hw, yElev, cz + hd,
+        cx + hw, yElev, cz + hd,
+        cx + hw, yElev, cz - hd,
+        cx - hw, yElev, cz - hd
+      );
+      b.norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      b.uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      _contactShadowCount++;
+    }
+
+    function flushContactShadows() {
+      const b = contactShadowBatch;
+      if (!b.idx.length) return 0;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
+      geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
+      geo.setIndex(b.idx);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, contactShadowMat);
+      mesh.renderOrder = 1;
+      mesh.frustumCulled = false;
+      worldGroup.add(mesh);
+      trackDisposable(geo);
+      contactShadowBatch = { pos: [], norm: [], uv: [], idx: [] };
+      return 1;
+    }
+
     function clearBlueprintScene() {
       staticBatches.clear();
       worldBatches.clear();
+      decalBatches.clear();
+      contactShadowBatch = { pos: [], norm: [], uv: [], idx: [] };
+      _contactShadowCount = 0;
       clearGroup(worldGroup);
       for (const d of blueprintDisposables) {
         if (d && typeof d.dispose === "function") d.dispose();
@@ -2208,6 +2836,22 @@
       cachedBlueprint = bp;
       let _buildingDecalCount = 0;
       let _perimeterDecalCount = 0;
+      let _largeDecalCount = 0;
+      let _megaDecalCount = 0;
+      let _interiorDecalCount = 0;
+      let _roadDecalCount = 0;
+      let _skylineCount = 0;
+
+      // Precompute doorway centers & building/window walls for interior decal edge-margin clipping checks
+      const allDoorCenters = [];
+      for (const l of bp.lots || []) {
+        if (l.doors) {
+          for (const d of l.doors) allDoorCenters.push({ x: d.x, y: d.y });
+        }
+      }
+      for (const ld of bp.lockedDoors || []) allDoorCenters.push({ x: ld.x + ld.w / 2, y: ld.y + ld.h / 2 });
+      for (const id of bp.interiorDoors || []) allDoorCenters.push({ x: id.x, y: id.y });
+      const solidStructWalls = (bp.walls || []).filter((ww) => ww.kind === "building" || ww.kind === "window");
 
       const worldW = bp.world.width;
       const worldH = bp.world.height;
@@ -2671,7 +3315,9 @@
 
       // Building roofs, ceiling lights & storefront signs
       const roofMat = getSimpleMat("roof", 0x1a202c, { roughness: 0.92, metalness: 0.1 });
-      const ceilingMat = getSimpleMat("ceiling", 0x262f3e, { roughness: 0.9 });
+      const ceilingMat = getSimpleMat("ceiling_acoustic_mat", 0xffffff, { map: ceilingTileTex, roughness: 0.92 });
+      const lightHousingMat = getSimpleMat("ceilLightHousing", 0x1b2330, { roughness: 0.45, metalness: 0.55 });
+      const lightBezelMat = getSimpleMat("ceilLightBezel", 0x0f141e, { roughness: 0.4, metalness: 0.65 });
       const trimMat = getSimpleMat("roofTrim", 0x334155, { roughness: 0.6, metalness: 0.25 });
       const lightStripMat = getBasicMat("ceilLight", 0xfff3d6);
 
@@ -2703,8 +3349,8 @@
             worldGroup.add(ridge);
           } else {
             addBox(worldGroup, br.x - 2, wallH, br.y - 2, br.w + 4, 8, br.h + 4, roofMat);
-            queueStaticInstance("plane", ceilingMat, br.x + br.w / 2, wallH - 0.15, br.y + br.h / 2, br.w - 4, br.h - 4, 1, Math.PI / 2, 0, 0);
-            // Interior ceiling fluorescent strips + warm room point light source
+            queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat, WORLD_POLISH.ceilingTileSize);
+            // Interior ceiling fluorescent fixtures wrapped in slim dark metallic housings + warm room light
             const cols = br.w > 400 ? 2 : 1;
             const rows = br.h > 400 ? 2 : 1;
             const roomTint =
@@ -2719,7 +3365,14 @@
               for (let c = 0; c < cols; c++) {
                 const lx = br.x + (br.w / (cols + 1)) * (c + 1);
                 const lz = br.y + (br.h / (rows + 1)) * (r + 1);
-                addBox(worldGroup, lx - 28, wallH - 2, lz - 4, 56, 2, 8, lightStripMat);
+                // Troffer housing box + raised metallic side bezel rails & end caps
+                addBox(worldGroup, lx - 30, wallH - 2.2, lz - 6, 60, 2.0, 12, lightHousingMat);
+                addBox(worldGroup, lx - 30, wallH - 2.8, lz - 6, 60, 0.8, 1.5, lightBezelMat);
+                addBox(worldGroup, lx - 30, wallH - 2.8, lz + 4.5, 60, 0.8, 1.5, lightBezelMat);
+                addBox(worldGroup, lx - 30, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
+                addBox(worldGroup, lx + 28.2, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
+                // Recessed glowing diffuser panel
+                addBox(worldGroup, lx - 27, wallH - 2.6, lz - 3.8, 54, 1.0, 7.6, lightStripMat);
                 animatedLights.push({
                   key: `rm_${lx}_${lz}`,
                   x: lx,
@@ -2836,7 +3489,9 @@
           const wt = bp.world.wallThickness || 16;
           const lotExtMat = getLotExteriorMat(lot);
           const lotIntMat = getLotInteriorMat(lot, false);
-          const jambMat = getSimpleMat("doorJamb", 0x1a2230);
+          const jambMat = (lot.type === "bank" || lot.type === "electronics" || lot.type === "atm_plaza")
+            ? getSimpleMat("doorJambMetal", 0x3b4658, { map: brushedMetalDoorTex, metalness: 0.45, roughness: 0.5 })
+            : getSimpleMat("doorJambWood", 0x7c634f, { map: woodDoorPanelTex, roughness: 0.78 });
           for (const d of lot.doors) {
             const dw = d.w || 38;
             const unlocked = !isDoorLocked(d);
@@ -2845,29 +3500,33 @@
             if (d.side === "N") {
               if (wallH > doorH) queueWorldBox(d.x - dw / 2, doorH, d.y, dw, wallH - doorH, wt, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x - dw / 2, d.y, dw, wt, "N"), 64, 120);
               if (unlocked) {
-                addBox(worldGroup, d.x - dw / 2, 0, d.y - 0.5, 3, doorH, wt + 1, jambMat);
-                addBox(worldGroup, d.x + dw / 2 - 3, 0, d.y - 0.5, 3, doorH, wt + 1, jambMat);
+                addBox(worldGroup, d.x - dw / 2, 0, d.y - 1.2, 4.2, doorH, wt + 2.4, jambMat);
+                addBox(worldGroup, d.x + dw / 2 - 4.2, 0, d.y - 1.2, 4.2, doorH, wt + 2.4, jambMat);
+                addBox(worldGroup, d.x - dw / 2 - 0.8, doorH - 3.6, d.y - 1.4, dw + 1.6, 3.8, wt + 2.8, jambMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x, matY, d.y + wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "S") {
               if (wallH > doorH) queueWorldBox(d.x - dw / 2, doorH, d.y - wt, dw, wallH - doorH, wt, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x - dw / 2, d.y - wt, dw, wt, "S"), 64, 120);
               if (unlocked) {
-                addBox(worldGroup, d.x - dw / 2, 0, d.y - wt - 0.5, 3, doorH, wt + 1, jambMat);
-                addBox(worldGroup, d.x + dw / 2 - 3, 0, d.y - wt - 0.5, 3, doorH, wt + 1, jambMat);
+                addBox(worldGroup, d.x - dw / 2, 0, d.y - wt - 1.2, 4.2, doorH, wt + 2.4, jambMat);
+                addBox(worldGroup, d.x + dw / 2 - 4.2, 0, d.y - wt - 1.2, 4.2, doorH, wt + 2.4, jambMat);
+                addBox(worldGroup, d.x - dw / 2 - 0.8, doorH - 3.6, d.y - wt - 1.4, dw + 1.6, 3.8, wt + 2.8, jambMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x, matY, d.y - wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "W") {
               if (wallH > doorH) queueWorldBox(d.x, doorH, d.y - dw / 2, wt, wallH - doorH, dw, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x, d.y - dw / 2, wt, dw, "W"), 64, 120);
               if (unlocked) {
-                addBox(worldGroup, d.x - 0.5, 0, d.y - dw / 2, wt + 1, doorH, 3, jambMat);
-                addBox(worldGroup, d.x - 0.5, 0, d.y + dw / 2 - 3, wt + 1, doorH, 3, jambMat);
+                addBox(worldGroup, d.x - 1.2, 0, d.y - dw / 2, wt + 2.4, doorH, 4.2, jambMat);
+                addBox(worldGroup, d.x - 1.2, 0, d.y + dw / 2 - 4.2, wt + 2.4, doorH, 4.2, jambMat);
+                addBox(worldGroup, d.x - 1.4, doorH - 3.6, d.y - dw / 2 - 0.8, wt + 2.8, 3.8, dw + 1.6, jambMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x + wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             } else if (d.side === "E") {
               if (wallH > doorH) queueWorldBox(d.x - wt, doorH, d.y - dw / 2, wt, wallH - doorH, dw, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x - wt, d.y - dw / 2, wt, dw, "E"), 64, 120);
               if (unlocked) {
-                addBox(worldGroup, d.x - wt - 0.5, 0, d.y - dw / 2, wt + 1, doorH, 3, jambMat);
-                addBox(worldGroup, d.x - wt - 0.5, 0, d.y + dw / 2 - 3, wt + 1, doorH, 3, jambMat);
+                addBox(worldGroup, d.x - wt - 1.2, 0, d.y - dw / 2, wt + 2.4, doorH, 4.2, jambMat);
+                addBox(worldGroup, d.x - wt - 1.2, 0, d.y + dw / 2 - 4.2, wt + 2.4, doorH, 4.2, jambMat);
+                addBox(worldGroup, d.x - wt - 1.4, doorH - 3.6, d.y - dw / 2 - 0.8, wt + 2.8, 3.8, dw + 1.6, jambMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x - wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             }
@@ -2885,7 +3544,7 @@
         const lot = lotsById.get(ld.lotId) || findLotAt(bp.lots || [], ld.x + ld.w / 2, ld.y + ld.h / 2, ld.lotId);
         const wallH = getLotWallHeight(lot);
         if (wallH > 72) {
-          queueWorldBox(ld.x, 72, ld.y, ld.w, wallH - 72, ld.h, getLotInteriorMat(lot, true), 64, 120);
+          queueWorldBox(ld.x, 72, ld.y, ld.w, wallH - 72, ld.h, getLotInteriorMat(lot, false), 64, 120);
         }
         const horiz = ld.w >= ld.h;
         const thLen = horiz ? ld.w - 2 : ld.h - 2;
@@ -3037,36 +3696,123 @@
           queueWorldBox(w.x, 0, w.y, w.w, wallH, w.h, faceMats, 64, 120);
           // Subtle baseboard trim for interior readability
           addBox(worldGroup, w.x - 0.3, 0, w.y - 0.3, w.w + 0.6, 5, w.h + 0.6, frameMat);
-          // 3x denser exterior decal placement (posters, flyers, notices, graffiti, stencils, placards, grime)
+          // Batched exterior decals (large murals + small/medium tags with scale/tilt/tint variety) + interior wall decals
           const segLen = Math.max(w.w, w.h);
           if (lot && lot.isIndoor && segLen >= 44) {
             const extSide = getExteriorDecalSide(lot, w);
+            const tier = getLotTier(lot);
+            const placeSideDecal = (side, spriteKey, along, dy, dw, dh, rz, tint, isInt) => {
+              const off = isInt ? 0.38 : 0.35;
+              if (side === "N") {
+                pushDecalQuad(wallDecalMat, spriteKey, w.x + along, dy, w.y - off, dw, dh, 0, Math.PI, rz, tint, 1);
+              } else if (side === "S") {
+                pushDecalQuad(wallDecalMat, spriteKey, w.x + along, dy, w.y + w.h + off, dw, dh, 0, 0, rz, tint, 1);
+              } else if (side === "W") {
+                pushDecalQuad(wallDecalMat, spriteKey, w.x - off, dy, w.y + along, dw, dh, 0, -Math.PI / 2, rz, tint, 1);
+              } else if (side === "E") {
+                pushDecalQuad(wallDecalMat, spriteKey, w.x + w.w + off, dy, w.y + along, dw, dh, 0, Math.PI / 2, rz, tint, 1);
+              }
+            };
             if (extSide) {
-              const tier = getLotTier(lot);
-              const slotSpacing = WORLD_POLISH.exteriorDecalSlotSpacing;
-              const slotCount = Math.max(1, Math.floor(segLen / slotSpacing));
-              const slotLen = segLen / slotCount;
-              const chance = tier === 1 ? 82 : tier === 2 ? 58 : 30;
-              const pool = tier === 3 ? EXT_DECAL_POOL_T3 : EXT_DECAL_POOL;
-              for (let si = 0; si < slotCount; si++) {
-                const sHash = Math.abs(Math.round(w.x * 7 + w.y * 13 + w.w * 3 + w.h * 5 + si * 97));
-                if ((sHash % 100) >= chance) continue;
-                const dec = pool[(sHash >>> 3) % pool.length];
-                const slotCenter = (si + 0.5) * slotLen;
-                const maxJit = Math.max(0, (slotLen - dec.w - 6) * 0.45);
-                const jitter = ((sHash % 21) - 10) * 0.1 * maxJit;
-                const along = slotCenter + jitter;
-                const dy = dec.key === "grime" ? wallH - dec.h * 0.52 : 24 + ((sHash >>> 5) % 24);
-                if (extSide === "N") {
-                  queueStaticInstance("plane", dec.mat, w.x + along, dy, w.y - 0.35, dec.w, dec.h, 1, 0, Math.PI, 0, 1);
-                } else if (extSide === "S") {
-                  queueStaticInstance("plane", dec.mat, w.x + along, dy, w.y + w.h + 0.35, dec.w, dec.h, 1, 0, 0, 0, 1);
-                } else if (extSide === "W") {
-                  queueStaticInstance("plane", dec.mat, w.x - 0.35, dy, w.y + along, dec.w, dec.h, 1, 0, -Math.PI / 2, 0, 1);
-                } else if (extSide === "E") {
-                  queueStaticInstance("plane", dec.mat, w.x + w.w + 0.35, dy, w.y + along, dec.w, dec.h, 1, 0, Math.PI / 2, 0, 1);
-                }
+              const wHash = Math.abs(Math.round(w.x * 11 + w.y * 17 + w.w * 7 + w.h * 13));
+              if (tier < 3 && segLen >= 140 && ((wHash % 100) < Math.round(WORLD_POLISH.megaDecalChance * 100))) {
+                const mega = EXT_DECAL_MEGA_POOL[(wHash >>> 3) % EXT_DECAL_MEGA_POOL.length];
+                const sc = 0.90 + ((wHash % 16) / 100);
+                const bw = Math.min(segLen - 14, mega.w * sc);
+                const bh = Math.min(wallH - 12, mega.h * sc);
+                const along = segLen * 0.5 + (((wHash % 15) - 7) * 0.015 * Math.max(0, segLen - bw - 12));
+                const dy = Math.min(wallH - bh * 0.54, 24 + bh * 0.42);
+                const tint = mega.tintable ? GRAFFITI_TINTS[(wHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                placeSideDecal(extSide, mega.key, along, dy, bw, bh, 0, tint, false);
                 _buildingDecalCount++;
+                _megaDecalCount++;
+              } else if (tier < 3 && segLen >= 92 && ((wHash % 100) < Math.round((WORLD_POLISH.megaDecalChance + WORLD_POLISH.largeDecalChance) * 100))) {
+                const big = EXT_DECAL_LARGE_POOL[(wHash >>> 3) % EXT_DECAL_LARGE_POOL.length];
+                const sc = 0.90 + ((wHash % 17) / 100);
+                const bw = Math.min(segLen - 10, big.w * sc);
+                const bh = big.h * sc;
+                const along = segLen * 0.5 + (((wHash % 19) - 9) * 0.015 * Math.max(0, segLen - bw - 8));
+                const dy = 26 + bh * 0.32;
+                const tint = big.tintable ? GRAFFITI_TINTS[(wHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                placeSideDecal(extSide, big.key, along, dy, bw, bh, 0, tint, false);
+                _buildingDecalCount++;
+                _largeDecalCount++;
+              } else {
+                const slotSpacing = WORLD_POLISH.exteriorDecalSlotSpacing;
+                const slotCount = Math.max(1, Math.floor(segLen / slotSpacing));
+                const slotLen = segLen / slotCount;
+                const chance = tier === 1 ? 68 : tier === 2 ? 46 : 24;
+                const pool = tier === 3 ? EXT_DECAL_POOL_T3 : EXT_DECAL_POOL;
+                for (let si = 0; si < slotCount; si++) {
+                  const sHash = Math.abs(Math.round(w.x * 7 + w.y * 13 + w.w * 3 + w.h * 5 + si * 97));
+                  if ((sHash % 100) >= chance) continue;
+                  const dec = pool[(sHash >>> 3) % pool.length];
+                  const sc = 0.88 + ((sHash % 27) / 100);
+                  const dw = dec.w * sc;
+                  const dh = dec.h * sc;
+                  const slotCenter = (si + 0.5) * slotLen;
+                  const maxJit = Math.max(0, (slotLen - dw - 6) * 0.45);
+                  const jitter = ((sHash % 21) - 10) * 0.1 * maxJit;
+                  const along = slotCenter + jitter;
+                  const dy = dec.key === "grime" ? wallH - dh * 0.52 : 24 + ((sHash >>> 5) % 24);
+                  const rz = dec.tilt ? (((sHash % 15) - 7) * 0.01) : 0;
+                  const tint = dec.tintable ? GRAFFITI_TINTS[(sHash >>> 7) % GRAFFITI_TINTS.length] : 0xffffff;
+                  placeSideDecal(extSide, dec.key, along, dy, dw, dh, rz, tint, false);
+                  _buildingDecalCount++;
+                }
+              }
+            }
+            // Lightweight batched interior wall decal on inward face with strict corner/junction/doorway margin checks
+            if (segLen >= 58) {
+              const iHash = Math.abs(Math.round(w.x * 19 + w.y * 23 + w.w * 5 + w.h * 11));
+              if ((iHash % 100) < Math.round(WORLD_POLISH.interiorDecalChance * 100)) {
+                const intSide = extSide === "N" ? "S"
+                  : extSide === "S" ? "N"
+                  : extSide === "W" ? "E"
+                  : extSide === "E" ? "W"
+                  : (w.w >= w.h ? ((iHash & 1) ? "N" : "S") : ((iHash & 1) ? "W" : "E"));
+                const cx = w.x + w.w * 0.5;
+                const cy = w.y + w.h * 0.5;
+                const rm = (bp.rooms || []).find((r) => cx >= r.x - 24 && cx <= r.x + r.w + 24 && cy >= r.y - 24 && cy <= r.y + r.h + 24);
+                const rKind = rm ? rm.kind : "main";
+                let spriteKey = "int_promo_retail";
+                let iw = 24, ih = 30;
+                if (rKind === "vault" || rKind === "extra") {
+                  if (iHash % 2 === 0) { spriteKey = "int_employees_only"; iw = 20; ih = 14; }
+                  else { spriteKey = "int_cctv_notice"; iw = 18; ih = 16; }
+                } else if (tier === 3) {
+                  if (iHash % 3 === 0) { spriteKey = "int_cctv_notice"; iw = 18; ih = 16; }
+                  else { spriteKey = "int_framed_art"; iw = 28; ih = 22; }
+                } else if (lot.type === "electronics") {
+                  spriteKey = (iHash % 3 === 0) ? "int_cctv_notice" : "int_promo_tech";
+                  if (spriteKey === "int_cctv_notice") { iw = 18; ih = 16; }
+                } else if (iHash % 4 === 0) {
+                  spriteKey = "int_cctv_notice"; iw = 18; ih = 16;
+                }
+                const endClear = iw * 0.5 + WORLD_POLISH.interiorDecalEdgeMargin + 10;
+                if (segLen >= endClear * 2) {
+                  const rawAlong = segLen * 0.5 + (((iHash % 15) - 7) * 0.02 * Math.max(0, segLen - endClear * 2));
+                  const along = Math.max(endClear, Math.min(segLen - endClear, rawAlong));
+                  const isHoriz = (intSide === "N" || intSide === "S");
+                  const dcx = isHoriz ? w.x + along : (intSide === "W" ? w.x - 0.38 : w.x + w.w + 0.38);
+                  const dcz = isHoriz ? (intSide === "N" ? w.y - 0.38 : w.y + w.h + 0.38) : w.y + along;
+                  const nearDoor = allDoorCenters.some((dc) => Math.hypot(dc.x - dcx, dc.y - dcz) < (iw * 0.5 + 16));
+                  const clipsPerp = !nearDoor && solidStructWalls.some((ow) => {
+                    if (ow === w) return false;
+                    const oHoriz = ow.w >= ow.h;
+                    if (oHoriz === isHoriz) return false;
+                    const pad = iw * 0.5 + 8;
+                    if (isHoriz) {
+                      return dcx >= ow.x - pad && dcx <= ow.x + ow.w + pad && dcz >= ow.y - 10 && dcz <= ow.y + ow.h + 10;
+                    }
+                    return dcz >= ow.y - pad && dcz <= ow.y + ow.h + pad && dcx >= ow.x - 10 && dcx <= ow.x + ow.w + 10;
+                  });
+                  if (!nearDoor && !clipsPerp) {
+                    const dy = 42 + (iHash % 6);
+                    placeSideDecal(intSide, spriteKey, along, dy, iw, ih, 0, 0xffffff, true);
+                    _interiorDecalCount++;
+                  }
+                }
               }
             }
           }
@@ -3117,21 +3863,50 @@
             // Top coping cap & base plinth curb
             addBox(worldGroup, w.x, 110, w.y - 2, w.w, 5, w.h + 4, perimCopingMat);
             addBox(worldGroup, w.x, 0, plinthZ, w.w, 8, 2, perimCopingMat);
-            // Repeating structural pilasters every 180 units + interior bay decals
+            // Repeating structural pilasters every 180 units + batched bay murals/decals
             for (let px = w.x + 120; px < w.x + w.w - 120; px += 180) {
               queueWorldBox(px - 8, 0, inZ, 16, 110, 6, perimPilasterMat, 96, 96);
               addBox(worldGroup, px - 9, 107, capZ, 18, 4, 8, perimCopingMat);
               if (px + 180 < w.x + w.w - 120) {
-                const subOffsets = [52, 128];
-                for (let si = 0; si < subOffsets.length; si++) {
-                  const pHash = Math.abs(Math.round((px + subOffsets[si]) * 11 + w.y * 17 + si * 73));
-                  if ((pHash % 100) >= perimChance) continue;
-                  const pool = (pHash % 5 === 0) ? EXT_DECAL_POOL : EXT_DECAL_POOL_STREET;
-                  const dec = pool[(pHash >>> 3) % pool.length];
-                  const dx = px + subOffsets[si] + ((pHash % 19) - 9);
-                  const dy = dec.key === "grime" ? 110 - dec.h * 0.52 : 30 + ((pHash >>> 5) % 28);
-                  queueStaticInstance("plane", dec.mat, dx, dy, decalZ, dec.w, dec.h, 1, 0, decalRy, 0, 1);
+                const bayHash = Math.abs(Math.round(px * 13 + w.y * 29));
+                const bayRoll = bayHash % 100;
+                if (bayRoll < Math.round(WORLD_POLISH.megaDecalChance * 100)) {
+                  const mega = EXT_DECAL_MEGA_POOL[(bayHash >>> 3) % EXT_DECAL_MEGA_POOL.length];
+                  const sc = 0.94 + ((bayHash % 14) / 100);
+                  const bw = Math.min(152, mega.w * sc);
+                  const bh = mega.h * sc;
+                  const dx = px + 90 + ((bayHash % 9) - 4);
+                  const dy = 46 + (bayHash % 12);
+                  const tint = mega.tintable ? GRAFFITI_TINTS[(bayHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                  pushDecalQuad(wallDecalMat, mega.key, dx, dy, decalZ, bw, bh, 0, decalRy, 0, tint, 1);
                   _perimeterDecalCount++;
+                  _megaDecalCount++;
+                } else if (bayRoll < 54) {
+                  const big = EXT_DECAL_LARGE_POOL[(bayHash >>> 3) % EXT_DECAL_LARGE_POOL.length];
+                  const sc = 0.94 + ((bayHash % 24) / 100);
+                  const bw = Math.min(148, big.w * sc);
+                  const bh = big.h * sc;
+                  const dx = px + 90 + ((bayHash % 15) - 7);
+                  const dy = 38 + (bayHash % 16);
+                  const tint = big.tintable ? GRAFFITI_TINTS[(bayHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                  pushDecalQuad(wallDecalMat, big.key, dx, dy, decalZ, bw, bh, 0, decalRy, 0, tint, 1);
+                  _perimeterDecalCount++;
+                  _largeDecalCount++;
+                } else {
+                  const subOffsets = [52, 128];
+                  for (let si = 0; si < subOffsets.length; si++) {
+                    const pHash = Math.abs(Math.round((px + subOffsets[si]) * 11 + w.y * 17 + si * 73));
+                    if ((pHash % 100) >= perimChance) continue;
+                    const pool = (pHash % 5 === 0) ? EXT_DECAL_POOL : EXT_DECAL_POOL_STREET;
+                    const dec = pool[(pHash >>> 3) % pool.length];
+                    const sc = 0.90 + ((pHash % 25) / 100);
+                    const dx = px + subOffsets[si] + ((pHash % 19) - 9);
+                    const dy = dec.key === "grime" ? 110 - (dec.h * sc) * 0.52 : 30 + ((pHash >>> 5) % 28);
+                    const rz = dec.tilt ? (((pHash % 15) - 7) * 0.01) : 0;
+                    const tint = dec.tintable ? GRAFFITI_TINTS[(pHash >>> 7) % GRAFFITI_TINTS.length] : 0xffffff;
+                    pushDecalQuad(wallDecalMat, dec.key, dx, dy, decalZ, dec.w * sc, dec.h * sc, 0, decalRy, rz, tint, 1);
+                    _perimeterDecalCount++;
+                  }
                 }
               }
             }
@@ -3148,16 +3923,45 @@
               queueWorldBox(inX, 0, pz - 8, 6, 110, 16, perimPilasterMat, 96, 96);
               addBox(worldGroup, capX, 107, pz - 9, 8, 4, 18, perimCopingMat);
               if (pz + 180 < w.y + w.h - 120) {
-                const subOffsets = [52, 128];
-                for (let si = 0; si < subOffsets.length; si++) {
-                  const pHash = Math.abs(Math.round(w.x * 13 + (pz + subOffsets[si]) * 19 + si * 89));
-                  if ((pHash % 100) >= perimChance) continue;
-                  const pool = (pHash % 5 === 0) ? EXT_DECAL_POOL : EXT_DECAL_POOL_STREET;
-                  const dec = pool[(pHash >>> 3) % pool.length];
-                  const dz = pz + subOffsets[si] + ((pHash % 19) - 9);
-                  const dy = dec.key === "grime" ? 110 - dec.h * 0.52 : 30 + ((pHash >>> 5) % 28);
-                  queueStaticInstance("plane", dec.mat, decalX, dy, dz, dec.w, dec.h, 1, 0, decalRy, 0, 1);
+                const bayHash = Math.abs(Math.round(w.x * 17 + pz * 23));
+                const bayRoll = bayHash % 100;
+                if (bayRoll < Math.round(WORLD_POLISH.megaDecalChance * 100)) {
+                  const mega = EXT_DECAL_MEGA_POOL[(bayHash >>> 3) % EXT_DECAL_MEGA_POOL.length];
+                  const sc = 0.94 + ((bayHash % 14) / 100);
+                  const bw = Math.min(152, mega.w * sc);
+                  const bh = mega.h * sc;
+                  const dz = pz + 90 + ((bayHash % 9) - 4);
+                  const dy = 46 + (bayHash % 12);
+                  const tint = mega.tintable ? GRAFFITI_TINTS[(bayHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                  pushDecalQuad(wallDecalMat, mega.key, decalX, dy, dz, bw, bh, 0, decalRy, 0, tint, 1);
                   _perimeterDecalCount++;
+                  _megaDecalCount++;
+                } else if (bayRoll < 54) {
+                  const big = EXT_DECAL_LARGE_POOL[(bayHash >>> 3) % EXT_DECAL_LARGE_POOL.length];
+                  const sc = 0.94 + ((bayHash % 24) / 100);
+                  const bw = Math.min(148, big.w * sc);
+                  const bh = big.h * sc;
+                  const dz = pz + 90 + ((bayHash % 15) - 7);
+                  const dy = 38 + (bayHash % 16);
+                  const tint = big.tintable ? GRAFFITI_TINTS[(bayHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+                  pushDecalQuad(wallDecalMat, big.key, decalX, dy, dz, bw, bh, 0, decalRy, 0, tint, 1);
+                  _perimeterDecalCount++;
+                  _largeDecalCount++;
+                } else {
+                  const subOffsets = [52, 128];
+                  for (let si = 0; si < subOffsets.length; si++) {
+                    const pHash = Math.abs(Math.round(w.x * 13 + (pz + subOffsets[si]) * 19 + si * 89));
+                    if ((pHash % 100) >= perimChance) continue;
+                    const pool = (pHash % 5 === 0) ? EXT_DECAL_POOL : EXT_DECAL_POOL_STREET;
+                    const dec = pool[(pHash >>> 3) % pool.length];
+                    const sc = 0.90 + ((pHash % 25) / 100);
+                    const dz = pz + subOffsets[si] + ((pHash % 19) - 9);
+                    const dy = dec.key === "grime" ? 110 - (dec.h * sc) * 0.52 : 30 + ((pHash >>> 5) % 28);
+                    const rz = dec.tilt ? (((pHash % 15) - 7) * 0.01) : 0;
+                    const tint = dec.tintable ? GRAFFITI_TINTS[(pHash >>> 7) % GRAFFITI_TINTS.length] : 0xffffff;
+                    pushDecalQuad(wallDecalMat, dec.key, decalX, dy, dz, dec.w * sc, dec.h * sc, 0, decalRy, rz, tint, 1);
+                    _perimeterDecalCount++;
+                  }
                 }
               }
             }
@@ -3178,16 +3982,118 @@
         }
       }
 
+      // --- Road Surface Decals (weathered manhole covers & curb-hugging storm grates, batched) ---
+      if (!bp.isHideout && bp.roadCentersX && bp.roadCentersY) {
+        const roadW = bp.world.roadWidth || 144;
+        const nearInter = (x, y) => {
+          for (let iy = 0; iy < bp.roadCentersY.length; iy++) {
+            for (let ix = 0; ix < bp.roadCentersX.length; ix++) {
+              if (Math.hypot(x - bp.roadCentersX[ix], y - bp.roadCentersY[iy]) < roadW * WORLD_POLISH.stormGrateInterMult) return true;
+            }
+          }
+          return false;
+        };
+        const minC = (bp.world.borderWall || 20) + 60;
+        const maxWX = worldW - minC;
+        const maxWY = worldH - minC;
+        for (const ry of bp.roadCentersY) {
+          for (let x = minC + 100; x < maxWX; x += 260) {
+            if (nearInter(x, ry)) continue;
+            const h = Math.abs(Math.round(x * 7 + ry * 13));
+            const laneOff = ((h % 2) ? 26 : -26);
+            pushDecalQuad(roadDecalMat, "road_manhole", x, 0.16, ry + laneOff, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+            _roadDecalCount++;
+          }
+          for (let x = minC + 60; x < maxWX; x += 230) {
+            if (nearInter(x, ry)) continue;
+            const h = Math.abs(Math.round(x * 11 + ry * 17));
+            if (h % 3 === 0) continue;
+            const side = (h % 2) ? 1 : -1;
+            pushDecalQuad(roadDecalMat, "road_storm_grate", x, 0.16, ry + side * (roadW / 2 - 10), 24, 14, -Math.PI / 2, 0, 0, 0xffffff, 1);
+            _roadDecalCount++;
+          }
+        }
+        for (const rx of bp.roadCentersX) {
+          for (let y = minC + 120; y < maxWY; y += 260) {
+            if (nearInter(rx, y)) continue;
+            const h = Math.abs(Math.round(rx * 13 + y * 7));
+            const laneOff = ((h % 2) ? 26 : -26);
+            pushDecalQuad(roadDecalMat, "road_manhole", rx + laneOff, 0.16, y, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+            _roadDecalCount++;
+          }
+          for (let y = minC + 70; y < maxWY; y += 230) {
+            if (nearInter(rx, y)) continue;
+            const h = Math.abs(Math.round(rx * 19 + y * 11));
+            if (h % 3 === 0) continue;
+            const side = (h % 2) ? 1 : -1;
+            pushDecalQuad(roadDecalMat, "road_storm_grate", rx + side * (roadW / 2 - 10), 0.16, y, 24, 14, -Math.PI / 2, 0, Math.PI / 2, 0xffffff, 1);
+            _roadDecalCount++;
+          }
+        }
+      }
+
+      // --- Distant City Skyline Silhouette Ring (batched in worldBatches, zero collision) ---
+      if (!bp.isHideout) {
+        const skylineFacadeMat = getBasicMat("skylineFacade", 0xffffff);
+        skylineFacadeMat.map = skylineWinTex;
+        skylineFacadeMat.fog = true;
+        skylineFacadeMat.needsUpdate = true;
+        const skylineRoofMat = getBasicMat("skylineRoof", 0x05080f);
+        skylineRoofMat.fog = true;
+        const skylineMats = { default: skylineFacadeMat, py: skylineRoofMat, ny: null };
+        const skyRand = makeLcg(314159);
+        const addSkylineSide = (side, rowDistMin, rowDistMax, hMin, hMax, wMin, wMax) => {
+          const isHoriz = side === "N" || side === "S";
+          const span = isHoriz ? worldW : worldH;
+          for (let along = -260; along <= span + 260; ) {
+            const tw = wMin + skyRand() * (wMax - wMin);
+            const td = 95 + skyRand() * 75;
+            const th = hMin + skyRand() * (hMax - hMin);
+            const outOff = rowDistMin + skyRand() * (rowDistMax - rowDistMin);
+            let tx, tz, bxW, bxD;
+            if (side === "N") { tx = along; tz = -outOff - td; bxW = tw; bxD = td; }
+            else if (side === "S") { tx = along; tz = worldH + outOff; bxW = tw; bxD = td; }
+            else if (side === "W") { tx = -outOff - td; tz = along; bxW = td; bxD = tw; }
+            else { tx = worldW + outOff; tz = along; bxW = td; bxD = tw; }
+            queueWorldBox(tx, 0, tz, bxW, th, bxD, skylineMats, 160, 280);
+            _skylineCount++;
+            along += tw + 18 + skyRand() * 56;
+          }
+        };
+        ["N", "S", "W", "E"].forEach((s) => {
+          addSkylineSide(s, 150, 230, 220, 410, 95, 185);
+          addSkylineSide(s, 300, 460, 340, 620, 120, 230);
+        });
+      }
+
       // --- Props ---
       buildStaticProps(bp);
       flushWorldBatches();
       flushStaticBatches();
+      const _decalDrawCalls = flushDecalBatches();
+      const _shadowDrawCalls = flushContactShadows();
+
+      // Pre-warm decal atlas texture & compile shaders on world build to prevent corner-turn stutter
+      try {
+        if (renderer.initTexture) renderer.initTexture(decalAtlasTex);
+        renderer.compile(scene, camera);
+      } catch (_) {}
+
       window.TF.LAST_DECAL_STATS = {
-        totalVariants: EXT_DECAL_POOL.length,
+        drawCalls: _decalDrawCalls,
+        shadowDrawCalls: _shadowDrawCalls,
+        contactShadows: _contactShadowCount,
+        skylineTowers: _skylineCount,
+        atlasSprites: Object.keys(DECAL_ATLAS_RECTS).length,
+        totalVariants: EXT_DECAL_POOL.length + EXT_DECAL_LARGE_POOL.length + EXT_DECAL_MEGA_POOL.length,
         graffitiPosterVariants: GRAFFITI_POSTER_VARIANT_COUNT,
         buildingDecals: _buildingDecalCount,
         perimeterDecals: _perimeterDecalCount,
-        totalDecals: _buildingDecalCount + _perimeterDecalCount
+        largeDecals: _largeDecalCount,
+        megaDecals: _megaDecalCount,
+        interiorDecals: _interiorDecalCount,
+        roadDecals: _roadDecalCount,
+        totalDecals: _buildingDecalCount + _perimeterDecalCount + _interiorDecalCount + _roadDecalCount
       };
     }
 
@@ -3251,6 +4157,7 @@
       const sh = WORLD_POLISH.lootSurfaceHeight;
       for (const pr of bp.props || []) {
         if (pr.kind !== "display_unit") continue;
+        pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 10, pr.h + 10, 0.34);
         const lot = findLotAt(bp.lots || [], pr.x + pr.w / 2, pr.y + pr.h / 2, pr.lotId);
         const lType = lot ? lot.type : "corner_store";
         const isVault = pr.roomKind === "vault";
@@ -3306,8 +4213,8 @@
           }
         } else if (pr.kind === "tree") {
           const r = pr.r || 24;
-          // Soft ground contact shadow beneath canopy
-          queueStaticInstance("plane", contactShadowMat, pr.x, 0.27, pr.y, r * 2.1, r * 2.1, 1, -Math.PI / 2, 0, 0, 1);
+          // Soft ground contact shadow beneath canopy (batched single draw call)
+          pushContactShadow(pr.x, pr.y, r * 2.1, r * 2.1, 0.27);
           // Single clean tapered trunk sitting flush on ground (no stepped base cylinder)
           queueStaticInstance("trunk", trunkMat, pr.x, 27, pr.y, r * 0.20, 54, r * 0.20);
           // Multi-lobe irregular crown (deterministic offsets from position)
@@ -3325,7 +4232,7 @@
           }
         } else if (pr.kind === "bench") {
           // Slatted wood park bench with wrought-iron legs, armrests & back supports
-          queueStaticInstance("plane", contactShadowMat, pr.x + pr.w / 2, 0.28, pr.y + pr.h / 2, pr.w + 8, pr.h + 8, 1, -Math.PI / 2, 0, 0, 1);
+          pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 8, pr.h + 8, 0.28);
           if (pr.orientation !== "v") {
             // Seat slats (3 wood planks)
             for (let s = 0; s < 3; s++) {
@@ -3467,6 +4374,7 @@
           const fh = pr.h || 18;
           const fcx = pr.x + fw / 2;
           const fcz = pr.y + fh / 2;
+          pushContactShadow(fcx, fcz, fw + 8, fh + 8, 0.34);
           const yaw = pr.wallSide === "N" ? 0
             : pr.wallSide === "S" ? Math.PI
             : pr.wallSide === "W" ? Math.PI / 2
@@ -3554,6 +4462,39 @@
           queueStaticInstance("cyl", benchMetalMat, pr.x, 1.5, pr.y, br * 1.12, 3, br * 1.12);
           queueStaticInstance("cyl", bollardBodyMat, pr.x, 13, pr.y, br, 26, br);
           queueStaticInstance("dome", bollardCapMat, pr.x, 26, pr.y, br, br * 0.78, br);
+        } else if (pr.kind === "street_clutter") {
+          const csSz = pr.style === "fire_hydrant" ? 16 : 20;
+          pushContactShadow(pr.x, pr.y, csSz, csSz, 0.28);
+          if (pr.style === "trash_can") {
+            const tcMat = getSimpleMat("trashCanBody", 0xffffff, { map: trashCanTex, metalness: 0.45, roughness: 0.58 });
+            const tcLidMat = getSimpleMat("trashCanLid", 0x262e3a, { metalness: 0.5, roughness: 0.5 });
+            queueStaticInstance("cyl", tcMat, pr.x, 11, pr.y, 6.5, 22, 6.5);
+            queueStaticInstance("cyl", benchMetalMat, pr.x, 22.1, pr.y, 6.8, 1.2, 6.8);
+            queueStaticInstance("dome", tcLidMat, pr.x, 22.5, pr.y, 6.6, 3.8, 6.6);
+          } else if (pr.style === "newspaper_box") {
+            const tints = [0x3b6088, 0x8b3a3a, 0x9b7430];
+            const nbCol = tints[(pr.variant || 0) % tints.length];
+            const nbBodyMat = getSimpleMat(`newsBoxBody_${nbCol}`, nbCol, { metalness: 0.35, roughness: 0.55 });
+            const nbFrontMat = getSimpleMat("newsBoxFront", 0xffffff, { map: newsBoxTex, metalness: 0.25, roughness: 0.45 });
+            const yaw = (pr.facing != null ? -pr.facing + Math.PI / 2 : 0);
+            queueStaticInstance("box", benchMetalMat, pr.x, 3, pr.y, 10, 6, 9, 0, yaw, 0);
+            queueStaticInstance("box", nbBodyMat, pr.x, 17, pr.y, 12, 22, 11, 0, yaw, 0);
+            queueStaticInstance("box", nbBodyMat, pr.x, 28.5, pr.y, 12.8, 1.8, 12.2, 0.08, yaw, 0);
+            const fx = pr.x + Math.sin(yaw) * 5.65;
+            const fz = pr.y + Math.cos(yaw) * 5.65;
+            queueStaticInstance("plane", nbFrontMat, fx, 17, fz, 10.6, 20, 1, 0, yaw, 0, 0);
+          } else {
+            // fire_hydrant
+            const hyMat = getSimpleMat("hydrantRed", 0x9f2c2c, { metalness: 0.3, roughness: 0.55 });
+            const hyCapMat = getSimpleMat("hydrantCap", 0xb8b2a6, { metalness: 0.6, roughness: 0.4 });
+            queueStaticInstance("cyl", hyMat, pr.x, 1.5, pr.y, 5.8, 3, 5.8);
+            queueStaticInstance("cyl", hyMat, pr.x, 11, pr.y, 4.4, 17, 4.4);
+            queueStaticInstance("cyl", hyMat, pr.x, 18.8, pr.y, 5.2, 1.8, 5.2);
+            queueStaticInstance("dome", hyMat, pr.x, 19.6, pr.y, 4.6, 3.6, 4.6);
+            queueStaticInstance("cyl", hyCapMat, pr.x, 23.8, pr.y, 1.6, 2.0, 1.6);
+            queueStaticInstance("cyl", hyCapMat, pr.x + 4.8, 14.5, pr.y, 1.6, 2.6, 1.6, 0, 0, Math.PI / 2);
+            queueStaticInstance("cyl", hyCapMat, pr.x - 4.8, 14.5, pr.y, 1.6, 2.6, 1.6, 0, 0, Math.PI / 2);
+          }
         } else if (pr.kind === "streetlight") {
           queueStaticInstance("cyl", metalMat, pr.x, 58, pr.y, 3.2, 116, 3.2);
           const lx = pr.lampX != null ? pr.lampX : pr.x;
@@ -4474,6 +5415,11 @@
         caseGroup.visible = !brokenCaseIds.has(spec.id);
       }
 
+      // Shared LED on/off lens materials (physical lens stays visible at all times)
+      const ledOnMat = getBasicMat("ledOnRed", 0xff3838);
+      const ledOffMat = getSimpleMat("ledOffLens", 0x2a0f14, { roughness: 0.2, metalness: 0.15 });
+      const ledBezelMat = getSimpleMat("ledBezel", 0x111827, { roughness: 0.4, metalness: 0.6 });
+
       // Security cameras
       for (const cam of state.cameras || []) {
         let entry = camMeshes.get(cam.id);
@@ -4496,9 +5442,14 @@
             dome.scale.set(6.5, 4.5, 6.5);
             pivot.add(dome);
             head.position.set(0, -4.5, 0);
-            led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("camLed", 0xef4444));
-            led.position.set(5.5, -1, 0);
-            led.scale.set(1.8, 1.8, 1.8);
+            const bezel = new THREE.Mesh(unitCylGeo, ledBezelMat);
+            bezel.position.set(5.2, -1, 0);
+            bezel.rotation.z = Math.PI / 2;
+            bezel.scale.set(2.2, 0.9, 2.2);
+            head.add(bezel);
+            led = new THREE.Mesh(lowPolySphereGeo, ledOffMat);
+            led.position.set(5.6, -1, 0);
+            led.scale.set(1.6, 1.6, 1.6);
             head.add(led);
           } else {
             const stem = new THREE.Mesh(unitBoxGeo, mountMat);
@@ -4510,9 +5461,14 @@
             body.position.set(4.5, 0, 0);
             body.scale.set(12, 5.5, 5.5);
             head.add(body);
-            led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("camLed", 0xef4444));
-            led.position.set(10.8, 0, 0);
-            led.scale.set(1.8, 1.8, 1.8);
+            const bezel = new THREE.Mesh(unitCylGeo, ledBezelMat);
+            bezel.position.set(10.5, 0, 0);
+            bezel.rotation.z = Math.PI / 2;
+            bezel.scale.set(2.2, 0.9, 2.2);
+            head.add(bezel);
+            led = new THREE.Mesh(lowPolySphereGeo, ledOffMat);
+            led.position.set(10.9, 0, 0);
+            led.scale.set(1.6, 1.6, 1.6);
             head.add(led);
           }
           pivot.add(head);
@@ -4522,7 +5478,9 @@
         }
         entry.head.rotation.y = -cam.angle;
         entry.head.rotation.z = cam.disabled ? -0.65 : -0.22;
-        entry.led.visible = !cam.disabled && (cam.alertTimer > 0 || Math.sin(state.time * 5 + cam.phase) > 0);
+        const camLedOn = !cam.disabled && (cam.alertTimer > 0 || Math.sin(state.time * 5 + cam.phase) > 0);
+        entry.led.visible = true;
+        entry.led.material = camLedOn ? ledOnMat : ledOffMat;
         if (!cam.disabled) {
           const distToCam = Math.hypot(cam.x - camera.position.x, cam.y - camera.position.z);
           if (distToCam < 750) {
@@ -4548,7 +5506,7 @@
         coneUpdateCursor = (start + Math.min(3, qLen)) % qLen;
       }
 
-      // Locked doors — dark steel security doors with orange stripe & recessed frame (zero Z-fighting)
+      // Locked doors — brushed steel security/vault doors with thicker stepped frame, push-bar, lock plate & permanent LED housing
       for (const d of state.lockedDoors || []) {
         let entry = doorMeshes.get(d.id);
         if (!entry) {
@@ -4557,64 +5515,81 @@
           const horiz = d.w >= d.h;
           const cx = d.x + d.w / 2;
           const cz = d.y + d.h / 2;
-          const frameMatD = getSimpleMat("secDoorFrame", 0x111827);
-          const leafMat = getSimpleMat(isVault ? "vaultDoorLeaf" : "secDoorLeaf", isVault ? 0x3b4758 : 0x273242);
-          const panelMat = getSimpleMat("secDoorPanel", 0x1e2633);
+          const frameMatD = getSimpleMat("secDoorFrame", 0x111827, { roughness: 0.45, metalness: 0.55 });
+          const leafMat = getSimpleMat(isVault ? "vaultDoorLeaf" : "secDoorLeaf", isVault ? 0x9aa8bc : 0x7c8a9e, { map: brushedMetalDoorTex, metalness: 0.55, roughness: 0.44 });
+          const panelMat = getSimpleMat("secDoorPanel", 0x1e2633, { metalness: 0.35, roughness: 0.6 });
           const stripeMat = getBasicMat(isVault ? "vaultStripe" : "secDoorStripe", isVault ? 0xf5b942 : 0xf97316);
-          const hwMat = getSimpleMat("secDoorHw", 0x94a3b8);
+          const hwMat = getSimpleMat("secDoorHw", 0xb8c4d4, { metalness: 0.72, roughness: 0.28 });
+          const plateMat = getSimpleMat("secDoorPlate", 0x475569, { metalness: 0.6, roughness: 0.4 });
 
           const thick = horiz ? d.h : d.w;
           const span = horiz ? d.w : d.h;
-          const leafThick = Math.max(4, thick - 4);
-          const jambThick = Math.min(3.5, span * 0.12);
+          const leafThick = Math.max(4, thick - 4.5);
+          const jambThick = Math.min(4.8, span * 0.14);
 
           if (horiz) {
-            // Left, right jambs + top frame bar
-            addBox(g, d.x, 0, d.y, jambThick, 72, d.h, frameMatD);
-            addBox(g, d.x + d.w - jambThick, 0, d.y, jambThick, 72, d.h, frameMatD);
-            addBox(g, d.x, 69, d.y, d.w, 3, d.h, frameMatD);
-            // Recessed steel door leaf
+            // Thicker stepped frame/casing trim proud by 1.2 past wall face
+            addBox(g, d.x, 0, d.y - 1.2, jambThick, 72, d.h + 2.4, frameMatD);
+            addBox(g, d.x + d.w - jambThick, 0, d.y - 1.2, jambThick, 72, d.h + 2.4, frameMatD);
+            addBox(g, d.x - 0.5, 68.5, d.y - 1.4, d.w + 1.0, 3.8, d.h + 2.8, frameMatD);
+            // Recessed brushed-metal door leaf
             const leafZ = cz - leafThick / 2;
             const leafW = Math.max(4, d.w - jambThick * 2);
-            addBox(g, d.x + jambThick, 0, leafZ, leafW, 69, leafThick, leafMat);
-            // Recessed upper/lower trim panels (slightly proud by 0.5)
-            addBox(g, d.x + jambThick + 3, 44, leafZ - 0.5, Math.max(2, leafW - 6), 19, leafThick + 1, panelMat);
-            addBox(g, d.x + jambThick + 3, 8, leafZ - 0.5, Math.max(2, leafW - 6), 21, leafThick + 1, panelMat);
-            // Bold security-orange horizontal stripe across middle
-            addBox(g, d.x + jambThick + 0.5, 33, leafZ - 0.7, Math.max(2, leafW - 1), 8, leafThick + 1.4, stripeMat);
-            // Steel handle / push bar + keypad
-            const barX = d.x + d.w - jambThick - Math.min(12, leafW * 0.3);
-            addBox(g, barX, 27, leafZ - 1.5, 4, 3, leafThick + 3, hwMat);
-            addBox(g, barX - 1, 42, leafZ - 1.1, 4.5, 7, leafThick + 2.2, getSimpleMat("keypad", 0x0f172a));
-            addBox(g, barX, 46, leafZ - 1.3, 2.5, 2, leafThick + 2.6, getBasicMat("kpLed", 0xf5b942));
+            addBox(g, d.x + jambThick, 0, leafZ, leafW, 68.5, leafThick, leafMat);
+            // Upper/lower recessed molding panels
+            addBox(g, d.x + jambThick + 3, 44, leafZ - 0.45, Math.max(2, leafW - 6), 18, leafThick + 0.9, panelMat);
+            addBox(g, d.x + jambThick + 3, 8, leafZ - 0.45, Math.max(2, leafW - 6), 20, leafThick + 0.9, panelMat);
+            // Slimmer recessed accent/warning strip
+            addBox(g, d.x + jambThick + 1.5, 35.5, leafZ - 0.55, Math.max(2, leafW - 3), 3.5, leafThick + 1.1, stripeMat);
+            // Horizontal metallic crash/push-bar on two mounting brackets
+            const pushW = Math.max(8, leafW * 0.56);
+            const pushX = cx - pushW / 2;
+            addBox(g, pushX, 28.5, leafZ - 2.1, pushW, 2.4, leafThick + 4.2, hwMat);
+            addBox(g, pushX, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
+            addBox(g, pushX + pushW - 2.8, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
+            // Metallic lock plate / cylinder escutcheon & keypad
+            const barX = d.x + d.w - jambThick - Math.min(10, leafW * 0.25);
+            addBox(g, barX - 0.5, 39.5, leafZ - 0.9, 5.2, 9.5, leafThick + 1.8, getSimpleMat("keypad", 0x0f172a));
+            addBox(g, barX + 0.8, 45.2, leafZ - 1.1, 2.6, 2.0, leafThick + 2.2, getBasicMat("kpLed", 0xf5b942));
+            addBox(g, barX - 4.8, 29.0, leafZ - 0.85, 3.2, 6.2, leafThick + 1.7, plateMat);
           } else {
-            // North, south jambs + top frame bar
-            addBox(g, d.x, 0, d.y, d.w, 72, jambThick, frameMatD);
-            addBox(g, d.x, 0, d.y + d.h - jambThick, d.w, 72, jambThick, frameMatD);
-            addBox(g, d.x, 69, d.y, d.w, 3, d.h, frameMatD);
-            // Recessed steel door leaf
+            // Thicker stepped frame/casing trim proud by 1.2 past wall face
+            addBox(g, d.x - 1.2, 0, d.y, d.w + 2.4, 72, jambThick, frameMatD);
+            addBox(g, d.x - 1.2, 0, d.y + d.h - jambThick, d.w + 2.4, 72, jambThick, frameMatD);
+            addBox(g, d.x - 1.4, 68.5, d.y - 0.5, d.w + 2.8, 3.8, d.h + 1.0, frameMatD);
+            // Recessed brushed-metal door leaf
             const leafX = cx - leafThick / 2;
             const leafD = Math.max(4, d.h - jambThick * 2);
-            addBox(g, leafX, 0, d.y + jambThick, leafThick, 69, leafD, leafMat);
-            // Upper/lower trim panels
-            addBox(g, leafX - 0.5, 44, d.y + jambThick + 3, leafThick + 1, 19, Math.max(2, leafD - 6), panelMat);
-            addBox(g, leafX - 0.5, 8, d.y + jambThick + 3, leafThick + 1, 21, Math.max(2, leafD - 6), panelMat);
-            // Bold security-orange horizontal stripe across middle
-            addBox(g, leafX - 0.7, 33, d.y + jambThick + 0.5, leafThick + 1.4, 8, Math.max(2, leafD - 1), stripeMat);
-            // Steel handle / push bar + keypad
-            const barZ = d.y + d.h - jambThick - Math.min(12, leafD * 0.3);
-            addBox(g, leafX - 1.5, 27, barZ, leafThick + 3, 3, 4, hwMat);
-            addBox(g, leafX - 1.1, 42, barZ - 1, leafThick + 2.2, 7, 4.5, getSimpleMat("keypad", 0x0f172a));
-            addBox(g, leafX - 1.3, 46, barZ, leafThick + 2.6, 2, 2.5, getBasicMat("kpLed", 0xf5b942));
+            addBox(g, leafX, 0, d.y + jambThick, leafThick, 68.5, leafD, leafMat);
+            // Upper/lower recessed molding panels
+            addBox(g, leafX - 0.45, 44, d.y + jambThick + 3, leafThick + 0.9, 18, Math.max(2, leafD - 6), panelMat);
+            addBox(g, leafX - 0.45, 8, d.y + jambThick + 3, leafThick + 0.9, 20, Math.max(2, leafD - 6), panelMat);
+            // Slimmer recessed accent/warning strip
+            addBox(g, leafX - 0.55, 35.5, d.y + jambThick + 1.5, leafThick + 1.1, 3.5, Math.max(2, leafD - 3), stripeMat);
+            // Horizontal metallic crash/push-bar on two mounting brackets
+            const pushD = Math.max(8, leafD * 0.56);
+            const pushZ = cz - pushD / 2;
+            addBox(g, leafX - 2.1, 28.5, pushZ, leafThick + 4.2, 2.4, pushD, hwMat);
+            addBox(g, leafX - 1.2, 27.6, pushZ, leafThick + 2.4, 4.2, 2.8, plateMat);
+            addBox(g, leafX - 1.2, 27.6, pushZ + pushD - 2.8, leafThick + 2.4, 4.2, 2.8, plateMat);
+            // Metallic lock plate / cylinder escutcheon & keypad
+            const barZ = d.y + d.h - jambThick - Math.min(10, leafD * 0.25);
+            addBox(g, leafX - 0.9, 39.5, barZ - 0.5, leafThick + 1.8, 9.5, 5.2, getSimpleMat("keypad", 0x0f172a));
+            addBox(g, leafX - 1.1, 45.2, barZ + 0.8, leafThick + 2.2, 2.0, 2.6, getBasicMat("kpLed", 0xf5b942));
+            addBox(g, leafX - 0.85, 29.0, barZ - 4.8, leafThick + 1.7, 6.2, 3.2, plateMat);
           }
 
           let led = null;
           if (d.isExterior) {
-            led = new THREE.Mesh(lowPolySphereGeo, getBasicMat("alarmLed", 0xef4444));
+            // Permanent dark metallic bezel housing around always-visible lens
+            const bzW = horiz ? 7.2 : thick * 0.60;
+            const bzD = horiz ? thick * 0.60 : 7.2;
+            addBox(g, cx - bzW / 2, 55.2, cz - bzD / 2, bzW, 5.6, bzD, ledBezelMat);
+            led = new THREE.Mesh(lowPolySphereGeo, ledOffMat);
             led.position.set(cx, 58, cz);
-            led.scale.set(Math.min(3.5, thick * 0.35), 3.5, Math.min(3.5, thick * 0.35));
-            if (horiz) led.scale.z = thick * 0.62;
-            else led.scale.x = thick * 0.62;
+            led.scale.set(Math.min(2.6, thick * 0.30), 2.4, Math.min(2.6, thick * 0.30));
+            if (horiz) led.scale.z = thick * 0.44;
+            else led.scale.x = thick * 0.44;
             g.add(led);
           }
           entityGroup.add(g);
@@ -4624,7 +5599,9 @@
         entry.g.visible = Boolean(d.locked);
         if (entry.led && d.locked) {
           const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
-          entry.led.visible = !disabled && Math.sin(state.time * 7) > -0.1;
+          const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
+          entry.led.visible = true;
+          entry.led.material = doorLedOn ? ledOnMat : ledOffMat;
         }
       }
 
