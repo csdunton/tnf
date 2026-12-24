@@ -24,9 +24,33 @@
   let placePressed = false;
   let cancelPlacementPressed = false;
   let rightMouseDown = false;
-  let mouseX = 0;
-  let mouseY = 0;
-  let hasMouseMoved = false;
+  let fpsYaw = runState.players[0].angle;
+  let fpsPitch = 0;
+  let isPointerLocked = false;
+
+  function exitPointerLockSafe() {
+    if (document.pointerLockElement && document.exitPointerLock) {
+      try {
+        document.exitPointerLock();
+      } catch (_) {}
+    }
+  }
+
+  function syncFpsAnglesFromPlayer() {
+    if (runState && runState.players && runState.players[0]) {
+      fpsYaw = runState.players[0].angle;
+    }
+    fpsPitch = 0;
+    if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
+  }
+
+  document.addEventListener("pointerlockchange", () => {
+    isPointerLocked = document.pointerLockElement === canvas;
+    if (renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
+    if (!isPointerLocked) {
+      rightMouseDown = false;
+    }
+  });
 
   function startHeistRun(seed) {
     audio.unlock();
@@ -44,6 +68,7 @@
     config.persistSave(save);
     runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
     renderer.resetCamera();
+    syncFpsAnglesFromPlayer();
     smokePressed = false;
     dashPressed = false;
     firePressed = false;
@@ -79,6 +104,7 @@
     rightMouseDown = false;
     runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
     renderer.resetCamera();
+    syncFpsAnglesFromPlayer();
     screen = "hideout";
     ui.refreshHideout(save);
     ui.showScreen("hideout");
@@ -187,6 +213,7 @@
 
   function openComputerModal() {
     computerModalOpen = true;
+    exitPointerLockSafe();
     keys.clear();
     interactPressed = false;
     rightMouseDown = false;
@@ -204,6 +231,7 @@
 
   function openSafeModal() {
     safeModalOpen = true;
+    exitPointerLockSafe();
     keys.clear();
     interactPressed = false;
     rightMouseDown = false;
@@ -221,6 +249,7 @@
 
   function openClosetModal() {
     closetModalOpen = true;
+    exitPointerLockSafe();
     keys.clear();
     interactPressed = false;
     rightMouseDown = false;
@@ -271,6 +300,7 @@
       activeSeed = seed;
       runState = sim.createRunState(blueprint.buildDebugCityBlueprint(seed), save);
       renderer.resetCamera();
+      syncFpsAnglesFromPlayer();
       smokePressed = false;
       dashPressed = false;
       firePressed = false;
@@ -323,8 +353,10 @@
         ui.setSafeModal(false);
         ui.setClosetModal(false);
         keys.clear();
+        exitPointerLockSafe();
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
         renderer.resetCamera();
+        syncFpsAnglesFromPlayer();
         screen = "title";
         ui.refreshTitle(save);
         ui.showScreen("title");
@@ -575,6 +607,7 @@
         save
       );
       renderer.resetCamera();
+      syncFpsAnglesFromPlayer();
       screen = "playing";
       ui.showScreen("playing");
       ui.updateHUD(runState, save, activeSeed);
@@ -594,11 +627,13 @@
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
       }
       renderer.resetCamera();
+      syncFpsAnglesFromPlayer();
       ui.refreshHideout(save);
       ui.refreshTitle(save);
     },
     onToggleBlueprint(show) {
       blueprintModalOpen = show;
+      if (show) exitPointerLockSafe();
       ui.setBlueprintModal(show, runState.blueprint);
     }
   });
@@ -655,11 +690,18 @@
     rightMouseDown = false;
   });
 
-  canvas.addEventListener("mousemove", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    mouseX = e.clientX - rect.left;
-    mouseY = e.clientY - rect.top;
-    hasMouseMoved = true;
+  window.addEventListener("mousemove", (e) => {
+    if (
+      document.pointerLockElement === canvas &&
+      (screen === "playing" || screen === "hideout") &&
+      !blueprintModalOpen &&
+      !computerModalOpen &&
+      !safeModalOpen &&
+      !closetModalOpen
+    ) {
+      fpsYaw += (e.movementX || 0) * 0.0024;
+      fpsPitch = Math.max(-0.82, Math.min(0.82, fpsPitch - (e.movementY || 0) * 0.0020));
+    }
   });
 
   canvas.addEventListener("mousedown", (e) => {
@@ -673,16 +715,21 @@
       return;
     }
     audio.unlock();
-    const rect = canvas.getBoundingClientRect();
-    mouseX = e.clientX - rect.left;
-    mouseY = e.clientY - rect.top;
-    hasMouseMoved = true;
+    if (document.pointerLockElement !== canvas) {
+      if (canvas.requestPointerLock) {
+        try {
+          const req = canvas.requestPointerLock();
+          if (req && typeof req.catch === "function") req.catch(() => {});
+        } catch (_) {}
+      }
+      return;
+    }
     if (screen === "hideout" && runState.placement) {
       if (e.button === 0) placePressed = true;
       if (e.button === 2) cancelPlacementPressed = true;
       return;
     }
-    if (e.button === 0) firePressed = true;
+    if (e.button === 0 && (rightMouseDown || keys.has("KeyF"))) firePressed = true;
     if (e.button === 2) rightMouseDown = true;
   });
 
@@ -754,6 +801,7 @@
       }
       config.persistSave(save);
     }
+    exitPointerLockSafe();
     ui.refreshTitle(save);
     ui.refreshHideout(save);
     screen = "result";
@@ -765,19 +813,34 @@
   ui.refreshHideout(save);
   ui.showScreen("title");
 
+  const hudFpsEl = document.getElementById("hudFps");
+  let fpsFrameCount = 0;
+  let fpsAccumTime = 0;
+
   let lastTs = performance.now();
   function frame(ts) {
-    const dt = Math.min((ts - lastTs) / 1000, 0.05);
+    requestAnimationFrame(frame);
+    const rawDt = (ts - lastTs) / 1000;
+    const dt = Math.min(rawDt, 0.05);
     lastTs = ts;
 
-    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !safeModalOpen && !closetModalOpen) {
-      const p = runState.players[0];
-      let aimAngle = p.angle;
-      let worldMouse = null;
-      if (hasMouseMoved) {
-        worldMouse = renderer.screenToWorld(mouseX, mouseY);
-        aimAngle = Math.atan2(worldMouse.y - p.y, worldMouse.x - p.x);
+    if (hudFpsEl && rawDt > 0 && rawDt < 1) {
+      fpsFrameCount += 1;
+      fpsAccumTime += rawDt;
+      if (fpsAccumTime >= 0.25) {
+        const fps = Math.round(fpsFrameCount / fpsAccumTime);
+        hudFpsEl.textContent = `${fps} FPS`;
+        hudFpsEl.style.color = fps >= 50 ? "#34d399" : fps >= 30 ? "#f5b942" : "#f87171";
+        fpsFrameCount = 0;
+        fpsAccumTime = 0;
       }
+    }
+
+    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !safeModalOpen && !closetModalOpen) {
+      if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
+      if (renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
+
+      const worldMouse = runState.placement ? renderer.screenToWorld() : null;
 
       const input = {
         up: keys.has("KeyW") || keys.has("ArrowUp"),
@@ -789,8 +852,9 @@
         interact: keys.has("KeyE"),
         interactPressed,
         aim: rightMouseDown || keys.has("KeyF"),
-        hasAim: hasMouseMoved,
-        aimAngle,
+        fpsMode: true,
+        hasAim: true,
+        aimAngle: fpsYaw,
         mouseWorldX: worldMouse ? worldMouse.x : NaN,
         mouseWorldY: worldMouse ? worldMouse.y : NaN,
         placePressed,
@@ -850,8 +914,6 @@
       runState.time += dt;
       renderer.render(runState, screen !== "result");
     }
-
-    requestAnimationFrame(frame);
   }
 
   requestAnimationFrame(frame);

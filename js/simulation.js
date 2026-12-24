@@ -2091,10 +2091,19 @@
 
     let mx = 0;
     let my = 0;
-    if (input.left) mx -= 1;
-    if (input.right) mx += 1;
-    if (input.up) my -= 1;
-    if (input.down) my += 1;
+    if (input.fpsMode) {
+      const fwd = (input.up ? 1 : 0) - (input.down ? 1 : 0);
+      const strafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+      const cosA = Math.cos(p.angle);
+      const sinA = Math.sin(p.angle);
+      mx = cosA * fwd + (-sinA) * strafe;
+      my = sinA * fwd + cosA * strafe;
+    } else {
+      if (input.left) mx -= 1;
+      if (input.right) mx += 1;
+      if (input.up) my -= 1;
+      if (input.down) my += 1;
+    }
 
     const moving = mx !== 0 || my !== 0;
     if (moving) {
@@ -2118,7 +2127,7 @@
       if (!bp.isHideout && input.aim) {
         intimidateCiviliansInSight(state, p, TUNING.aimRange, TUNING.aimHalfAngle);
       }
-      if (input.firePressed && p.gunCooldown <= 0) {
+      if (input.aim && input.firePressed && p.gunCooldown <= 0) {
         fireGun(state, p);
       }
     } else {

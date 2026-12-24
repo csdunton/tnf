@@ -18,6 +18,7 @@
 <body>
   <div id="app">
     <canvas id="gameCanvas"></canvas>
+    <canvas id="hudCanvas"></canvas>
 
     <!-- In-Run Minimal HUD -->
     <div id="hud" class="hidden">
@@ -42,6 +43,10 @@
           </div>
           <div class="bar-track"><div id="hudEvadeBar" class="bar-fill evade"></div></div>
         </div>
+      </div>
+
+      <div class="hud-top-center">
+        <div class="hud-fps" id="hudFps">-- FPS</div>
       </div>
 
       <div class="hud-top-right">
@@ -314,6 +319,7 @@
   <script src="js/blueprint.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/simulation.js"></script>
+  <script src="js/lib/three.min.js"></script>
   <script src="js/renderer.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/main.js"></script>
