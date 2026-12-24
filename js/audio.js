@@ -110,8 +110,10 @@
       tone(880, 1174, 0.18, "triangle", 0.09, 0.08);
     },
     gunshot() {
-      noiseBurst(0.16, 0.18);
-      tone(210, 65, 0.1, "sawtooth", 0.11);
+      noiseBurst(0.055, 0.44, "highpass", 1500);
+      noiseBurst(0.18, 0.38, "bandpass", 980);
+      tone(195, 42, 0.13, "sawtooth", 0.28);
+      noiseBurst(0.28, 0.14, "lowpass", 2400);
     },
     camBreak() {
       noiseBurst(0.18, 0.11);
@@ -138,8 +140,9 @@
       tone(110, 48, 0.32, "square", 0.08, 0.05);
     },
     copGunshot() {
-      noiseBurst(0.14, 0.15);
-      tone(190, 58, 0.11, "sawtooth", 0.12);
+      noiseBurst(0.05, 0.26, "highpass", 1400);
+      noiseBurst(0.15, 0.22, "bandpass", 900);
+      tone(185, 52, 0.11, "sawtooth", 0.16);
     },
     playerHit() {
       noiseBurst(0.12, 0.17);

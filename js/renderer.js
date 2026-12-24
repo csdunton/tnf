@@ -1113,9 +1113,15 @@
         "rv_safe", "rv_luxury_safe", "rv_closet", "rv_cab", "rv_luxury_cab", "rv_luxury_lounge"
       ]);
       const coveredRects = [];
+      const treeProps = [];
+      const pillarCoverProps = [];
       for (const pr of bp.props || []) {
         if (propCoverKinds.has(pr.kind) && pr.w && pr.h) {
           coveredRects.push(pr);
+        } else if (pr.kind === "tree") {
+          treeProps.push(pr);
+        } else if (pr.kind === "fountain" || pr.kind === "statue" || pr.kind === "bollard") {
+          pillarCoverProps.push(pr);
         }
       }
       function isCoveredByProp(w) {
@@ -1124,6 +1130,15 @@
         for (let j = 0; j < coveredRects.length; j++) {
           const r = coveredRects[j];
           if (cx >= r.x - 1 && cx <= r.x + r.w + 1 && cy >= r.y - 1 && cy <= r.y + r.h + 1) {
+            return true;
+          }
+        }
+        return false;
+      }
+      function isCoveredByPointProps(w, list) {
+        for (let j = 0; j < list.length; j++) {
+          const pr = list[j];
+          if (pr.x >= w.x - 4 && pr.x <= w.x + w.w + 4 && pr.y >= w.y - 4 && pr.y <= w.y + w.h + 4) {
             return true;
           }
         }
@@ -1186,10 +1201,12 @@
           if (isCoveredByProp(w)) continue;
           addBox(worldGroup, w.x, 0, w.y, w.w, 26, w.h, counterMat);
         } else if (w.kind === "pillar") {
+          if (isCoveredByPointProps(w, pillarCoverProps)) continue;
           const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
           const h = lot && lot.isIndoor ? getLotWallHeight(lot) : 28;
           addBox(worldGroup, w.x, 0, w.y, w.w, h, w.h, pillarMat);
         } else if (w.kind === "hedge") {
+          if (isCoveredByPointProps(w, treeProps)) continue;
           addBox(worldGroup, w.x, 0, w.y, w.w, 46, w.h, hedgeMat);
         } else if (w.kind === "yard_fence") {
           addBox(worldGroup, w.x, 0, w.y, w.w, 38, w.h, fenceMat);
@@ -2257,17 +2274,60 @@
         }
       }
 
+      // Update FPS viewmodel BEFORE tracers so muzzle world position matches the gun barrel
+      if (!isTitleBackdrop) {
+        viewmodel.visible = true;
+        if (p.appearance && p.appearance.body) {
+          vmSleeveMat.color.set(p.appearance.body);
+        }
+        if (p.gunCooldown > lastGunCooldown + 0.05) {
+          viewmodelRecoil = 1.0;
+        }
+        lastGunCooldown = p.gunCooldown;
+        viewmodelRecoil = Math.max(0, viewmodelRecoil - (dt || 0.016) * 7.5);
+
+        const targetX = p.aiming ? 2.6 : 7.4;
+        const targetY = p.aiming ? -4.3 : -12.5;
+        const targetZ = p.aiming ? -9.5 : -11.5;
+        const bobX = Math.cos(fpsBobPhase * 0.5) * fpsBobAmp * 0.35;
+        const bobY = Math.sin(fpsBobPhase) * fpsBobAmp * 0.32;
+        viewmodel.position.x += (targetX + bobX - viewmodel.position.x) * 0.22;
+        viewmodel.position.y += (targetY - bobY + viewmodelRecoil * 0.9 - viewmodel.position.y) * 0.22;
+        viewmodel.position.z += (targetZ + viewmodelRecoil * 1.8 - viewmodel.position.z) * 0.25;
+        viewmodel.rotation.x = viewmodelRecoil * 0.24 - (p.aiming ? 0 : 0.35);
+        vmMuzzleFlash.visible = p.aiming && viewmodelRecoil > 0.65;
+        camera.updateMatrixWorld(true);
+      } else {
+        viewmodel.visible = false;
+      }
+
       // Bullet tracers
       if (state.tracers && state.tracers.length) {
         for (const tr of state.tracers) {
-          const dx = tr.x2 - tr.x1;
-          const dz = tr.y2 - tr.y1;
-          const len = Math.max(1, Math.hypot(dx, dz));
           const red = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player" || tr.hitKind === "cop_shot";
           const beam = new THREE.Mesh(unitBoxGeo, red ? tracerRedMat : tracerGoldMat);
-          beam.position.set((tr.x1 + tr.x2) / 2, 39, (tr.y1 + tr.y2) / 2);
-          beam.scale.set(len, 1.4, 1.4);
-          beam.rotation.y = -Math.atan2(dz, dx);
+          if (tr.fromPlayer && !isTitleBackdrop) {
+            if (!tr._muzzle3d) {
+              vmMuzzleFlash.getWorldPosition(tmpVec);
+              tr._muzzle3d = { x: tmpVec.x, y: tmpVec.y, z: tmpVec.z };
+              const horizDist = Math.hypot(tr.x2 - camera.position.x, tr.y2 - camera.position.z);
+              const endY = Math.max(2, Math.min(110, camera.position.y + Math.tan(camPitch) * horizDist));
+              tr._end3d = { x: tr.x2, y: endY, z: tr.y2 };
+            }
+            tmpVec.set(tr._muzzle3d.x, tr._muzzle3d.y, tr._muzzle3d.z);
+            tmpTarget.set(tr._end3d.x, tr._end3d.y, tr._end3d.z);
+            const len3d = Math.max(1, tmpVec.distanceTo(tmpTarget));
+            beam.position.copy(tmpVec).add(tmpTarget).multiplyScalar(0.5);
+            beam.lookAt(tmpTarget);
+            beam.scale.set(0.65, 0.65, len3d);
+          } else {
+            const dx = tr.x2 - tr.x1;
+            const dz = tr.y2 - tr.y1;
+            const len = Math.max(1, Math.hypot(dx, dz));
+            beam.position.set((tr.x1 + tr.x2) / 2, 39, (tr.y1 + tr.y2) / 2);
+            beam.scale.set(len, 1.4, 1.4);
+            beam.rotation.y = -Math.atan2(dz, dx);
+          }
           fxGroup.add(beam);
         }
       }
@@ -2301,32 +2361,6 @@
 
       // Dynamic point light assignment (with smooth distance falloff & intensity lerping)
       updateDynamicLights(state, p, isTitleBackdrop, dt);
-
-      // Update FPS viewmodel
-      if (!isTitleBackdrop) {
-        viewmodel.visible = true;
-        if (p.appearance && p.appearance.body) {
-          vmSleeveMat.color.set(p.appearance.body);
-        }
-        if (p.gunCooldown > lastGunCooldown + 0.05) {
-          viewmodelRecoil = 1.0;
-        }
-        lastGunCooldown = p.gunCooldown;
-        viewmodelRecoil = Math.max(0, viewmodelRecoil - (dt || 0.016) * 7.5);
-
-        const targetX = p.aiming ? 2.6 : 7.4;
-        const targetY = p.aiming ? -4.3 : -12.5;
-        const targetZ = p.aiming ? -9.5 : -11.5;
-        const bobX = Math.cos(fpsBobPhase * 0.5) * fpsBobAmp * 0.35;
-        const bobY = Math.sin(fpsBobPhase) * fpsBobAmp * 0.32;
-        viewmodel.position.x += (targetX + bobX - viewmodel.position.x) * 0.22;
-        viewmodel.position.y += (targetY - bobY + viewmodelRecoil * 0.9 - viewmodel.position.y) * 0.22;
-        viewmodel.position.z += (targetZ + viewmodelRecoil * 1.8 - viewmodel.position.z) * 0.25;
-        viewmodel.rotation.x = viewmodelRecoil * 0.24 - (p.aiming ? 0 : 0.35);
-        vmMuzzleFlash.visible = p.aiming && viewmodelRecoil > 0.65;
-      } else {
-        viewmodel.visible = false;
-      }
     }
 
     function updateDynamicLights(state, p, isTitleBackdrop, dt) {

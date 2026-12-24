@@ -2063,6 +2063,7 @@
       y1: startY,
       x2: endX,
       y2: endY,
+      fromPlayer: true,
       hit: !!(hitTarget || hitCam || hitCiv || hitCop || hitWindow),
       hitKind: hitTarget ? "target" : hitCop ? "cop" : hitCiv ? "civ" : hitCam ? "cam" : hitWindow ? "window" : null,
       life: 0.14,
