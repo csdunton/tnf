@@ -916,7 +916,7 @@
     }
   }
 
-  // Dev/inspection teleport helper: snaps player & camera yaw directly in front of target
+  // Dev/inspection teleport helper: snaps player & camera yaw/pitch directly in front of target
   window.TF.debugJump = function (label) {
     if (screen !== "playing") {
       startHeistRun(activeSeed || "48219");
@@ -925,6 +925,90 @@
     const p = runState && runState.players && runState.players[0];
     if (!bp || !p) return { ok: false, reason: "no_state" };
     const key = String(label || "").toLowerCase();
+    const geom = window.TF.geom;
+    const solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
+    const blockWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter" || w.kind === "interior" || w.kind === "vault");
+    const blockProps = (bp.props || []).filter((pr) => pr.kind === "display_unit" || pr.kind === "desk" || pr.kind === "filler_furniture" || pr.kind === "counter" || pr.kind === "shelf" || pr.kind === "pillar");
+    const playerPad = 11;
+
+    const isInBounds = (x, y) => {
+      const m = (bp.world && bp.world.borderWall) || 20;
+      return x >= m && y >= m && x <= bp.world.width - m && y <= bp.world.height - m;
+    };
+    const hitsRect = (x, y, r, pad) =>
+      x >= r.x - pad && x <= r.x + (r.w || 0) + pad && y >= r.y - pad && y <= r.y + (r.h || 0) + pad;
+    const isStandClear = (x, y) => {
+      if (!isInBounds(x, y)) return false;
+      for (let i = 0; i < blockWalls.length; i++) {
+        if (hitsRect(x, y, blockWalls[i], playerPad)) return false;
+      }
+      for (let i = 0; i < blockProps.length; i++) {
+        const pr = blockProps[i];
+        const pw = pr.w != null ? pr.w : 18;
+        const ph = pr.h != null ? pr.h : 18;
+        if (x >= pr.x - playerPad && x <= pr.x + pw + playerPad && y >= pr.y - playerPad && y <= pr.y + ph + playerPad) return false;
+      }
+      return true;
+    };
+    const hasClearLos = (x1, y1, x2, y2) => {
+      if (geom && geom.hasLineOfSight) {
+        return geom.hasLineOfSight(x1, y1, x2, y2, solidWalls, [], runState.lockedDoors || []);
+      }
+      return true;
+    };
+    const computeLootPitch = (item, px, py) => {
+      const d = Math.max(1, Math.hypot(item.x - px, item.y - py));
+      const targetY = item.def && item.def.id === "atm_cash" ? 34 : (item.onDesk ? 35.65 : 33.65);
+      return Math.max(-0.82, Math.min(0.82, Math.atan2(targetY - 46, d)));
+    };
+    const findClearLootStand = (item, prefAngle) => {
+      const maxDist = item.onDesk ? 42 : (item.def && item.def.id === "atm_cash" ? 41 : 39);
+      const dists = [34, 38, 31, maxDist].filter((v, i, a) => v <= maxDist && a.indexOf(v) === i);
+      const offsets = [0, 0.35, -0.35, 0.72, -0.72, 1.15, -1.15, 1.57, -1.57, 2.1, -2.1, Math.PI];
+      let fallback = null;
+      for (let di = 0; di < dists.length; di++) {
+        const dist = dists[di];
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const ang = prefAngle + offsets[oi];
+          const sx = item.x + Math.cos(ang) * dist;
+          const sy = item.y + Math.sin(ang) * dist;
+          const clear = isStandClear(sx, sy);
+          const los = clear && hasClearLos(sx, sy, item.x, item.y);
+          if (clear && los) return { x: sx, y: sy };
+          if (!fallback && isInBounds(sx, sy) && los) fallback = { x: sx, y: sy };
+        }
+      }
+      if (fallback) return fallback;
+      return { x: item.x + Math.cos(prefAngle) * 34, y: item.y + Math.sin(prefAngle) * 34 };
+    };
+    const pickItemForUnit = (unit) => {
+      const loot = (runState.loot || []).filter((it) => !it.taken);
+      if (unit.glassCaseId) {
+        const inCase = loot.find((it) => it.glassCaseId === unit.glassCaseId);
+        if (inCase) return inCase;
+      }
+      const ucx = unit.x + unit.w / 2;
+      const ucy = unit.y + unit.h / 2;
+      let best = null;
+      let bestD = 42;
+      for (let i = 0; i < loot.length; i++) {
+        const d = Math.hypot(loot[i].x - ucx, loot[i].y - ucy);
+        if (d < bestD) { bestD = d; best = loot[i]; }
+      }
+      return best;
+    };
+    const makeLootTarget = (item, prefAngle) => {
+      const stand = findClearLootStand(item, prefAngle);
+      return {
+        x: stand.x,
+        y: stand.y,
+        lookX: item.x,
+        lookY: item.y,
+        pitch: computeLootPitch(item, stand.x, stand.y),
+        targetItem: item
+      };
+    };
+
     let target = null;
     if (key === "pond") {
       const pond = (bp.zones || []).find((z) => z.kind === "pond");
@@ -941,30 +1025,52 @@
         const cx = unit.x + unit.w / 2;
         const cy = unit.y + unit.h / 2;
         const room = (bp.rooms || []).find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
-        if (room) {
-          const rcx = room.x + room.w / 2;
-          const rcy = room.y + room.h / 2;
-          const dx = rcx - cx;
-          const dy = rcy - cy;
-          const dlen = Math.max(1, Math.hypot(dx, dy));
-          target = { x: cx + (dx / dlen) * 52, y: cy + (dy / dlen) * 52, lookX: cx, lookY: cy };
+        const prefAngle = room ? Math.atan2((room.y + room.h / 2) - cy, (room.x + room.w / 2) - cx) : -Math.PI / 2;
+        const item = pickItemForUnit(unit);
+        if (item) {
+          target = makeLootTarget(item, prefAngle);
         } else {
-          target = { x: cx, y: cy - 48, lookX: cx, lookY: cy };
+          target = { x: cx + Math.cos(prefAngle) * 38, y: cy + Math.sin(prefAngle) * 38, lookX: cx, lookY: cy };
         }
       }
     } else if (key === "register") {
       const reg = (runState.loot || []).find((it) => !it.taken && it.def && it.def.id === "register_cash");
       if (reg) {
         const ang = (reg.facing != null ? reg.facing : Math.PI / 2);
-        target = { x: reg.x + Math.cos(ang) * 34, y: reg.y + Math.sin(ang) * 34, lookX: reg.x, lookY: reg.y };
+        target = makeLootTarget(reg, ang);
       }
     } else if (key === "storefront") {
-      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.roomKind !== "vault")
+      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.inGlassCase && pr.roomKind !== "vault")
+        || (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.roomKind !== "vault")
         || (bp.props || []).find((pr) => pr.kind === "display_unit");
       if (unit) {
         const cx = unit.x + unit.w / 2;
         const cy = unit.y + unit.h / 2;
-        target = { x: cx + (unit.orientation === "v" ? 46 : 0), y: cy + (unit.orientation === "h" ? 46 : 0), lookX: cx, lookY: cy };
+        const room = (bp.rooms || []).find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+        const prefAngle = room
+          ? Math.atan2((room.y + room.h / 2) - cy, (room.x + room.w / 2) - cx)
+          : (unit.orientation === "v" ? 0 : Math.PI / 2);
+        const item = pickItemForUnit(unit);
+        if (item) {
+          target = makeLootTarget(item, prefAngle);
+        } else {
+          target = { x: cx + (unit.orientation === "v" ? 38 : 0), y: cy + (unit.orientation === "h" ? 38 : 0), lookX: cx, lookY: cy };
+        }
+      }
+    } else if (key === "singlecase" || key === "single_case") {
+      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount === 1 && pr.inGlassCase && pickItemForUnit(pr))
+        || (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount === 1 && pr.inGlassCase);
+      if (unit) {
+        const cx = unit.x + unit.w / 2;
+        const cy = unit.y + unit.h / 2;
+        const room = (bp.rooms || []).find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
+        const prefAngle = room ? Math.atan2((room.y + room.h / 2) - cy, (room.x + room.w / 2) - cx) : Math.PI / 2;
+        const item = pickItemForUnit(unit);
+        if (item) {
+          target = makeLootTarget(item, prefAngle);
+        } else {
+          target = { x: cx + Math.cos(prefAngle) * 36, y: cy + Math.sin(prefAngle) * 36, lookX: cx, lookY: cy };
+        }
       }
     } else if (key === "perimeter") {
       const northWall = (bp.walls || []).find((w) => w.kind === "perimeter" && w.w > w.h && w.y < bp.world.height / 2);
@@ -1053,6 +1159,16 @@
         }
         target = { x: cx + ox, y: cy + oy, lookX: cx, lookY: cy };
       }
+    } else {
+      const wantedId = key.startsWith("loot:") ? key.slice(5) : key;
+      const item = (runState.loot || []).find((it) => !it.taken && it.def && it.def.id === wantedId);
+      if (item) {
+        const room = (bp.rooms || []).find((r) => item.x >= r.x && item.x <= r.x + r.w && item.y >= r.y && item.y <= r.y + r.h);
+        const prefAngle = room
+          ? Math.atan2((room.y + room.h / 2) - item.y, (room.x + room.w / 2) - item.x)
+          : (item.facing != null ? item.facing : Math.PI / 2);
+        target = makeLootTarget(item, prefAngle);
+      }
     }
     if (!target) return { ok: false, reason: "target_not_found", label: key };
     p.x = target.x;
@@ -1061,8 +1177,35 @@
     p.vx = 0;
     p.vy = 0;
     if (typeof syncFpsAnglesFromPlayer === "function") syncFpsAnglesFromPlayer();
+    fpsPitch = target.pitch != null ? target.pitch : 0;
+    if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
+    sim.stepSimulation(runState, { fpsMode: true, hasAim: true, aimAngle: fpsYaw }, 0);
     renderer.render(runState, false);
-    return { ok: true, label: key, x: Math.round(p.x), y: Math.round(p.y), angle: Number(p.angle.toFixed(2)) };
+
+    const tgtItem = target.targetItem || null;
+    const distToTarget = tgtItem ? Number(Math.hypot(tgtItem.x - p.x, tgtItem.y - p.y).toFixed(2)) : null;
+    let inCone = null;
+    if (tgtItem) {
+      let angDiff = Math.atan2(tgtItem.y - p.y, tgtItem.x - p.x) - p.angle;
+      while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+      while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+      inCone = Math.abs(angDiff) <= (distToTarget < 24 ? 1.05 : 0.82);
+    }
+    return {
+      ok: true,
+      label: key,
+      x: Math.round(p.x),
+      y: Math.round(p.y),
+      angle: Number(p.angle.toFixed(2)),
+      pitch: Number(fpsPitch.toFixed(3)),
+      inBounds: isInBounds(p.x, p.y),
+      clear: isStandClear(p.x, p.y),
+      targetItemId: tgtItem ? tgtItem.id : null,
+      targetDefId: tgtItem && tgtItem.def ? tgtItem.def.id : null,
+      targetedLootId: runState.targetedLoot ? runState.targetedLoot.id : null,
+      inCone,
+      dist: distToTarget
+    };
   };
 
   // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|alley|panel|cabinet|chair|silicon|street|secdoor

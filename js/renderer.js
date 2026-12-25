@@ -655,6 +655,7 @@
     const lowPolySphereGeo = new THREE.IcosahedronGeometry(1, 1);
     const lowPolyConeGeo = new THREE.ConeGeometry(1, 1, 7);
     const domeCapGeo = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const unitOctGeo = new THREE.OctahedronGeometry(1, 0);
 
     // Cached soft radial glow texture for static street/lamp ground pools
     function makeRadialGlowTex() {
@@ -6448,17 +6449,347 @@
         rScr.position.set(-4.3, baseY + 14.7, -3.72);
         rScr.scale.set(6.4, 3.2, 1);
         group.add(rScr);
-      } else if (def.category === "bullion") {
-        addBox(group, -9, baseY, -6, 18, 7, 12, mat);
-        addBox(group, -6, baseY + 7, -4, 12, 6, 8, mat);
-      } else if (def.category === "jewelry") {
-        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(7, 0), mat);
-        gem.position.set(0, baseY + 11, 0);
-        group.add(gem);
-      } else if (def.category === "electronics") {
-        addBox(group, -9, baseY, -7, 18, 10, 14, mat);
       } else {
-        addBox(group, -8, baseY, -6, 16, 10, 12, mat);
+        const addPart = (parent, geo, x, y, z, sx, sy, sz, m, rotX = 0, rotY = 0, rotZ = 0) => {
+          const mesh = new THREE.Mesh(geo, m);
+          mesh.position.set(x, y, z);
+          mesh.scale.set(sx, sy, sz);
+          if (rotX) mesh.rotation.x = rotX;
+          if (rotY) mesh.rotation.y = rotY;
+          if (rotZ) mesh.rotation.z = rotZ;
+          parent.add(mesh);
+          return mesh;
+        };
+        const addCyl = (parent, x, y, z, rx, h, rz, m, rotX = 0, rotY = 0, rotZ = 0) =>
+          addPart(parent, unitCylGeo, x, y, z, rx, h, rz, m, rotX, rotY, rotZ);
+        const addIngotBar = (parent, cx, y0, cz, len, h, wid, rotY, barMat, topMat) => {
+          const bar = new THREE.Group();
+          bar.position.set(cx, y0, cz);
+          if (rotY) bar.rotation.y = rotY;
+          addBox(bar, -len / 2, 0, -wid / 2, len, h * 0.6, wid, barMat);
+          addBox(bar, -(len * 0.84) / 2, h * 0.6, -(wid * 0.78) / 2, len * 0.84, h * 0.32, wid * 0.78, topMat);
+          addBox(bar, -(len * 0.72) / 2, h * 0.92, -(wid * 0.56) / 2, len * 0.72, h * 0.08, wid * 0.56, topMat);
+          parent.add(bar);
+          return bar;
+        };
+
+        // Shared cached trim/tray/accent materials
+        const velvetMat = getSimpleMat("lootVelvet", 0x1e1b2e, { roughness: 0.92, metalness: 0.05 });
+        const velvetTopMat = getSimpleMat("lootVelvetTop", 0x2a243f, { roughness: 0.9, metalness: 0.05 });
+        const trayMat = getSimpleMat("lootTray", 0x1b2230, { roughness: 0.65, metalness: 0.35 });
+        const goldTrimMat = getSimpleMat("lootGoldTrim", 0xf5b942, { roughness: 0.22, metalness: 0.76, emissive: 0x5c3d08, emissiveIntensity: 0.22 });
+        const goldHiMat = getSimpleMat("lootGoldHi", 0xfde047, { roughness: 0.18, metalness: 0.8, emissive: 0x7a590a, emissiveIntensity: 0.26 });
+        const silverBarMat = getSimpleMat("lootSilverBar", 0xcbd5e1, { roughness: 0.24, metalness: 0.74, emissive: 0x475569, emissiveIntensity: 0.18 });
+        const silverHiMat = getSimpleMat("lootSilverHi", 0xf1f5f9, { roughness: 0.18, metalness: 0.8, emissive: 0x64748b, emissiveIntensity: 0.2 });
+        const platBarMat = getSimpleMat("lootPlatBar", 0xe2e8f0, { roughness: 0.18, metalness: 0.8, emissive: 0x64748b, emissiveIntensity: 0.2 });
+        const platHiMat = getSimpleMat("lootPlatHi", 0xffffff, { roughness: 0.14, metalness: 0.84, emissive: 0x94a3b8, emissiveIntensity: 0.22 });
+        const screenGlassMat = getSimpleMat("lootScreenGlass", 0x0b1220, { roughness: 0.15, metalness: 0.35 });
+        const chassisDarkMat = getSimpleMat("lootChassisDark", 0x1f2937, { roughness: 0.45, metalness: 0.55 });
+        const chassisMidMat = getSimpleMat("lootChassisMid", 0x334155, { roughness: 0.4, metalness: 0.6 });
+        const cyanGlowMat = getBasicMat("lootCyanGlow", 0x38bdf8);
+        const greenGlowMat = getBasicMat("lootGreenGlow", 0x4ade80);
+        const crimsonBandMat = getSimpleMat("lootCrimsonBand", 0x991b1b, { roughness: 0.65, metalness: 0.15 });
+        const steelStrapMat = getSimpleMat("lootSteelStrap", 0x475569, { roughness: 0.35, metalness: 0.7 });
+
+        const addTrayRim = (w, d, y0, rimH, rimT, rimMat) => {
+          addBox(group, -w / 2, y0, -d / 2, w, rimH, rimT, rimMat);
+          addBox(group, -w / 2, y0, d / 2 - rimT, w, rimH, rimT, rimMat);
+          addBox(group, -w / 2, y0, -d / 2 + rimT, rimT, rimH, d - rimT * 2, rimMat);
+          addBox(group, w / 2 - rimT, y0, -d / 2 + rimT, rimT, rimH, d - rimT * 2, rimMat);
+        };
+
+        if (def.category === "bullion") {
+          if (def.id === "silver_ingot") {
+            addIngotBar(group, -0.35, baseY, -3.1, 14.5, 4.2, 5.0, 0.05, silverBarMat, silverHiMat);
+            addIngotBar(group, 0.35, baseY, 3.0, 14.5, 4.2, 5.0, -0.04, silverBarMat, silverHiMat);
+            addIngotBar(group, 0, baseY + 4.2, -0.05, 13.8, 4.2, 4.8, 0.08, silverBarMat, silverHiMat);
+          } else if (def.id === "platinum_bar") {
+            addBox(group, -9, baseY, -6.5, 18, 1.2, 13, trayMat);
+            addIngotBar(group, -0.25, baseY + 1.2, -3.0, 14.2, 4.6, 5.2, -0.05, platBarMat, platHiMat);
+            addIngotBar(group, 0.25, baseY + 1.2, 3.0, 14.0, 4.6, 5.2, 0.06, platBarMat, platHiMat);
+            addBox(group, -4.8, baseY + 5.75, -4.2, 9.6, 0.35, 2.4, platHiMat);
+            addBox(group, -4.4, baseY + 5.75, 1.8, 9.2, 0.35, 2.4, platHiMat);
+          } else if (def.id === "gold_bar") {
+            addIngotBar(group, 0, baseY, -3.2, 15.0, 4.4, 5.2, 0.02, goldTrimMat, goldHiMat);
+            addIngotBar(group, 0, baseY, 3.2, 15.0, 4.4, 5.2, -0.02, goldTrimMat, goldHiMat);
+            addIngotBar(group, 0, baseY + 4.4, 0, 14.5, 4.4, 5.0, 0.03, goldTrimMat, goldHiMat);
+          } else if (def.id === "gold_stack") {
+            addBox(group, -9.3, baseY, -6.8, 18.6, 1.8, 13.6, trayMat);
+            addTrayRim(18.6, 13.6, baseY + 1.8, 0.85, 0.55, goldTrimMat);
+            addIngotBar(group, 0, baseY + 1.8, -3.1, 14.6, 4.2, 4.8, -0.03, goldTrimMat, goldHiMat);
+            addIngotBar(group, 0, baseY + 1.8, 3.1, 14.6, 4.2, 4.8, 0.03, goldTrimMat, goldHiMat);
+            addIngotBar(group, 0, baseY + 6.0, 0, 14.2, 4.2, 4.7, 0.22, goldTrimMat, goldHiMat);
+          } else if (def.id === "mint_coins") {
+            addBox(group, -8.5, baseY, -6.5, 17, 1.4, 13, velvetMat);
+            addTrayRim(17, 13, baseY + 1.4, 0.7, 0.5, goldTrimMat);
+            [[-4.2, -1.6, 2.7, 5.5], [1.6, -2.1, 2.9, 8.2], [2.4, 2.7, 2.6, 4.2]].forEach(([cx, cz, r, h]) => {
+              addCyl(group, cx, baseY + 1.4 + h / 2, cz, r, h, r, goldTrimMat);
+              addCyl(group, cx, baseY + 1.4 + h + 0.2, cz, r * 0.92, 0.42, r * 0.92, goldHiMat);
+            });
+          } else if (def.id === "bullion_medals") {
+            addBox(group, -8.5, baseY, -6.5, 17, 1.6, 13, velvetMat);
+            addTrayRim(17, 13, baseY + 1.6, 0.65, 0.5, goldTrimMat);
+            [[-3.4, -2.6], [3.4, -2.6], [-3.4, 2.6], [3.4, 2.6]].forEach(([cx, cz]) => {
+              addBox(group, cx - 0.85, baseY + 1.6, cz - 2.9, 1.7, 0.45, 5.8, crimsonBandMat);
+              addCyl(group, cx, baseY + 2.2, cz, 2.4, 1.2, 2.4, goldTrimMat);
+              addCyl(group, cx, baseY + 2.86, cz, 1.75, 0.25, 1.75, goldHiMat);
+            });
+          } else if (def.id === "bearer_bonds") {
+            const bondPaperMat = getSimpleMat("lootBondPaper", 0xede4c9, { roughness: 0.72, metalness: 0.08, emissive: 0x3b2f10, emissiveIntensity: 0.14 });
+            addBox(group, -8.0, baseY, -5.5, 16.0, 2.5, 11.0, bondPaperMat);
+            addBox(group, -8.05, baseY + 2.5, -5.55, 16.1, 0.28, 11.1, trayMat);
+            const upper = new THREE.Group();
+            upper.position.set(0, baseY + 2.78, 0);
+            upper.rotation.y = 0.06;
+            addBox(upper, -8.0, 0, -5.5, 16.0, 2.5, 11.0, bondPaperMat);
+            group.add(upper);
+            addBox(group, -1.6, baseY, -5.85, 3.2, 5.65, 11.7, crimsonBandMat);
+            addBox(group, -1.7, baseY + 5.25, -5.9, 3.4, 0.45, 11.8, goldTrimMat);
+          } else {
+            // treasury_plates & bullion fallback
+            const plateMat = getSimpleMat("lootTreasuryPlate", color, { roughness: 0.26, metalness: 0.68, emissive: color, emissiveIntensity: 0.2 });
+            addBox(group, -8.25, baseY, -5.75, 16.5, 1.6, 11.5, plateMat);
+            addBox(group, -8.0, baseY + 1.6, -5.5, 16.0, 0.22, 11.0, trayMat);
+            addBox(group, -8.05, baseY + 1.82, -5.9, 16.1, 1.6, 11.5, plateMat);
+            addBox(group, -8.0, baseY + 3.42, -5.5, 16.0, 0.22, 11.0, trayMat);
+            addBox(group, -8.4, baseY + 3.64, -5.6, 16.5, 1.6, 11.5, plateMat);
+            addBox(group, -1.7, baseY, -6.1, 3.4, 5.55, 12.2, steelStrapMat);
+            addBox(group, -1.9, baseY + 5.25, -2.1, 3.8, 0.55, 4.2, goldTrimMat);
+          }
+        } else if (def.category === "jewelry") {
+          if (def.id === "faberge_egg") {
+            const eggMat = getSimpleMat("lootFabergeEgg", color, { roughness: 0.25, metalness: 0.35, emissive: color, emissiveIntensity: 0.26 });
+            addCyl(group, 0, baseY + 0.45, 0, 4.6, 0.9, 4.6, goldTrimMat);
+            for (let i = 0; i < 3; i++) {
+              const a = (i / 3) * Math.PI * 2 + 0.35;
+              const legPivot = new THREE.Group();
+              legPivot.rotation.y = a;
+              addCyl(legPivot, 2.95, baseY + 2.65, 0, 0.55, 4.2, 0.55, goldTrimMat, 0, 0, 0.4);
+              group.add(legPivot);
+            }
+            addPart(group, lowPolySphereGeo, 0, baseY + 8.8, 0, 4.8, 6.4, 4.8, eggMat);
+            addPart(group, domeCapGeo, 0, baseY + 11.7, 0, 3.9, 3.2, 3.9, eggMat);
+            addCyl(group, 0, baseY + 8.8, 0, 5.0, 1.0, 5.0, goldTrimMat);
+            addCyl(group, 0, baseY + 14.7, 0, 1.4, 0.8, 1.4, goldTrimMat);
+            addPart(group, unitOctGeo, 0, baseY + 15.65, 0, 1.25, 1.35, 1.25, goldHiMat);
+          } else if (def.id === "royal_tiara") {
+            const tiaraGemMat = getSimpleMat("lootTiaraGem", color, { roughness: 0.18, metalness: 0.25, emissive: color, emissiveIntensity: 0.4 });
+            addBox(group, -7.5, baseY, -6.0, 15, 3.2, 12, velvetMat);
+            addBox(group, -6.0, baseY + 3.2, -4.75, 12, 2.0, 9.5, velvetTopMat);
+            const arcR = 4.6;
+            const angles = [-0.95, -0.48, 0, 0.48, 0.95];
+            angles.forEach((ang, idx) => {
+              const seg = new THREE.Group();
+              seg.position.set(Math.sin(ang) * arcR, baseY + 5.2, Math.cos(ang) * arcR - 0.8);
+              seg.rotation.y = ang;
+              const segH = idx === 2 ? 3.2 : (idx === 1 || idx === 3 ? 2.4 : 1.7);
+              addBox(seg, -1.25, 0, -0.42, 2.5, segH, 0.85, goldTrimMat);
+              if (idx === 1 || idx === 2 || idx === 3) {
+                const gs = idx === 2 ? 1.55 : 1.1;
+                const gy = idx === 2 ? segH + 1.1 : segH + 0.75;
+                addPart(seg, unitOctGeo, 0, gy, 0.15, gs, gs * 1.25, gs, tiaraGemMat);
+              }
+              group.add(seg);
+            });
+          } else if (def.id === "diamond_case") {
+            const diamondMat = getSimpleMat("lootDiamond", 0xf0abfc, { roughness: 0.12, metalness: 0.35, emissive: color, emissiveIntensity: 0.38 });
+            addBox(group, -6.0, baseY, -3.8, 12.0, 3.2, 9.0, velvetMat);
+            addBox(group, -6.0, baseY + 3.2, -3.8, 12.0, 0.6, 0.65, velvetTopMat);
+            addBox(group, -6.0, baseY + 3.2, 4.55, 12.0, 0.6, 0.65, velvetTopMat);
+            addBox(group, -6.0, baseY + 3.2, -3.15, 0.65, 0.6, 7.7, velvetTopMat);
+            addBox(group, 5.35, baseY + 3.2, -3.15, 0.65, 0.6, 7.7, velvetTopMat);
+            const lid = new THREE.Group();
+            lid.position.set(0, baseY + 3.2, -3.8);
+            lid.rotation.x = -0.34;
+            addBox(lid, -6.0, 0, -0.55, 12.0, 7.6, 1.1, velvetMat);
+            addBox(lid, -5.2, 0.7, 0.48, 10.4, 6.2, 0.25, velvetTopMat);
+            group.add(lid);
+            [[2.2, 2.9], [-2.2, 2.9], [2.2, -1.5], [-2.2, -1.5]].forEach(([px, pz]) => {
+              addBox(group, px - 0.3, baseY + 3.2, pz - 0.3, 0.6, 4.2, 0.6, goldTrimMat);
+            });
+            addPart(group, unitOctGeo, 0, baseY + 7.0, 0.7, 3.5, 4.1, 3.5, diamondMat);
+          } else if (def.id === "emerald_brooch") {
+            const emeraldMat = getSimpleMat("lootEmerald", 0x34d399, { roughness: 0.14, metalness: 0.28, emissive: 0x10b981, emissiveIntensity: 0.36 });
+            addBox(group, -7, baseY, -6, 14, 2.0, 12, velvetMat);
+            addTrayRim(14, 12, baseY + 2.0, 0.5, 0.45, goldTrimMat);
+            addCyl(group, 0, baseY + 2.8, 0, 4.8, 1.6, 5.8, goldTrimMat);
+            [[-3.6, -4.1], [3.6, -4.1], [-3.6, 4.1], [3.6, 4.1]].forEach(([bx, bz]) => {
+              addPart(group, lowPolySphereGeo, bx, baseY + 3.7, bz, 0.82, 0.82, 0.82, goldHiMat);
+            });
+            addPart(group, unitOctGeo, 0, baseY + 4.4, 0, 3.8, 2.2, 4.6, emeraldMat);
+          } else if (def.id === "watch_tray") {
+            addBox(group, -7.5, baseY, -5.5, 15, 1.6, 11, velvetMat);
+            addTrayRim(15, 11, baseY + 1.6, 0.5, 0.45, goldTrimMat);
+            addCyl(group, 0, baseY + 4.4, 0, 3.0, 8.0, 3.0, velvetTopMat, 0, 0, Math.PI / 2);
+            addCyl(group, 0, baseY + 4.4, 0, 3.2, 2.4, 3.2, silverBarMat, 0, 0, Math.PI / 2);
+            addCyl(group, 0, baseY + 7.5, 0, 2.8, 1.2, 2.8, goldTrimMat);
+            addCyl(group, 0, baseY + 8.15, 0, 2.15, 0.3, 2.15, getBasicMat("lootWatchFace", 0xf8fafc));
+          } else if (def.id === "gold_bracelet") {
+            const studMat = getSimpleMat("lootBraceletStud", color, { roughness: 0.2, metalness: 0.25, emissive: color, emissiveIntensity: 0.38 });
+            addBox(group, -7, baseY, -5, 14, 1.6, 10, velvetMat);
+            addBox(group, -0.75, baseY + 1.6, -0.75, 1.5, 4.2, 1.5, velvetTopMat);
+            addCyl(group, 0, baseY + 5.8, 0, 1.8, 10.5, 1.8, velvetTopMat, 0, 0, Math.PI / 2);
+            const segs = [-1.4, -0.7, 0, 0.7, 1.4];
+            segs.forEach((ang, idx) => {
+              const s = new THREE.Group();
+              s.position.set(0, baseY + 5.8 + Math.cos(ang) * 2.5, Math.sin(ang) * 2.5);
+              s.rotation.x = ang;
+              addBox(s, -2.1, -0.42, -0.92, 4.2, 0.85, 1.85, goldTrimMat);
+              if (idx === 1 || idx === 2 || idx === 3) {
+                addPart(s, unitOctGeo, 0, 0.72, 0, 0.72, 0.6, 0.72, studMat);
+              }
+              group.add(s);
+            });
+          } else if (def.id === "pearl_necklace") {
+            const pearlMat = getSimpleMat("lootPearl", 0xfdf2f8, { roughness: 0.16, metalness: 0.2, emissive: 0xf9a8d4, emissiveIntensity: 0.2 });
+            addBox(group, -7, baseY, -5.5, 14, 1.6, 11, velvetMat);
+            const easel = new THREE.Group();
+            easel.position.set(0, baseY + 1.6, 1.0);
+            easel.rotation.x = -0.35;
+            addBox(easel, -5.0, 0, -0.9, 10.0, 11.0, 1.8, velvetTopMat);
+            addBox(easel, -3.2, 11.0, -0.8, 6.4, 1.2, 1.6, velvetTopMat);
+            for (let i = 0; i < 7; i++) {
+              const t = (i / 6) * 2 - 1;
+              const px = t * 3.4;
+              const py = 5.4 + t * t * 3.8;
+              addPart(easel, lowPolySphereGeo, px, py, 1.25, 1.05, 1.05, 1.05, pearlMat);
+            }
+            group.add(easel);
+          } else {
+            // ruby_ring & jewelry fallback
+            const rubyMat = getSimpleMat("lootRuby", color, { roughness: 0.14, metalness: 0.25, emissive: color, emissiveIntensity: 0.4 });
+            addBox(group, -5, baseY, -5, 10, 3.8, 10, velvetMat);
+            const lid = new THREE.Group();
+            lid.position.set(0, baseY + 3.8, -5);
+            lid.rotation.x = -1.1;
+            addBox(lid, -5, 0, -0.65, 10, 8.0, 1.3, velvetMat);
+            addBox(lid, -4.3, 0.7, 0.55, 8.6, 6.4, 0.28, velvetTopMat);
+            group.add(lid);
+            const ringR = 2.6;
+            for (let i = 0; i < 6; i++) {
+              const a = (i / 6) * Math.PI * 2;
+              const seg = new THREE.Group();
+              seg.position.set(Math.sin(a) * ringR, baseY + 6.8 + Math.cos(a) * ringR, 0);
+              seg.rotation.z = -a;
+              addBox(seg, -1.5, -0.4, -0.75, 3.0, 0.8, 1.5, goldTrimMat);
+              group.add(seg);
+            }
+            addCyl(group, 0, baseY + 9.4, 0, 1.3, 0.9, 1.3, goldTrimMat);
+            addPart(group, unitOctGeo, 0, baseY + 10.6, 0, 2.3, 2.7, 2.3, rubyMat);
+          }
+        } else if (def.category === "electronics") {
+          if (def.id === "phone_box") {
+            const p1 = new THREE.Group();
+            p1.position.set(-1.3, baseY, -0.4);
+            addBox(p1, -3.7, 0, -6.6, 7.4, 1.3, 13.2, chassisDarkMat);
+            addBox(p1, -3.15, 1.25, -5.8, 6.3, 0.16, 11.6, screenGlassMat);
+            addBox(p1, -2.4, 1.36, -4.2, 4.8, 0.1, 1.1, cyanGlowMat);
+            group.add(p1);
+            const p2 = new THREE.Group();
+            p2.position.set(1.2, baseY + 1.4, 0.3);
+            p2.rotation.y = 0.24;
+            addBox(p2, -3.7, 0, -6.6, 7.4, 1.3, 13.2, chassisMidMat);
+            addBox(p2, -3.15, 1.25, -5.8, 6.3, 0.16, 11.6, screenGlassMat);
+            addBox(p2, -2.4, 1.36, -4.0, 4.8, 0.1, 1.4, cyanGlowMat);
+            group.add(p2);
+          } else if (def.id === "tablet_slate") {
+            addBox(group, -6, baseY, -3.5, 12, 1.6, 7, chassisDarkMat);
+            const tab = new THREE.Group();
+            tab.position.set(0, baseY + 1.6, -1.0);
+            tab.rotation.x = -0.45;
+            addBox(tab, -8.25, 0, -0.6, 16.5, 10.5, 1.2, chassisMidMat);
+            addBox(tab, -7.45, 0.8, 0.56, 14.9, 8.9, 0.16, screenGlassMat);
+            addBox(tab, -6.0, 7.6, 0.68, 12.0, 0.75, 0.1, cyanGlowMat);
+            group.add(tab);
+          } else if (def.id === "laptop_case") {
+            addBox(group, -8.25, baseY, -5.75, 16.5, 1.4, 11.5, chassisMidMat);
+            addBox(group, -7.1, baseY + 1.36, -4.2, 14.2, 0.16, 5.4, chassisDarkMat);
+            addBox(group, -2.5, baseY + 1.36, 2.0, 5.0, 0.14, 2.8, trayMat);
+            addCyl(group, 0, baseY + 1.6, -5.4, 0.65, 12.8, 0.65, chassisDarkMat, 0, 0, Math.PI / 2);
+            const lid = new THREE.Group();
+            lid.position.set(0, baseY + 1.6, -5.4);
+            lid.rotation.x = -0.32;
+            addBox(lid, -8.25, 0, -0.5, 16.5, 10.2, 1.0, chassisMidMat);
+            addBox(lid, -7.45, 0.75, 0.45, 14.9, 8.7, 0.16, screenGlassMat);
+            addBox(lid, -6.2, 7.4, 0.58, 12.4, 0.7, 0.1, cyanGlowMat);
+            group.add(lid);
+          } else if (def.id === "camera_rig") {
+            addBox(group, -6.25, baseY, -5.0, 12.5, 8.2, 7.0, chassisDarkMat);
+            addBox(group, -2.8, baseY + 8.2, -4.1, 5.6, 2.8, 5.2, chassisDarkMat);
+            addBox(group, 5.4, baseY + 0.2, -1.2, 2.4, 7.8, 4.0, trayMat);
+            addBox(group, 3.8, baseY + 8.2, -0.4, 2.0, 0.9, 2.0, silverBarMat);
+            addCyl(group, -0.5, baseY + 4.1, 4.6, 3.4, 5.2, 3.4, chassisDarkMat, Math.PI / 2, 0, 0);
+            addCyl(group, -0.5, baseY + 4.1, 5.2, 3.55, 1.0, 3.55, silverBarMat, Math.PI / 2, 0, 0);
+            addCyl(group, -0.5, baseY + 4.1, 7.25, 2.75, 0.4, 2.75, screenGlassMat, Math.PI / 2, 0, 0);
+            addCyl(group, -0.5, baseY + 4.1, 7.48, 1.4, 0.18, 1.4, cyanGlowMat, Math.PI / 2, 0, 0);
+          } else if (def.id === "gpu_crate") {
+            addBox(group, -9.0, baseY, -4.8, 18.0, 6.2, 9.6, chassisDarkMat);
+            addBox(group, -8.8, baseY + 6.0, -4.6, 17.6, 0.4, 9.2, chassisMidMat);
+            addBox(group, -8.6, baseY + 1.0, -5.0, 17.2, 4.2, 0.35, silverBarMat);
+            [-4.2, 4.2].forEach((fx) => {
+              addCyl(group, fx, baseY + 6.42, 0, 2.8, 0.4, 2.8, trayMat);
+              addCyl(group, fx, baseY + 6.66, 0, 0.8, 0.2, 0.8, cyanGlowMat);
+            });
+            addBox(group, -7.8, baseY + 5.75, 4.55, 15.6, 0.55, 0.45, cyanGlowMat);
+          } else if (def.id === "server_blade") {
+            addBox(group, -9.25, baseY, -6.5, 18.5, 4.4, 13.0, chassisDarkMat);
+            addBox(group, -9.1, baseY + 0.4, 6.3, 18.2, 3.6, 0.45, trayMat);
+            [-7.6, 7.6].forEach((hx) => {
+              addBox(group, hx - 0.5, baseY + 0.9, 6.6, 1.0, 2.6, 1.2, silverBarMat);
+            });
+            for (let i = 0; i < 5; i++) {
+              addBox(group, -7.5 + i * 3.4, baseY + 4.4, -5.2, 1.4, 0.65, 9.8, chassisMidMat);
+            }
+            addBox(group, -4.6, baseY + 1.9, 6.72, 1.2, 0.7, 0.2, cyanGlowMat);
+            addBox(group, -2.8, baseY + 1.9, 6.72, 1.2, 0.7, 0.2, greenGlowMat);
+            addBox(group, -1.0, baseY + 1.9, 6.72, 1.2, 0.7, 0.2, cyanGlowMat);
+          } else if (def.id === "vr_headset") {
+            addBox(group, -5.2, baseY, 0.2, 10.4, 1.0, 4.8, trayMat);
+            addBox(group, -6.25, baseY + 0.8, -0.8, 12.5, 6.2, 6.8, chassisDarkMat);
+            addBox(group, -5.6, baseY + 1.5, 5.75, 11.2, 4.8, 0.55, screenGlassMat);
+            addBox(group, -5.0, baseY + 3.6, 6.25, 10.0, 0.75, 0.25, cyanGlowMat);
+            addBox(group, -6.15, baseY + 2.8, -4.6, 0.9, 1.8, 4.0, chassisMidMat);
+            addBox(group, 5.25, baseY + 2.8, -4.6, 0.9, 1.8, 4.0, chassisMidMat);
+            addBox(group, -5.8, baseY + 1.8, -5.4, 11.6, 3.8, 1.6, trayMat);
+          } else {
+            // drone_pack & electronics fallback
+            addBox(group, -2.8, baseY, -3.4, 0.7, 0.9, 6.8, chassisMidMat);
+            addBox(group, 2.1, baseY, -3.4, 0.7, 0.9, 6.8, chassisMidMat);
+            addBox(group, -3.75, baseY + 0.6, -4.5, 7.5, 3.4, 9.0, chassisDarkMat);
+            addPart(group, lowPolySphereGeo, 0, baseY + 2.2, 4.6, 1.15, 1.0, 0.9, cyanGlowMat);
+            [Math.PI / 4, -Math.PI / 4, (Math.PI * 3) / 4, -(Math.PI * 3) / 4].forEach((ang) => {
+              const arm = new THREE.Group();
+              arm.position.set(0, baseY + 2.5, 0);
+              arm.rotation.y = ang;
+              addBox(arm, -0.55, -0.45, 0, 1.1, 0.9, 5.8, chassisMidMat);
+              addCyl(arm, 0, 0.1, 5.5, 2.9, 0.7, 2.9, chassisDarkMat);
+              addCyl(arm, 0, 0.52, 5.5, 0.65, 0.25, 0.65, cyanGlowMat);
+              group.add(arm);
+            });
+          }
+        } else {
+          if (def.id === "cash_box") {
+            const boxMat = getSimpleMat("lootCashBox", 0x134e4a, { roughness: 0.42, metalness: 0.55, emissive: color, emissiveIntensity: 0.18 });
+            addBox(group, -7.75, baseY, -5.5, 15.5, 7.6, 11.0, boxMat);
+            addBox(group, -7.9, baseY + 5.1, -5.65, 15.8, 0.5, 11.3, silverBarMat);
+            addBox(group, -1.6, baseY + 4.3, 5.4, 3.2, 2.0, 0.85, goldTrimMat);
+            addBox(group, -5.2, baseY + 4.9, -5.85, 2.0, 1.0, 0.65, silverBarMat);
+            addBox(group, 3.2, baseY + 4.9, -5.85, 2.0, 1.0, 0.65, silverBarMat);
+            addBox(group, -3.4, baseY + 7.6, -0.6, 0.8, 1.9, 1.2, silverBarMat);
+            addBox(group, 2.6, baseY + 7.6, -0.6, 0.8, 1.9, 1.2, silverBarMat);
+            addBox(group, -3.4, baseY + 9.1, -0.6, 6.8, 0.85, 1.2, silverBarMat);
+          } else if (def.id === "armored_bag") {
+            const bagMat = getSimpleMat("lootArmoredBag", 0x0f5132, { roughness: 0.82, metalness: 0.08, emissive: color, emissiveIntensity: 0.16 });
+            addPart(group, lowPolySphereGeo, 0, baseY + 5.0, 0, 7.0, 5.6, 5.6, bagMat);
+            addCyl(group, 0, baseY + 10.2, 0, 2.8, 2.2, 2.8, bagMat);
+            addPart(group, lowPolySphereGeo, 0, baseY + 12.0, 0, 3.4, 1.8, 3.0, bagMat);
+            addCyl(group, 0, baseY + 10.1, 0, 3.05, 0.9, 3.05, chassisDarkMat);
+            addBox(group, -0.85, baseY + 9.4, 2.85, 1.7, 1.7, 0.75, goldTrimMat);
+          } else {
+            addBox(group, -8, baseY, -6, 16, 9.5, 12, mat);
+            addBox(group, -8.15, baseY + 6.8, -6.15, 16.3, 0.6, 12.3, silverBarMat);
+          }
+        }
       }
 
       // Subtle glowing halo ring on floor/desk for readability
@@ -6478,6 +6809,43 @@
         group.rotation.y = Math.PI;
       }
       return { group, ring };
+    }
+
+    function buildLootOutline(lootGroup, ringMesh, outlineMat) {
+      const outRoot = new THREE.Group();
+      const cloneNode = (src, dst) => {
+        for (let i = 0; i < src.children.length; i++) {
+          const child = src.children[i];
+          if (child === ringMesh || child === dst) continue;
+          if (child.isGroup) {
+            const g = new THREE.Group();
+            g.position.copy(child.position);
+            g.rotation.copy(child.rotation);
+            g.scale.copy(child.scale);
+            cloneNode(child, g);
+            if (g.children.length > 0) dst.add(g);
+          } else if (child.isMesh && child.geometry && child.geometry !== unitPlaneGeo) {
+            const m = new THREE.Mesh(child.geometry, outlineMat);
+            m.position.copy(child.position);
+            m.rotation.copy(child.rotation);
+            const sx = child.scale.x;
+            const sy = child.scale.y;
+            const sz = child.scale.z;
+            if (child.geometry === unitBoxGeo) {
+              m.scale.set(sx + 0.56, sy + 0.56, sz + 0.56);
+            } else if (child.geometry === unitCylGeo) {
+              m.scale.set(sx + 0.28, sy + 0.56, sz + 0.28);
+            } else {
+              m.scale.set(sx + 0.28, sy + 0.28, sz + 0.28);
+            }
+            m.renderOrder = 2;
+            dst.add(m);
+          }
+        }
+      };
+      cloneNode(lootGroup, outRoot);
+      lootGroup.add(outRoot);
+      return outRoot;
     }
 
     function buildHideoutItemMesh(it) {
@@ -6707,6 +7075,8 @@
 
       // Loot
       const brokenCaseIds = new Set();
+      const targetedLootId = state.targetedLoot ? state.targetedLoot.id : null;
+      const rarityCfg = (window.TF.config && window.TF.config.RARITY_INFO) || null;
       for (const item of state.loot || []) {
         let entry = lootMeshes.get(item.id);
         if (!entry) {
@@ -6718,6 +7088,22 @@
         if (!item.taken) {
           const pulse = 0.85 + Math.sin(state.time * 3.5 + item.x * 0.03) * 0.15;
           entry.ring.scale.set(pulse, pulse, 1);
+        }
+        const isTargeted = !item.taken && targetedLootId === item.id;
+        if (isTargeted && !entry.outlineGroup) {
+          const rLvl = (item.def && item.def.rarity) || 1;
+          const rHexStr = (rarityCfg && rarityCfg[rLvl] && rarityCfg[rLvl].color) || "#f5b942";
+          const rHex = parseInt(rHexStr.replace("#", ""), 16);
+          const outlineMat = getBasicMat(`lootOutline_${rHexStr}`, rHex, {
+            side: THREE.BackSide,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false
+          });
+          entry.outlineGroup = buildLootOutline(entry.group, entry.ring, outlineMat);
+        }
+        if (entry.outlineGroup) {
+          entry.outlineGroup.visible = isTargeted;
         }
         if (item.glassCaseId && item.caseBroken) brokenCaseIds.add(item.glassCaseId);
       }
@@ -6746,11 +7132,27 @@
           [[-hw + 0.1, -hh + 0.1], [hw - 1.2, -hh + 0.1], [-hw + 0.1, hh - 1.2], [hw - 1.2, hh - 1.2]].forEach(([px, pz]) => {
             addBox(caseGroup, px, cy0, pz, 1.1, ch, 1.1, postMat);
           });
-          const hood = new THREE.Mesh(unitBoxGeo, glassCaseMat);
-          hood.position.set(0, cy0 + ch / 2, 0);
-          hood.scale.set(Math.max(4, spec.w - 0.8), ch, Math.max(4, spec.h - 0.8));
-          hood.renderOrder = 3;
-          caseGroup.add(hood);
+          // 4 vertical glass panes inset strictly above stand top / below cap and between corner posts (zero coplanar clipping)
+          const paneEps = 0.28;
+          const paneH = ch - paneEps * 2;
+          const paneMidY = cy0 + paneEps + paneH / 2;
+          const paneW = Math.max(2, spec.w - 2.4);
+          const paneD = Math.max(2, spec.h - 2.4);
+          const zOff = Math.max(0.5, hh - 0.65);
+          const xOff = Math.max(0.5, hw - 0.65);
+          [
+            [0, zOff, paneW, 0],
+            [0, -zOff, paneW, 0],
+            [xOff, 0, paneD, Math.PI / 2],
+            [-xOff, 0, paneD, Math.PI / 2]
+          ].forEach(([px, pz, pw, ry]) => {
+            const pane = new THREE.Mesh(unitPlaneGeo, glassCaseMat);
+            pane.position.set(px, paneMidY, pz);
+            pane.scale.set(pw, paneH, 1);
+            if (ry) pane.rotation.y = ry;
+            pane.renderOrder = 3;
+            caseGroup.add(pane);
+          });
           addBox(caseGroup, -hw - 0.6, cy0 + ch, -hh - 0.6, spec.w + 1.2, 2.2, spec.h + 1.2, capMat);
           entityGroup.add(caseGroup);
           glassCaseMeshes.set(spec.id, caseGroup);
@@ -7370,8 +7772,8 @@
       hctx.fill();
       hctx.restore();
 
-      // Pointer-lock hint when unlocked
-      if (!pointerLocked) {
+      // Pointer-lock hint when unlocked (suppressed while targeting loot so it never overlaps the tooltip)
+      if (!pointerLocked && !state.targetedLoot) {
         hctx.save();
         const text = "Click canvas to lock mouse & look around  (Esc to unlock)";
         hctx.font = "700 13px Segoe UI, sans-serif";
@@ -7389,6 +7791,225 @@
         hctx.textAlign = "center";
         hctx.textBaseline = "middle";
         hctx.fillText(text, cx, by + 15.5);
+        hctx.restore();
+      }
+
+      // Crosshair-adjacent 3-line loot tooltip
+      if (state.targetedLoot) {
+        const tl = state.targetedLoot;
+        const rColor = tl.rarityColor || "#94a3b8";
+        const rLabel = tl.rarityName || "Common";
+        const priceStr = `$${tl.value}`;
+        const keyStr = tl.bagFull ? "!" : "E";
+        const actionStr = tl.bagFull
+          ? "BAG FULL"
+          : (tl.wouldAlarm && tl.canSilentPick ? "SILENT PICK" : "HOLD TO STEAL");
+        const actionColor = tl.bagFull
+          ? "#f87171"
+          : (tl.wouldAlarm && tl.canSilentPick ? "#38bdf8" : "#e2e8f0");
+
+        const hexAlpha = (hex, alpha) => {
+          const clean = String(hex || "#94a3b8").replace("#", "");
+          const n = parseInt(clean, 16);
+          const rr = (n >> 16) & 255;
+          const gg = (n >> 8) & 255;
+          const bb = n & 255;
+          return `rgba(${rr}, ${gg}, ${bb}, ${alpha})`;
+        };
+
+        const drawFlameIcon = (ctx, x, y, r) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(x, y - r * 1.15);
+          ctx.bezierCurveTo(x + r * 0.95, y - r * 0.35, x + r * 0.95, y + r * 0.78, x, y + r * 0.95);
+          ctx.bezierCurveTo(x - r * 0.95, y + r * 0.78, x - r * 0.95, y - r * 0.35, x, y - r * 1.15);
+          ctx.closePath();
+          ctx.fillStyle = "#f97316";
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(x, y - r * 0.4);
+          ctx.bezierCurveTo(x + r * 0.42, y + r * 0.02, x + r * 0.42, y + r * 0.56, x, y + r * 0.68);
+          ctx.bezierCurveTo(x - r * 0.42, y + r * 0.56, x - r * 0.42, y + r * 0.02, x, y - r * 0.4);
+          ctx.closePath();
+          ctx.fillStyle = "#fde047";
+          ctx.fill();
+          ctx.restore();
+        };
+
+        const drawBellIcon = (ctx, x, y, r, color, crossed, ringing) => {
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.fillStyle = color;
+          ctx.lineWidth = 1.4;
+          ctx.lineCap = "round";
+          // Bell dome + flared rim
+          ctx.beginPath();
+          ctx.moveTo(x - r * 0.72, y + r * 0.48);
+          ctx.lineTo(x - r * 0.56, y - r * 0.16);
+          ctx.arc(x, y - r * 0.16, r * 0.56, Math.PI, 0, false);
+          ctx.lineTo(x + r * 0.72, y + r * 0.48);
+          ctx.closePath();
+          ctx.fill();
+          // Clapper
+          ctx.beginPath();
+          ctx.arc(x, y + r * 0.68, r * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+          // Top knob
+          ctx.beginPath();
+          ctx.arc(x, y - r * 0.8, r * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+          if (ringing) {
+            ctx.beginPath();
+            ctx.arc(x - r * 0.18, y - r * 0.1, r * 1.05, Math.PI * 0.78, Math.PI * 1.22);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(x + r * 0.18, y - r * 0.1, r * 1.05, -Math.PI * 0.22, Math.PI * 0.22);
+            ctx.stroke();
+          }
+          if (crossed) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.75;
+            ctx.beginPath();
+            ctx.moveTo(x - r * 0.88, y - r * 0.88);
+            ctx.lineTo(x + r * 0.88, y + r * 0.88);
+            ctx.stroke();
+          }
+          ctx.restore();
+        };
+
+        hctx.save();
+        hctx.font = "800 14px Segoe UI, sans-serif";
+        const nameW = hctx.measureText(tl.name).width;
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        const pillTextW = hctx.measureText(rLabel).width;
+        const pillW = pillTextW + 14;
+        const pillH = 20;
+        hctx.font = "900 19px Segoe UI, sans-serif";
+        const priceW = hctx.measureText(priceStr).width;
+        const badgeD = 20;
+        const row2Gap = 8;
+        const row2W = pillW + row2Gap + priceW + row2Gap + (tl.isHot ? badgeD + 6 : 0) + badgeD;
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        const actionW = hctx.measureText(actionStr).width;
+        const keycapW = keyStr.length > 1 ? 26 : 19;
+        const row3W = keycapW + 7 + actionW;
+
+        const cardW = Math.min(320, Math.max(186, Math.ceil(Math.max(nameW, row2W, row3W) + 32)));
+        const cardH = 88;
+        const bx = Math.max(14, Math.min(w - cardW - 14, Math.round(cx - cardW / 2)));
+        const by = Math.max(14, Math.min(h - cardH - 14, Math.round(cy - 22 - cardH)));
+        const midX = bx + cardW / 2;
+
+        // Card container
+        hctx.fillStyle = "rgba(9, 13, 21, 0.86)";
+        hctx.strokeStyle = hexAlpha(rColor, 0.55);
+        hctx.lineWidth = 1.4;
+        hctx.beginPath();
+        hctx.roundRect(bx, by, cardW, cardH, 10);
+        hctx.fill();
+        hctx.stroke();
+
+        // Subtle top rarity accent bar
+        hctx.fillStyle = hexAlpha(rColor, 0.85);
+        hctx.beginPath();
+        hctx.roundRect(bx + 18, by + 1, cardW - 36, 2, 1);
+        hctx.fill();
+
+        // Line 1: Header (item name)
+        hctx.font = "800 14px Segoe UI, sans-serif";
+        hctx.fillStyle = "#f8fafc";
+        hctx.textAlign = "center";
+        hctx.textBaseline = "middle";
+        hctx.fillText(tl.name, midX, by + 18);
+
+        // Line 2: Stats & icons (rarity pill + larger price + icon-only hot + icon-only alarm)
+        const r2Y = by + 44;
+        let rx = midX - row2W / 2;
+        // Rarity pill
+        hctx.fillStyle = hexAlpha(rColor, 0.16);
+        hctx.strokeStyle = hexAlpha(rColor, 0.72);
+        hctx.lineWidth = 1.2;
+        hctx.beginPath();
+        hctx.roundRect(rx, r2Y - pillH / 2, pillW, pillH, 999);
+        hctx.fill();
+        hctx.stroke();
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        hctx.fillStyle = rColor;
+        hctx.textAlign = "center";
+        hctx.textBaseline = "middle";
+        hctx.fillText(rLabel, rx + pillW / 2, r2Y + 0.5);
+        rx += pillW + row2Gap;
+
+        // Larger price readout
+        hctx.font = "900 19px Segoe UI, sans-serif";
+        hctx.fillStyle = tl.isCash ? "#4ade80" : "#fde047";
+        hctx.textAlign = "left";
+        hctx.textBaseline = "middle";
+        hctx.fillText(priceStr, rx, r2Y + 0.5);
+        rx += priceW + row2Gap;
+
+        // Icon-only Hot badge
+        if (tl.isHot) {
+          hctx.fillStyle = "rgba(249, 115, 22, 0.18)";
+          hctx.strokeStyle = "rgba(249, 115, 22, 0.58)";
+          hctx.lineWidth = 1.1;
+          hctx.beginPath();
+          hctx.arc(rx + badgeD / 2, r2Y, badgeD / 2, 0, Math.PI * 2);
+          hctx.fill();
+          hctx.stroke();
+          drawFlameIcon(hctx, rx + badgeD / 2, r2Y + 0.5, 5.2);
+          rx += badgeD + 6;
+        }
+
+        // Icon-only Alarm badge
+        const alarmBg = tl.wouldAlarm
+          ? (tl.canSilentPick ? "rgba(56, 189, 248, 0.18)" : "rgba(248, 113, 113, 0.18)")
+          : "rgba(148, 163, 184, 0.14)";
+        const alarmBorder = tl.wouldAlarm
+          ? (tl.canSilentPick ? "rgba(56, 189, 248, 0.62)" : "rgba(248, 113, 113, 0.68)")
+          : "rgba(148, 163, 184, 0.36)";
+        const alarmFg = tl.wouldAlarm
+          ? (tl.canSilentPick ? "#38bdf8" : "#f87171")
+          : "#94a3b8";
+        hctx.fillStyle = alarmBg;
+        hctx.strokeStyle = alarmBorder;
+        hctx.lineWidth = 1.1;
+        hctx.beginPath();
+        hctx.arc(rx + badgeD / 2, r2Y, badgeD / 2, 0, Math.PI * 2);
+        hctx.fill();
+        hctx.stroke();
+        drawBellIcon(hctx, rx + badgeD / 2, r2Y, 5.2, alarmFg, !tl.wouldAlarm || tl.canSilentPick, tl.wouldAlarm && !tl.canSilentPick);
+
+        // Divider above footer
+        hctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+        hctx.lineWidth = 1;
+        hctx.beginPath();
+        hctx.moveTo(bx + 12, by + 61);
+        hctx.lineTo(bx + cardW - 12, by + 61);
+        hctx.stroke();
+
+        // Line 3: Footer ([E] + HOLD TO STEAL / SILENT PICK / BAG FULL)
+        const r3Y = by + 74;
+        let fx = midX - row3W / 2;
+        hctx.fillStyle = tl.bagFull ? "rgba(248, 113, 113, 0.2)" : "rgba(245, 185, 66, 0.22)";
+        hctx.strokeStyle = tl.bagFull ? "rgba(248, 113, 113, 0.72)" : "rgba(245, 185, 66, 0.72)";
+        hctx.lineWidth = 1.2;
+        hctx.beginPath();
+        hctx.roundRect(fx, r3Y - 9, keycapW, 18, 4);
+        hctx.fill();
+        hctx.stroke();
+        hctx.font = "800 11px Segoe UI, sans-serif";
+        hctx.fillStyle = tl.bagFull ? "#fca5a5" : "#fef08a";
+        hctx.textAlign = "center";
+        hctx.textBaseline = "middle";
+        hctx.fillText(keyStr, fx + keycapW / 2, r3Y + 0.5);
+        fx += keycapW + 7;
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        hctx.fillStyle = actionColor;
+        hctx.textAlign = "left";
+        hctx.textBaseline = "middle";
+        hctx.fillText(actionStr, fx, r3Y + 0.5);
+
         hctx.restore();
       }
 

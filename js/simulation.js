@@ -2227,6 +2227,7 @@
     if (bp.isHideout) {
       const { HIDEOUT_ITEMS } = window.TF.config;
       state.prompt = null;
+      state.targetedLoot = null;
 
       if (state.placement) {
         const pl = state.placement;
@@ -2410,6 +2411,7 @@
 
     // Contextual interactions (Loot, Locked Back Door, Fence, Extract, Knockout)
     state.prompt = null;
+    state.targetedLoot = null;
 
     let bestKnockoutCiv = null;
     let bestKnockoutD = TUNING.civKnockoutRange;
@@ -2510,16 +2512,29 @@
       const wouldAlarm =
         !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
         (bestLoot.inGlassCase ? isVaultLoot : (isVaultLoot || bestLoot.def.value >= 680));
+      const rarityLevel = bestLoot.def.rarity || 1;
+      const rarityMeta = (window.TF.config.RARITY_INFO && window.TF.config.RARITY_INFO[rarityLevel]) || { name: "Common", color: "#94a3b8" };
+      const canSilentPick = wouldAlarm && hasToolBeltItem(p, "silent_lockpick");
+      state.targetedLoot = {
+        id: bestLoot.id,
+        name: bestLoot.def.name,
+        value: bestLoot.def.value,
+        rarity: rarityLevel,
+        rarityName: rarityMeta.name,
+        rarityColor: rarityMeta.color,
+        kind: bestLoot.def.kind,
+        category: bestLoot.def.category,
+        isCash,
+        isHot: bestLoot.def.kind === "hot",
+        inGlassCase: Boolean(bestLoot.inGlassCase),
+        caseBroken: Boolean(bestLoot.caseBroken),
+        wouldAlarm,
+        canSilentPick,
+        bagFull: full
+      };
       if (full) {
-        state.prompt = { key: "!", text: "Bag full! Sell at Fence or Extract" };
         p.activeAction = null;
       } else {
-        const silentHint = wouldAlarm && hasToolBeltItem(p, "silent_lockpick") ? " · Silent Pick" : "";
-        const caseHint = bestLoot.inGlassCase && !bestLoot.caseBroken ? " · Glass Case" : "";
-        state.prompt = {
-          key: "E",
-          text: `${bestLoot.def.name} · R${bestLoot.def.rarity || 1} ($${bestLoot.def.value}${isCash ? " · CASH" : " · HOT"})${caseHint}${silentHint}`
-        };
         if (input.interact) {
           const duration = bestLoot.def.lootTime / p.stats.lootSpeedMult;
           if (!p.activeAction || p.activeAction.kind !== "loot" || p.activeAction.targetId !== bestLoot.id) {
@@ -2755,7 +2770,7 @@
       p.activeAction = null;
     }
 
-    if (!state.prompt && bestKnockoutCiv) {
+    if (!state.prompt && !state.targetedLoot && bestKnockoutCiv) {
       const hasKnuckles = hasToolBeltItem(p, "brass_knuckles");
       state.prompt = {
         key: "V",
