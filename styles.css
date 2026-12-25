@@ -496,6 +496,35 @@ html, body {
   border: 1px solid rgba(148, 163, 184, 0.12);
 }
 
+@media (max-width: 960px) {
+  .hud-top-left {
+    top: 12px;
+    left: 12px;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .hud-top-left .hud-card {
+    padding: 7px 10px;
+    min-width: 150px;
+    max-width: 210px;
+  }
+
+  .hud-top-left .hud-heat-card {
+    width: 100%;
+  }
+
+  .hud-top-center {
+    top: 12px;
+  }
+
+  .hud-top-right {
+    top: 182px;
+    right: 16px;
+    margin-right: 0;
+  }
+}
+
 .hud-bottom-center {
   position: absolute;
   bottom: 16px;
