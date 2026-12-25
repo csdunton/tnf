@@ -311,6 +311,25 @@
         <pre id="blueprintJsonView" class="json-view"></pre>
       </div>
     </div>
+
+    <!-- Initial Real-Stage Loading Overlay -->
+    <div id="loadingOverlay" class="loading-overlay" data-status="loading" role="status" aria-live="polite">
+      <div class="loading-card">
+        <div class="eyebrow">INITIALIZING CITY · NIGHT HEIST</div>
+        <h1 class="game-title loading-title">THIEVE <span>&amp;</span> FLEE</h1>
+        <div class="loading-bar-track">
+          <div id="loadingBarFill" class="loading-bar-fill" style="width: 6%"></div>
+        </div>
+        <div class="loading-meta">
+          <span id="loadingStatus">Loading engine...</span>
+          <span id="loadingPct">6%</span>
+        </div>
+        <div id="loadingError" class="loading-error hidden">
+          <div id="loadingErrorMsg" class="loading-error-msg"></div>
+          <button id="btnLoadingReload" class="btn secondary small" type="button" onclick="location.reload()">Reload</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Ordered classic scripts so file:// works with zero install and zero CORS issues -->

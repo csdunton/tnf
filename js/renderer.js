@@ -354,10 +354,12 @@
     }
 
     function getBasicMat(key, color, opts = {}) {
-      const fullKey = `b_${key}_${color}_${opts.opacity || 1}_${opts.side || 0}`;
+      const mapId = opts.map ? opts.map.uuid : "";
+      const fullKey = `b_${key}_${color}_${mapId}_${opts.opacity != null ? opts.opacity : 1}_${opts.side || 0}`;
       if (sharedMats.has(fullKey)) return sharedMats.get(fullKey);
       const mat = new THREE.MeshBasicMaterial({
         color,
+        map: opts.map || null,
         transparent: Boolean(opts.transparent),
         opacity: opts.opacity != null ? opts.opacity : 1,
         depthWrite: opts.depthWrite != null ? opts.depthWrite : true,
@@ -2614,13 +2616,48 @@
       trunk: taperedTrunkGeo,
       sphere: lowPolySphereGeo,
       cone: lowPolyConeGeo,
-      dome: domeCapGeo
+      dome: domeCapGeo,
+      oct: unitOctGeo
     };
+    const geoKeyByUuid = new Map();
+    for (const [k, g] of Object.entries(batchGeos)) {
+      if (g && g.uuid) geoKeyByUuid.set(g.uuid, k);
+    }
     const staticBatches = new Map();
     const batchPos = new THREE.Vector3();
     const batchQuat = new THREE.Quaternion();
     const batchScale = new THREE.Vector3();
     const batchEuler = new THREE.Euler();
+
+    function queueStaticMatrix(geoKey, mat, matrix, renderOrder = 0) {
+      const key = `${geoKey}_${mat.uuid}_${renderOrder}`;
+      let b = staticBatches.get(key);
+      if (!b) {
+        b = { geo: batchGeos[geoKey], mat, renderOrder, matrices: [] };
+        staticBatches.set(key, b);
+      }
+      b.matrices.push(matrix.clone());
+    }
+
+    function bakeGroupToStaticBatches(group) {
+      group.updateMatrixWorld(true);
+      const fallback = [];
+      group.traverse((child) => {
+        if (!child.isMesh || !child.geometry || !child.material) return;
+        const geoKey = geoKeyByUuid.get(child.geometry.uuid);
+        if (geoKey) {
+          queueStaticMatrix(geoKey, child.material, child.matrixWorld, child.renderOrder || 0);
+        } else {
+          fallback.push(child);
+        }
+      });
+      for (const child of fallback) {
+        const clone = new THREE.Mesh(child.geometry, child.material);
+        clone.applyMatrix4(child.matrixWorld);
+        if (child.renderOrder) clone.renderOrder = child.renderOrder;
+        worldGroup.add(clone);
+      }
+    }
 
     function queueStaticInstance(geoKey, mat, px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0, renderOrder = 0) {
       const key = `${geoKey}_${mat.uuid}_${renderOrder}`;
@@ -3092,7 +3129,7 @@
     }
 
     // --- 3D Static World Builder ---
-    function buildWorldScene(bp) {
+    function buildWorldScene(bp, opts = {}) {
       clearBlueprintScene();
       cachedBlueprint = bp;
       let _buildingDecalCount = 0;
@@ -5376,10 +5413,12 @@
       const _shadowDrawCalls = flushContactShadows();
 
       // Pre-warm decal atlas texture & compile shaders on world build to prevent corner-turn stutter
-      try {
-        if (renderer.initTexture) renderer.initTexture(decalAtlasTex);
-        renderer.compile(scene, camera);
-      } catch (_) {}
+      if (!opts.skipCompile) {
+        try {
+          if (webgl.initTexture) webgl.initTexture(decalAtlasTex);
+          webgl.compile(scene, camera);
+        } catch (_) {}
+      }
 
       window.TF.LAST_DECAL_STATS = {
         drawCalls: _decalDrawCalls,
@@ -5712,7 +5751,7 @@
             lockCyl.position.set(cabW / 2 - 2.4, 40.3, cabD / 2 + 0.05);
             lockCyl.scale.set(0.7, 0.6, 0.7);
             g.add(lockCyl);
-            worldGroup.add(g);
+            bakeGroupToStaticBatches(g);
           } else if (pr.style === "lounge_chair") {
             const g = new THREE.Group();
             g.position.set(fcx, 0, fcz);
@@ -5732,7 +5771,7 @@
             addBox(g, -5.6, 9.3, -4.4, 11.2, 3.2, 10.2, loungeFabricMat);
             addBox(g, -5.6, 12.2, -6.0, 11.2, 12.8, 3.0, loungeFabricMat);
             addBox(g, -6.6, 22.8, -6.4, 13.2, 1.6, 1.6, darkWoodMat);
-            worldGroup.add(g);
+            bakeGroupToStaticBatches(g);
           } else if (pr.style === "potted_plant") {
             const potMat = getSimpleMat("plantPot", 0x6b4f3a, { map: stoneTex });
             const plantMat = getSimpleMat("plantFoliage", 0x2a5432, { map: foliageTex });
@@ -5752,7 +5791,7 @@
             g.add(stem);
             addBox(g, -6, 12, -6, 12, 2.5, 12, seatMat);
             addBox(g, -6, 14.5, -6, 12, 14, 2.2, seatMat);
-            worldGroup.add(g);
+            bakeGroupToStaticBatches(g);
           } else {
             // utility_box (electrical / HVAC junction cabinet)
             addBox(worldGroup, pr.x, 0, pr.y, fw, 32, fh, getSimpleMat("utilBox", 0x3b4454));
@@ -6300,7 +6339,121 @@
     let playerThirdPerson = null;
     let placementGhost = null;
 
+    const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+
+    function createDynamicInstanceBatch(parentGroup) {
+      const buckets = new Map();
+      const instMeshes = [];
+      const slotsById = new Map();
+      const visibleById = new Map();
+      let finalized = false;
+
+      function addGroup(id, group, skipSet = null) {
+        group.updateMatrixWorld(true);
+        const visit = (node) => {
+          if (skipSet && skipSet.has(node)) return;
+          if (node.isMesh && node.geometry && node.material) {
+            const ro = node.renderOrder || 0;
+            const key = `${node.geometry.uuid}_${node.material.uuid}_${ro}`;
+            let b = buckets.get(key);
+            if (!b) {
+              b = { geo: node.geometry, mat: node.material, renderOrder: ro, entries: [] };
+              buckets.set(key, b);
+            }
+            b.entries.push({ id, matrix: node.matrixWorld.clone() });
+          }
+          const ch = node.children;
+          for (let i = 0; i < ch.length; i++) visit(ch[i]);
+        };
+        visit(group);
+        if (!visibleById.has(id)) visibleById.set(id, true);
+      }
+
+      function finalize() {
+        if (finalized) return;
+        finalized = true;
+        for (const b of buckets.values()) {
+          const count = b.entries.length;
+          if (!count) continue;
+          const im = new THREE.InstancedMesh(b.geo, b.mat, count);
+          im.frustumCulled = false;
+          if (b.renderOrder) im.renderOrder = b.renderOrder;
+          for (let i = 0; i < count; i++) {
+            const e = b.entries[i];
+            im.setMatrixAt(i, e.matrix);
+            let slots = slotsById.get(e.id);
+            if (!slots) {
+              slots = [];
+              slotsById.set(e.id, slots);
+            }
+            slots.push({ im, idx: i, origMatrix: e.matrix });
+          }
+          im.instanceMatrix.needsUpdate = true;
+          parentGroup.add(im);
+          instMeshes.push(im);
+        }
+        buckets.clear();
+      }
+
+      function setVisible(id, visible) {
+        const next = Boolean(visible);
+        if (visibleById.get(id) === next) return;
+        visibleById.set(id, next);
+        const slots = slotsById.get(id);
+        if (!slots) return;
+        for (let i = 0; i < slots.length; i++) {
+          const s = slots[i];
+          s.im.setMatrixAt(s.idx, next ? s.origMatrix : ZERO_MATRIX);
+          s.im.instanceMatrix.needsUpdate = true;
+        }
+      }
+
+      function dispose() {
+        for (let i = 0; i < instMeshes.length; i++) {
+          const im = instMeshes[i];
+          parentGroup.remove(im);
+          if (typeof im.dispose === "function") im.dispose();
+        }
+        instMeshes.length = 0;
+        buckets.clear();
+        slotsById.clear();
+        visibleById.clear();
+      }
+
+      return { addGroup, finalize, setVisible, dispose };
+    }
+
+    let lootBatch = null;
+    let lootRingBatches = null;
+    let glassCaseBatch = null;
+    let doorBatch = null;
+    let panelBatch = null;
+
     function clearDynamicRegistries() {
+      if (lootBatch) {
+        lootBatch.dispose();
+        lootBatch = null;
+      }
+      if (lootRingBatches) {
+        for (let i = 0; i < lootRingBatches.length; i++) {
+          const rb = lootRingBatches[i];
+          entityGroup.remove(rb.im);
+          if (typeof rb.im.dispose === "function") rb.im.dispose();
+        }
+        lootRingBatches = null;
+      }
+      if (glassCaseBatch) {
+        glassCaseBatch.dispose();
+        glassCaseBatch = null;
+      }
+      if (doorBatch) {
+        doorBatch.dispose();
+        doorBatch = null;
+      }
+      if (panelBatch) {
+        panelBatch.dispose();
+        panelBatch = null;
+      }
       clearGroup(entityGroup);
       copMeshes.clear();
       civMeshes.clear();
@@ -6389,8 +6542,8 @@
         const slotMat = getSimpleMat("atmSlot", 0x090d14);
         const atmHdrMat = getSimpleMat("atmHdrMat", 0xffffff, { map: atmHeaderTex });
         const atmScrMat = getSimpleMat("atmScrMat", 0xffffff, { map: atmScreenTex });
-        const atmHdrBasic = trackDisposable(new THREE.MeshBasicMaterial({ map: atmHeaderTex }));
-        const atmScrBasic = trackDisposable(new THREE.MeshBasicMaterial({ map: atmScreenTex }));
+        const atmHdrBasic = getBasicMat("atmHdrBasic", 0xffffff, { map: atmHeaderTex });
+        const atmScrBasic = getBasicMat("atmScrBasic", 0xffffff, { map: atmScreenTex });
         const atmKeyMat = getSimpleMat("atmKeyMat", 0xffffff, { map: atmKeypadTex });
         // Main armored cabinet + side steel trim rails + top backlit fascia
         addBox(group, -12, 0, -10, 24, 52, 20, cabMat);
@@ -6428,7 +6581,7 @@
         const bodyMatR = getSimpleMat("regBodyR", 0x2d3748);
         const trimMatR = getSimpleMat("regTrimR", 0x64748b);
         const regKeyMat = getSimpleMat("regKeyMat", 0xffffff, { map: regKeypadTex });
-        const regScrMat = trackDisposable(new THREE.MeshBasicMaterial({ map: regScreenTex }));
+        const regScrMat = getBasicMat("regScrBasic", 0xffffff, { map: regScreenTex });
         // Lower cash drawer with metallic front lip & keyhole
         addBox(group, -9, baseY, -7, 18, 5.0, 14, drawerMat);
         addBox(group, -8.5, baseY + 0.6, 6.8, 17, 3.8, 0.6, trimMatR);
@@ -6844,7 +6997,9 @@
         }
       };
       cloneNode(lootGroup, outRoot);
-      lootGroup.add(outRoot);
+      outRoot.position.copy(lootGroup.position);
+      outRoot.rotation.copy(lootGroup.rotation);
+      entityGroup.add(outRoot);
       return outRoot;
     }
 
@@ -6901,11 +7056,23 @@
       return g;
     }
 
-    function syncDynamicEntities(state, isTitleBackdrop, dt) {
+    const perfTimers = {
+      syncEntitiesCoreMs: 0,
+      fxGroupMs: 0,
+      updateDynamicLightsMs: 0,
+      syncDynamicEntitiesMs: 0,
+      webglRenderMs: 0,
+      drawHudOverlayMs: 0
+    };
+
+    function syncDynamicEntities(state, isTitleBackdrop, dt, skipCompile = false) {
+      const _perf = Boolean(window.TF && window.TF._perfEnabled);
+      const _tSync0 = _perf ? performance.now() : 0;
       const bp = state.blueprint;
       const p = state.players[0];
 
-      if (lastStateRef !== state) {
+      const isNewState = lastStateRef !== state;
+      if (isNewState) {
         clearDynamicRegistries();
         lastStateRef = state;
       }
@@ -7073,46 +7240,111 @@
         animateHuman(fig, civ, "civ", state.time);
       }
 
-      // Loot
+      // Loot (instanced per geometry+material; pulsing halo rings instanced separately; targeted outline in entityGroup)
       const brokenCaseIds = new Set();
       const targetedLootId = state.targetedLoot ? state.targetedLoot.id : null;
       const rarityCfg = (window.TF.config && window.TF.config.RARITY_INFO) || null;
-      for (const item of state.loot || []) {
-        let entry = lootMeshes.get(item.id);
-        if (!entry) {
-          entry = buildLootMesh(item);
-          entityGroup.add(entry.group);
+      const lootList = state.loot || [];
+      if (!lootBatch && lootList.length) {
+        lootBatch = createDynamicInstanceBatch(entityGroup);
+        const ringBuckets = new Map();
+        for (let i = 0; i < lootList.length; i++) {
+          const item = lootList[i];
+          const entry = buildLootMesh(item);
+          lootBatch.addGroup(item.id, entry.group, new Set([entry.ring]));
+          const rMat = entry.ring.material;
+          let rb = ringBuckets.get(rMat.uuid);
+          if (!rb) {
+            rb = { mat: rMat, entries: [] };
+            ringBuckets.set(rMat.uuid, rb);
+          }
+          rb.entries.push({ item, baseY: entry.ring.position.y, wasVisible: true });
+          entry.outlineGroup = null;
           lootMeshes.set(item.id, entry);
         }
-        entry.group.visible = !item.taken;
-        if (!item.taken) {
-          const pulse = 0.85 + Math.sin(state.time * 3.5 + item.x * 0.03) * 0.15;
-          entry.ring.scale.set(pulse, pulse, 1);
+        lootBatch.finalize();
+        lootRingBatches = [];
+        for (const rb of ringBuckets.values()) {
+          const count = rb.entries.length;
+          if (!count) continue;
+          const im = new THREE.InstancedMesh(unitRingGeo, rb.mat, count);
+          im.frustumCulled = false;
+          for (let i = 0; i < count; i++) {
+            const re = rb.entries[i];
+            batchPos.set(re.item.x, re.baseY, re.item.y);
+            batchEuler.set(-Math.PI / 2, 0, 0);
+            batchQuat.setFromEuler(batchEuler);
+            batchScale.set(13, 13, 1);
+            const m = new THREE.Matrix4().compose(batchPos, batchQuat, batchScale);
+            im.setMatrixAt(i, m);
+          }
+          im.instanceMatrix.needsUpdate = true;
+          entityGroup.add(im);
+          lootRingBatches.push({ im, entries: rb.entries });
         }
-        const isTargeted = !item.taken && targetedLootId === item.id;
-        if (isTargeted && !entry.outlineGroup) {
-          const rLvl = (item.def && item.def.rarity) || 1;
-          const rHexStr = (rarityCfg && rarityCfg[rLvl] && rarityCfg[rLvl].color) || "#f5b942";
-          const rHex = parseInt(rHexStr.replace("#", ""), 16);
-          const outlineMat = getBasicMat(`lootOutline_${rHexStr}`, rHex, {
-            side: THREE.BackSide,
-            transparent: true,
-            opacity: 0.92,
-            depthWrite: false
-          });
-          entry.outlineGroup = buildLootOutline(entry.group, entry.ring, outlineMat);
-        }
-        if (entry.outlineGroup) {
-          entry.outlineGroup.visible = isTargeted;
-        }
-        if (item.glassCaseId && item.caseBroken) brokenCaseIds.add(item.glassCaseId);
       }
+      const tmpRingMat = tmpTarget;
+      if (lootBatch) {
+        for (let i = 0; i < lootList.length; i++) {
+          const item = lootList[i];
+          const entry = lootMeshes.get(item.id);
+          if (!entry) continue;
+          lootBatch.setVisible(item.id, !item.taken);
+          const isTargeted = !item.taken && targetedLootId === item.id;
+          if (isTargeted && !entry.outlineGroup) {
+            const rLvl = (item.def && item.def.rarity) || 1;
+            const rHexStr = (rarityCfg && rarityCfg[rLvl] && rarityCfg[rLvl].color) || "#f5b942";
+            const rHex = parseInt(rHexStr.replace("#", ""), 16);
+            const outlineMat = getBasicMat(`lootOutline_${rHexStr}`, rHex, {
+              side: THREE.BackSide,
+              transparent: true,
+              opacity: 0.92,
+              depthWrite: false
+            });
+            entry.outlineGroup = buildLootOutline(entry.group, entry.ring, outlineMat);
+          }
+          if (entry.outlineGroup) {
+            entry.outlineGroup.visible = isTargeted;
+          }
+          if (item.glassCaseId && item.caseBroken) brokenCaseIds.add(item.glassCaseId);
+        }
+      }
+      if (lootRingBatches) {
+        batchEuler.set(-Math.PI / 2, 0, 0);
+        batchQuat.setFromEuler(batchEuler);
+        const mTmp = new THREE.Matrix4();
+        for (let bi = 0; bi < lootRingBatches.length; bi++) {
+          const rb = lootRingBatches[bi];
+          let dirty = false;
+          for (let i = 0; i < rb.entries.length; i++) {
+            const re = rb.entries[i];
+            if (re.item.taken) {
+              if (re.wasVisible) {
+                re.wasVisible = false;
+                rb.im.setMatrixAt(i, ZERO_MATRIX);
+                dirty = true;
+              }
+            } else {
+              re.wasVisible = true;
+              const pulse = 0.85 + Math.sin(state.time * 3.5 + re.item.x * 0.03) * 0.15;
+              const s = 13 * pulse;
+              batchPos.set(re.item.x, re.baseY, re.item.y);
+              batchScale.set(s, s, 1);
+              mTmp.compose(batchPos, batchQuat, batchScale);
+              rb.im.setMatrixAt(i, mTmp);
+              dirty = true;
+            }
+          }
+          if (dirty) rb.im.instanceMatrix.needsUpdate = true;
+        }
+      }
+      void tmpRingMat;
 
-      // Shared breakable glass display case hoods (one hood per multi-slot or single high-tier display_unit)
-      for (const spec of glassCaseSpecs) {
-        let caseGroup = glassCaseMeshes.get(spec.id);
-        if (!caseGroup) {
-          caseGroup = new THREE.Group();
+      // Shared breakable glass display case hoods (batched via InstancedMesh, hidden per case when smashed)
+      if (!glassCaseBatch && glassCaseSpecs.length) {
+        glassCaseBatch = createDynamicInstanceBatch(entityGroup);
+        for (const spec of glassCaseSpecs) {
+          const caseGroup = new THREE.Group();
           const cx = spec.x + spec.w / 2;
           const cz = spec.y + spec.h / 2;
           caseGroup.position.set(cx, 0, cz);
@@ -7154,10 +7386,15 @@
             caseGroup.add(pane);
           });
           addBox(caseGroup, -hw - 0.6, cy0 + ch, -hh - 0.6, spec.w + 1.2, 2.2, spec.h + 1.2, capMat);
-          entityGroup.add(caseGroup);
+          glassCaseBatch.addGroup(spec.id, caseGroup);
           glassCaseMeshes.set(spec.id, caseGroup);
         }
-        caseGroup.visible = !brokenCaseIds.has(spec.id);
+        glassCaseBatch.finalize();
+      }
+      if (glassCaseBatch) {
+        for (const spec of glassCaseSpecs) {
+          glassCaseBatch.setVisible(spec.id, !brokenCaseIds.has(spec.id));
+        }
       }
 
       // Shared LED on/off lens materials (physical lens stays visible at all times)
@@ -7251,10 +7488,11 @@
         coneUpdateCursor = (start + Math.min(3, qLen)) % qLen;
       }
 
-      // Locked doors — brushed steel security/vault doors with thicker stepped frame, push-bar, lock plate & permanent LED housing
-      for (const d of state.lockedDoors || []) {
-        let entry = doorMeshes.get(d.id);
-        if (!entry) {
+      // Locked doors — static frame/leaf/hardware batched via InstancedMesh; exterior LED stays live
+      const doorList = state.lockedDoors || [];
+      if (!doorBatch && doorList.length) {
+        doorBatch = createDynamicInstanceBatch(entityGroup);
+        for (const d of doorList) {
           const g = new THREE.Group();
           const isVault = d.variant === "vault" || d.label === "VAULT";
           const horiz = d.w >= d.h;
@@ -7325,35 +7563,46 @@
           }
 
           let led = null;
+          let ledGroup = null;
           if (d.isExterior) {
             // Permanent dark metallic bezel housing around always-visible lens
             const bzW = horiz ? 7.2 : thick * 0.60;
             const bzD = horiz ? thick * 0.60 : 7.2;
             addBox(g, cx - bzW / 2, 55.2, cz - bzD / 2, bzW, 5.6, bzD, ledBezelMat);
+            ledGroup = new THREE.Group();
             led = new THREE.Mesh(lowPolySphereGeo, ledOffMat);
             led.position.set(cx, 58, cz);
             led.scale.set(Math.min(2.6, thick * 0.30), 2.4, Math.min(2.6, thick * 0.30));
             if (horiz) led.scale.z = thick * 0.44;
             else led.scale.x = thick * 0.44;
-            g.add(led);
+            ledGroup.add(led);
+            entityGroup.add(ledGroup);
           }
-          entityGroup.add(g);
-          entry = { g, led };
-          doorMeshes.set(d.id, entry);
+          doorBatch.addGroup(d.id, g, led ? new Set([led]) : null);
+          doorMeshes.set(d.id, { g: ledGroup, led });
         }
-        entry.g.visible = Boolean(d.locked);
-        if (entry.led && d.locked) {
-          const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
-          const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
-          entry.led.visible = true;
-          entry.led.material = doorLedOn ? ledOnMat : ledOffMat;
+        doorBatch.finalize();
+      }
+      if (doorBatch) {
+        for (const d of doorList) {
+          const entry = doorMeshes.get(d.id);
+          const locked = Boolean(d.locked);
+          doorBatch.setVisible(d.id, locked);
+          if (entry && entry.g) entry.g.visible = locked;
+          if (entry && entry.led && locked) {
+            const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
+            const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
+            entry.led.visible = true;
+            entry.led.material = doorLedOn ? ledOnMat : ledOffMat;
+          }
         }
       }
 
-      // Security panels
-      for (const sp of state.securityPanels || []) {
-        let entry = panelMeshes.get(sp.id);
-        if (!entry) {
+      // Security panels — static housing/bezel/faceplate batched via InstancedMesh; screen & LED stay live
+      const panelList = state.securityPanels || [];
+      if (!panelBatch && panelList.length) {
+        panelBatch = createDynamicInstanceBatch(entityGroup);
+        for (const sp of panelList) {
           const g = new THREE.Group();
           const sz = sp.size || 14;
           const panelW = sz * 1.5; // 21
@@ -7395,21 +7644,28 @@
           face.position.set(0, y0 + panelH / 2, panelD + 0.08);
           face.scale.set(panelW - bzT * 2, panelH - bzT * 2, 1);
           g.add(face);
-          // Recessed backlit status screen/strip in upper bay
+          panelBatch.addGroup(sp.id, g);
+          // Dynamic status screen & LED kept in a lightweight group for per-panel color updates
+          const dynGroup = new THREE.Group();
+          dynGroup.position.set(ax, 0, az);
+          dynGroup.rotation.y = ry;
           const screenMat = getBasicMat(`spScreen_${sp.id}`, 0xf97316);
           const screen = new THREE.Mesh(unitPlaneGeo, screenMat);
           screen.position.set(0, y0 + panelH - 7.0, panelD + 0.16);
           screen.scale.set(panelW - 6.0, 6.2, 1);
-          g.add(screen);
-          // Tiny status LED at upper right of recessed panel
+          dynGroup.add(screen);
           const led = new THREE.Mesh(unitBoxGeo, getBasicMat(`spLed_${sp.id}`, 0xf97316));
           led.position.set(panelW / 2 - 3.6, y0 + panelH - 2.6, panelD + 0.25);
           led.scale.set(1.8, 1.8, 0.8);
-          g.add(led);
-          entityGroup.add(g);
-          entry = { g, screen, led };
-          panelMeshes.set(sp.id, entry);
+          dynGroup.add(led);
+          entityGroup.add(dynGroup);
+          panelMeshes.set(sp.id, { g: dynGroup, screen, led });
         }
+        panelBatch.finalize();
+      }
+      for (const sp of panelList) {
+        const entry = panelMeshes.get(sp.id);
+        if (!entry) continue;
         entry.screen.material.color.setHex(sp.disabled ? 0x334155 : 0xf97316);
         entry.led.material.color.setHex(sp.disabled ? 0x64748b : 0xf97316);
       }
@@ -7476,6 +7732,7 @@
       }
 
       // --- FX Group (smoke clouds, tracers, noise rings, glass shards) ---
+      const _tFx0 = _perf ? performance.now() : 0;
       clearGroup(fxGroup);
 
       // Smoke clouds
@@ -7582,7 +7839,20 @@
       }
 
       // Dynamic point light assignment (with smooth distance falloff & intensity lerping)
+      const _tLights0 = _perf ? performance.now() : 0;
       updateDynamicLights(state, p, isTitleBackdrop, dt);
+      if (isNewState && !skipCompile) {
+        try {
+          webgl.compile(scene, camera);
+        } catch (_) {}
+      }
+      if (_perf) {
+        const _tSyncEnd = performance.now();
+        perfTimers.syncEntitiesCoreMs = _tFx0 - _tSync0;
+        perfTimers.fxGroupMs = _tLights0 - _tFx0;
+        perfTimers.updateDynamicLightsMs = _tSyncEnd - _tLights0;
+        perfTimers.syncDynamicEntitiesMs = _tSyncEnd - _tSync0;
+      }
     }
 
     function updateDynamicLights(state, p, isTitleBackdrop, dt) {
@@ -8549,8 +8819,18 @@
       skyClouds.rotation.y += dt * 0.004;
 
       syncDynamicEntities(state, isTitleBackdrop, dt);
-      webgl.render(scene, camera);
-      drawHudOverlay(state, w, h, isTitleBackdrop);
+      if (window.TF && window.TF._perfEnabled) {
+        const _tRender0 = performance.now();
+        webgl.render(scene, camera);
+        const _tHud0 = performance.now();
+        drawHudOverlay(state, w, h, isTitleBackdrop);
+        const _tHudEnd = performance.now();
+        perfTimers.webglRenderMs = _tHud0 - _tRender0;
+        perfTimers.drawHudOverlayMs = _tHudEnd - _tHud0;
+      } else {
+        webgl.render(scene, camera);
+        drawHudOverlay(state, w, h, isTitleBackdrop);
+      }
     }
 
     function resetCamera() {
@@ -8580,7 +8860,59 @@
       pointerLocked = Boolean(locked);
     }
 
-    return { render, resetCamera, screenToWorld, setCameraPitch, setPointerLocked };
+    function getPerfInfo() {
+      const info = webgl.info || {};
+      const renderInfo = info.render || {};
+      const memInfo = info.memory || {};
+      return {
+        timings: {
+          syncEntitiesCoreMs: perfTimers.syncEntitiesCoreMs,
+          fxGroupMs: perfTimers.fxGroupMs,
+          updateDynamicLightsMs: perfTimers.updateDynamicLightsMs,
+          syncDynamicEntitiesMs: perfTimers.syncDynamicEntitiesMs,
+          webglRenderMs: perfTimers.webglRenderMs,
+          drawHudOverlayMs: perfTimers.drawHudOverlayMs
+        },
+        info: {
+          calls: renderInfo.calls || 0,
+          triangles: renderInfo.triangles || 0,
+          geometries: memInfo.geometries || 0,
+          textures: memInfo.textures || 0,
+          programs: info.programs ? info.programs.length : 0
+        }
+      };
+    }
+
+    async function prepareScene(state, opts = {}) {
+      const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+      const yieldPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      const isTitleBackdrop = Boolean(opts.isTitleBackdrop);
+
+      if (onProgress) onProgress(52, "Building world geometry & decals...");
+      await yieldPaint();
+      resize();
+      if (state.blueprint !== cachedBlueprint) {
+        buildWorldScene(state.blueprint, { skipCompile: true });
+      }
+
+      if (onProgress) onProgress(72, "Batching static & dynamic instances...");
+      await yieldPaint();
+      syncDynamicEntities(state, isTitleBackdrop, 0.016, true);
+
+      if (onProgress) onProgress(86, "Pre-warming shaders & textures...");
+      await yieldPaint();
+      try {
+        if (webgl.initTexture) webgl.initTexture(decalAtlasTex);
+        webgl.compile(scene, camera);
+      } catch (_) {}
+
+      if (onProgress) onProgress(95, "Rendering first frame...");
+      await yieldPaint();
+      render(state, isTitleBackdrop);
+      if (onProgress) onProgress(100, "Ready");
+    }
+
+    return { render, prepareScene, resetCamera, screenToWorld, setCameraPitch, setPointerLocked, getPerfInfo };
   }
 
   window.TF.createRenderer = createRenderer;

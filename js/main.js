@@ -2,7 +2,7 @@
   const { config, blueprint, sim, audio, rng, createRenderer, createUI } = window.TF;
 
   const canvas = document.getElementById("gameCanvas");
-  const renderer = createRenderer(canvas);
+  let renderer = null;
 
   let save = config.loadSave();
   let screen = "title"; // "title" | "hideout" | "playing" | "result"
@@ -12,7 +12,7 @@
   let closetModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
   let activeDebug = false;
-  let runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+  let runState = null;
 
   // Input state
   const keys = new Set();
@@ -24,9 +24,56 @@
   let placePressed = false;
   let cancelPlacementPressed = false;
   let rightMouseDown = false;
-  let fpsYaw = runState.players[0].angle;
+  let fpsYaw = 0;
   let fpsPitch = 0;
   let isPointerLocked = false;
+
+  // Real-stage loading overlay helpers
+  const loadingOverlayEl = document.getElementById("loadingOverlay");
+  const loadingBarFillEl = document.getElementById("loadingBarFill");
+  const loadingStatusEl = document.getElementById("loadingStatus");
+  const loadingPctEl = document.getElementById("loadingPct");
+  const loadingErrorEl = document.getElementById("loadingError");
+  const loadingErrorMsgEl = document.getElementById("loadingErrorMsg");
+  window.TF._loadingStages = [];
+
+  const yieldPaint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+  function setLoading(pct, label) {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if (loadingBarFillEl) loadingBarFillEl.style.width = `${clamped}%`;
+    if (loadingStatusEl) loadingStatusEl.textContent = label;
+    if (loadingPctEl) loadingPctEl.textContent = `${clamped}%`;
+    if (loadingOverlayEl) loadingOverlayEl.dataset.stage = label;
+    window.TF._loadingStages.push({ pct: clamped, label, t: Math.round(performance.now()) });
+  }
+
+  function failLoading(err) {
+    const msg = err && err.message ? err.message : String(err);
+    if (loadingOverlayEl) {
+      loadingOverlayEl.dataset.status = "error";
+      loadingOverlayEl.classList.remove("loading-done");
+      loadingOverlayEl.style.display = "flex";
+    }
+    if (loadingStatusEl) loadingStatusEl.textContent = "Initialization failed";
+    if (loadingErrorMsgEl) loadingErrorMsgEl.textContent = msg;
+    if (loadingErrorEl) loadingErrorEl.classList.remove("hidden");
+  }
+
+  function dismissLoading(immediate = false) {
+    if (!loadingOverlayEl) return;
+    loadingOverlayEl.dataset.status = "done";
+    loadingOverlayEl.classList.add("loading-done");
+    if (immediate) {
+      loadingOverlayEl.style.display = "none";
+    } else {
+      setTimeout(() => {
+        if (loadingOverlayEl.dataset.status === "done") {
+          loadingOverlayEl.style.display = "none";
+        }
+      }, 300);
+    }
+  }
 
   function exitPointerLockSafe() {
     if (document.pointerLockElement && document.exitPointerLock) {
@@ -46,7 +93,7 @@
 
   document.addEventListener("pointerlockchange", () => {
     isPointerLocked = document.pointerLockElement === canvas;
-    if (renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
+    if (renderer && renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
     if (!isPointerLocked) {
       rightMouseDown = false;
     }
@@ -643,6 +690,7 @@
   }
 
   window.addEventListener("keydown", (e) => {
+    if (!renderer || !runState) return;
     if (isTypingTarget(e.target)) return;
     const code = e.code;
 
@@ -691,6 +739,7 @@
   });
 
   window.addEventListener("mousemove", (e) => {
+    if (!renderer || !runState) return;
     if (
       document.pointerLockElement === canvas &&
       (screen === "playing" || screen === "hideout") &&
@@ -705,6 +754,7 @@
   });
 
   canvas.addEventListener("mousedown", (e) => {
+    if (!renderer || !runState) return;
     if (
       (screen !== "playing" && screen !== "hideout") ||
       blueprintModalOpen ||
@@ -817,6 +867,199 @@
   let fpsFrameCount = 0;
   let fpsAccumTime = 0;
 
+  // --- Temporary Read-Only Perf Telemetry (Phase 0, gated by ?perf=1 or window.TF.perf.enable()) ---
+  try {
+    window.TF._perfEnabled = new URLSearchParams(window.location.search).get("perf") === "1";
+  } catch (_) {
+    window.TF._perfEnabled = false;
+  }
+  const perfState = {
+    samples: [],
+    maxSamples: 600,
+    warmupRemaining: 0,
+    captureRemaining: 0,
+    onDone: null,
+    sprintPan: null
+  };
+
+  function calcStats(values) {
+    if (!values.length) return { avg: 0, p50: 0, p95: 0, max: 0, min: 0 };
+    const sorted = values.slice().sort((a, b) => a - b);
+    const sum = sorted.reduce((acc, v) => acc + v, 0);
+    const pct = (p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)))];
+    const r = (v) => Number(v.toFixed(3));
+    return {
+      avg: r(sum / sorted.length),
+      p50: r(pct(0.5)),
+      p95: r(pct(0.95)),
+      max: r(sorted[sorted.length - 1]),
+      min: r(sorted[0])
+    };
+  }
+
+  function buildPerfSnapshot() {
+    const s = perfState.samples;
+    if (!s.length) return { count: 0, fps: null, timings: null, rendererInfo: null };
+    const fpsVals = s.map((x) => (x.rafDeltaMs > 0 ? 1000 / x.rafDeltaMs : 0)).filter((v) => v > 0 && v < 1000);
+    const keys = [
+      "rafDeltaMs",
+      "stepSimulationMs",
+      "syncDynamicEntitiesMs",
+      "syncEntitiesCoreMs",
+      "fxGroupMs",
+      "updateDynamicLightsMs",
+      "webglRenderMs",
+      "drawHudOverlayMs",
+      "uiUpdateHudMs",
+      "hudTotalMs"
+    ];
+    const timings = {};
+    for (const k of keys) {
+      timings[k] = calcStats(s.map((x) => x[k] || 0));
+    }
+    const lastInfo = s[s.length - 1].rendererInfo;
+    const maxCalls = Math.max(...s.map((x) => x.rendererInfo.calls));
+    const maxTris = Math.max(...s.map((x) => x.rendererInfo.triangles));
+    return {
+      count: s.length,
+      fps: calcStats(fpsVals),
+      timings,
+      rendererInfo: {
+        last: lastInfo,
+        calls: calcStats(s.map((x) => x.rendererInfo.calls)),
+        triangles: calcStats(s.map((x) => x.rendererInfo.triangles)),
+        maxCalls,
+        maxTriangles: maxTris
+      }
+    };
+  }
+
+  function checkInvariants() {
+    const cityBp = blueprint.buildCityBlueprint(activeSeed || "48219");
+    const roads = (cityBp.zones || []).filter((z) => z.kind === "road");
+    let lotRoadOverlaps = 0;
+    const overlapPairs = [];
+    for (const lot of cityBp.lots || []) {
+      const br = lot.buildingRect;
+      if (!br) continue;
+      for (const rd of roads) {
+        const hit =
+          br.x < rd.x + rd.w &&
+          br.x + br.w > rd.x &&
+          br.y < rd.y + rd.h &&
+          br.y + br.h > rd.y;
+        if (hit) {
+          lotRoadOverlaps++;
+          if (overlapPairs.length < 5) overlapPairs.push({ lotId: lot.id, road: rd });
+        }
+      }
+    }
+    const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
+    const decalStats = window.TF.LAST_DECAL_STATS || {};
+    return {
+      lotRoadOverlaps,
+      overlapPairs,
+      hideoutWorld: { width: hideoutBp.world.width, height: hideoutBp.world.height },
+      hideoutOk: hideoutBp.world.width === 1056 && hideoutBp.world.height === 1076,
+      decalDrawCalls: decalStats.drawCalls,
+      shadowDrawCalls: decalStats.shadowDrawCalls,
+      decalsOk: decalStats.drawCalls === 2,
+      contactShadowsOk: decalStats.shadowDrawCalls === 1,
+      totalDecals: decalStats.totalDecals,
+      contactShadows: decalStats.contactShadows
+    };
+  }
+
+  function positionForSprintPan() {
+    const bp = runState && runState.blueprint;
+    const p = runState && runState.players && runState.players[0];
+    if (!bp || !p) return null;
+    const roads = (bp.zones || []).filter((z) => z.kind === "road" && z.w > z.h);
+    const road = roads[Math.floor(roads.length / 2)] || roads[0];
+    const startX = road ? road.x + Math.min(260, road.w * 0.15) : bp.world.width * 0.25;
+    const startY = road ? road.y + road.h * 0.5 : bp.world.height * 0.5;
+    p.x = startX;
+    p.y = startY;
+    p.angle = 0;
+    p.vx = 0;
+    p.vy = 0;
+    syncFpsAnglesFromPlayer();
+    fpsPitch = 0;
+    if (renderer.setCameraPitch) renderer.setCameraPitch(0);
+    return { baseYaw: 0, x: Math.round(startX), y: Math.round(startY), roadY: road ? road.y : null, roadH: road ? road.h : null };
+  }
+
+  window.TF.perf = {
+    enable() {
+      window.TF._perfEnabled = true;
+      return true;
+    },
+    disable() {
+      window.TF._perfEnabled = false;
+      perfState.sprintPan = null;
+      return true;
+    },
+    reset() {
+      perfState.samples.length = 0;
+      perfState.warmupRemaining = 0;
+      perfState.captureRemaining = 0;
+      perfState.onDone = null;
+      perfState.sprintPan = null;
+    },
+    snapshot() {
+      return buildPerfSnapshot();
+    },
+    checkInvariants,
+    runScenario(name, frames = 150, warmup = 25) {
+      window.TF._perfEnabled = true;
+      if (screen !== "playing") {
+        startHeistRun(activeSeed || "48219");
+      }
+      perfState.sprintPan = null;
+      perfState.samples.length = 0;
+      let jumpInfo = null;
+      if (name === "sprint_pan") {
+        jumpInfo = positionForSprintPan();
+        perfState.sprintPan = {
+          baseYaw: jumpInfo ? jumpInfo.baseYaw : 0,
+          t: 0,
+          amp: 0.75,
+          freq: 0.6
+        };
+      } else {
+        jumpInfo = window.TF.debugJump(name);
+      }
+      return new Promise((resolve) => {
+        perfState.warmupRemaining = warmup;
+        perfState.captureRemaining = frames;
+        perfState.onDone = () => {
+          perfState.sprintPan = null;
+          const snap = buildPerfSnapshot();
+          snap.scenario = name;
+          snap.jump = jumpInfo;
+          resolve(snap);
+        };
+      });
+    },
+    async runAllScenarios(seed = "48219", frames = 150, warmup = 25) {
+      window.TF._perfEnabled = true;
+      if (screen !== "playing" || activeSeed !== String(seed)) {
+        startHeistRun(seed);
+      }
+      const names = ["street", "alley", "sprint_pan", "vault", "storefront"];
+      const scenarios = {};
+      for (const n of names) {
+        scenarios[n] = await window.TF.perf.runScenario(n, frames, warmup);
+      }
+      return {
+        seed: String(activeSeed),
+        viewport: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 },
+        scenarios,
+        invariants: checkInvariants()
+      };
+    }
+  };
+
   let lastTs = performance.now();
   function frame(ts) {
     requestAnimationFrame(frame);
@@ -841,14 +1084,19 @@
       if (renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
 
       const worldMouse = runState.placement ? renderer.screenToWorld() : null;
+      const _sp = perfState.sprintPan;
+      if (_sp && screen === "playing") {
+        _sp.t += dt;
+        fpsYaw = _sp.baseYaw + Math.sin(_sp.t * _sp.freq) * _sp.amp;
+      }
 
       const input = {
-        up: keys.has("KeyW") || keys.has("ArrowUp"),
-        down: keys.has("KeyS") || keys.has("ArrowDown"),
-        left: keys.has("KeyA") || keys.has("ArrowLeft"),
-        right: keys.has("KeyD") || keys.has("ArrowRight"),
-        sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
-        sneak: keys.has("KeyC") || keys.has("ControlLeft"),
+        up: _sp ? true : (keys.has("KeyW") || keys.has("ArrowUp")),
+        down: _sp ? false : (keys.has("KeyS") || keys.has("ArrowDown")),
+        left: _sp ? false : (keys.has("KeyA") || keys.has("ArrowLeft")),
+        right: _sp ? false : (keys.has("KeyD") || keys.has("ArrowRight")),
+        sprint: _sp ? true : (keys.has("ShiftLeft") || keys.has("ShiftRight")),
+        sneak: _sp ? false : (keys.has("KeyC") || keys.has("ControlLeft")),
         interact: keys.has("KeyE"),
         interactPressed,
         aim: rightMouseDown || keys.has("KeyF"),
@@ -872,7 +1120,10 @@
       placePressed = false;
       cancelPlacementPressed = false;
 
+      const _perf = Boolean(window.TF._perfEnabled && screen === "playing");
+      const _tSim0 = _perf ? performance.now() : 0;
       sim.stepSimulation(runState, input, dt);
+      const _simMs = _perf ? (performance.now() - _tSim0) : 0;
       if (runState.hideoutItemsDirty) {
         runState.hideoutItemsDirty = false;
         save.hideoutItems = config.sanitizeHideoutItems(runState.hideoutItems);
@@ -899,12 +1150,48 @@
         }
       }
       consumeAudioEvents();
+      const _tUi0 = _perf ? performance.now() : 0;
       ui.updateHUD(runState, save, activeSeed);
+      const _uiMs = _perf ? (performance.now() - _tUi0) : 0;
 
       if (screen === "playing" && (runState.mode === "extracted" || runState.mode === "busted")) {
         handleRunFinished();
       }
       renderer.render(runState, false);
+
+      if (_perf && renderer.getPerfInfo) {
+        if (perfState.warmupRemaining > 0) {
+          perfState.warmupRemaining--;
+        } else {
+          const rPerf = renderer.getPerfInfo();
+          const rt = rPerf.timings;
+          const sample = {
+            rafDeltaMs: rawDt * 1000,
+            stepSimulationMs: _simMs,
+            syncDynamicEntitiesMs: rt.syncDynamicEntitiesMs,
+            syncEntitiesCoreMs: rt.syncEntitiesCoreMs,
+            fxGroupMs: rt.fxGroupMs,
+            updateDynamicLightsMs: rt.updateDynamicLightsMs,
+            webglRenderMs: rt.webglRenderMs,
+            drawHudOverlayMs: rt.drawHudOverlayMs,
+            uiUpdateHudMs: _uiMs,
+            hudTotalMs: _uiMs + rt.drawHudOverlayMs,
+            rendererInfo: rPerf.info
+          };
+          if (perfState.captureRemaining > 0) {
+            perfState.samples.push(sample);
+            perfState.captureRemaining--;
+            if (perfState.captureRemaining === 0 && perfState.onDone) {
+              const done = perfState.onDone;
+              perfState.onDone = null;
+              done();
+            }
+          } else {
+            perfState.samples.push(sample);
+            if (perfState.samples.length > perfState.maxSamples) perfState.samples.shift();
+          }
+        }
+      }
     } else if (screen === "hideout") {
       // Keep camera centered on player inside RV when terminal/blueprint modal is open
       runState.time += dt;
@@ -1208,13 +1495,65 @@
     };
   };
 
-  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|alley|panel|cabinet|chair|silicon|street|secdoor
-  try {
-    const _jumpParam = new URLSearchParams(window.location.search).get("jump");
-    if (_jumpParam) {
-      setTimeout(() => window.TF.debugJump(_jumpParam), 120);
-    }
-  } catch (_) {}
+  // Optional URL query triggers + staged async bootstrap
+  async function bootstrap() {
+    try {
+      const _params = new URLSearchParams(window.location.search);
+      const _jumpParam = _params.get("jump");
+      const _isAutorun = _params.get("perf") === "1" && _params.get("autorun") === "1";
+      const _seedParam = _params.get("seed");
+      if (_seedParam && _seedParam.trim()) {
+        activeSeed = _seedParam.trim();
+      }
 
-  requestAnimationFrame(frame);
+      setLoading(14, "Generating city blueprint...");
+      await yieldPaint();
+      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      fpsYaw = runState.players[0].angle;
+
+      setLoading(34, "Building procedural textures & decals...");
+      await yieldPaint();
+      renderer = createRenderer(canvas);
+
+      await renderer.prepareScene(runState, {
+        isTitleBackdrop: true,
+        onProgress: setLoading
+      });
+
+      dismissLoading(Boolean(_jumpParam || _isAutorun));
+      lastTs = performance.now();
+      requestAnimationFrame(frame);
+
+      if (_jumpParam) {
+        window.TF.debugJump(_jumpParam);
+      }
+      if (_isAutorun) {
+        const _seed = _seedParam || activeSeed || "48219";
+        const _frames = Math.max(10, parseInt(_params.get("frames") || "150", 10) || 150);
+        const _warmup = Math.max(0, parseInt(_params.get("warmup") || "25", 10) || 25);
+        const el = document.createElement("pre");
+        el.id = "perfReport";
+        el.dataset.status = "running";
+        el.style.cssText = "display:none;position:fixed;inset:8px;z-index:99999;background:rgba(2,6,23,0.96);color:#e2e8f0;font:11px/1.35 monospace;padding:12px;overflow:auto;user-select:text;white-space:pre-wrap;border:1px solid #334155;";
+        el.textContent = "PERF_RUNNING...";
+        document.body.appendChild(el);
+        try {
+          const result = await window.TF.perf.runAllScenarios(_seed, _frames, _warmup);
+          result.loadingStages = window.TF._loadingStages.slice();
+          el.dataset.status = "done";
+          el.textContent = JSON.stringify(result, null, 2);
+          el.style.display = "block";
+        } catch (err) {
+          el.dataset.status = "error";
+          el.textContent = "PERF_ERROR: " + (err && err.stack ? err.stack : String(err));
+          el.style.display = "block";
+        }
+      }
+    } catch (err) {
+      failLoading(err);
+      console.error("Bootstrap failed:", err);
+    }
+  }
+
+  bootstrap();
 })();
