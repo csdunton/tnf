@@ -62,7 +62,12 @@
       interiorDecalChance: 0.45,
       interiorDecalEdgeMargin: 12,
       stormGrateInterMult: 0.88,
-      ceilingTileSize: 56
+      ceilingTileSize: 56,
+      roofBandEmissiveLowTier: 0.14,
+      roofBandEmissiveHighTier: 0.22,
+      awningEnabled: true,
+      awningDepth: 22,
+      windowSillProjection: 2.6
     };
     window.TF.WORLD_POLISH = WORLD_POLISH;
 
@@ -362,32 +367,283 @@
       return mat;
     }
 
-    // Signboard texture cache (matches 3D sign aspect ratio and auto-fits label text)
-    function makeSignTexture(text, accentColor, bgColor, aspect = 4) {
-      const ch = 128;
-      const cw = Math.max(256, Math.round(ch * aspect));
+    // Signboard texture cache (matches 3D sign aspect ratio, font & frame shape variety)
+    function strokeRoundedRect(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    function makeSignTexture(text, accentColor, bgColor, aspect = 4, style = "neon", fontStyle = "condensed", shapeStyle = "rect", archetype = "fascia") {
+      const cacheKey = `sign_${text}_${accentColor}_${bgColor}_${Math.round(aspect * 10)}_${style}_${fontStyle}_${shapeStyle}_${archetype}`;
+      if (textureCache.has(cacheKey)) return textureCache.get(cacheKey);
+
+      const isPediment = archetype === "pediment";
+      const isBlade = archetype === "blade";
+      const isVertical = archetype === "vertical";
+      const ch = isVertical ? 384 : isBlade ? 176 : isPediment ? 160 : 128;
+      const cw = isVertical ? 128 : isBlade ? 256 : Math.max(256, Math.round((isPediment ? 128 : ch) * aspect));
       const c = document.createElement("canvas");
       c.width = cw;
       c.height = ch;
       const ctx = c.getContext("2d");
-      ctx.fillStyle = bgColor || "#0f172a";
-      ctx.fillRect(0, 0, cw, ch);
-      ctx.strokeStyle = accentColor || "#f5b942";
-      ctx.lineWidth = 8;
-      ctx.strokeRect(6, 6, cw - 12, ch - 12);
-      const label = String(text || "").toUpperCase();
-      let fontSize = 62;
-      ctx.font = `900 ${fontSize}px Segoe UI, sans-serif`;
-      while (ctx.measureText(label).width > cw - 48 && fontSize > 22) {
-        fontSize -= 2;
-        ctx.font = `900 ${fontSize}px Segoe UI, sans-serif`;
-      }
-      ctx.fillStyle = accentColor || "#f8fafc";
+      const rawLabel = String(text || "").toUpperCase();
+      const fontSpec = (sz) => {
+        if (fontStyle === "serif") return `700 ${sz}px Georgia, "Times New Roman", serif`;
+        if (fontStyle === "tech") return `800 ${sz}px "Trebuchet MS", "Segoe UI", sans-serif`;
+        if (fontStyle === "vintage") return `900 ${sz}px "Courier New", Consolas, monospace`;
+        return `900 ${sz}px Impact, "Arial Narrow", "Segoe UI", sans-serif`;
+      };
+
+      const isPlain = style === "plain";
+      const isUplight = style === "uplight";
+      const isLit = style === "neon" || style === "flicker";
+      const borderColor = isPlain
+        ? "rgba(226, 232, 240, 0.38)"
+        : isUplight
+        ? "rgba(241, 228, 198, 0.55)"
+        : (accentColor || "#f5b942");
+      const textColor = isPlain
+        ? "#e2e8f0"
+        : isUplight
+        ? (fontStyle === "serif" ? "#fde68a" : "#f8fafc")
+        : (accentColor || "#f8fafc");
+
+      const applyLightingWash = () => {
+        ctx.fillStyle = bgColor || (isPlain || isUplight ? "#1a2230" : "#0f172a");
+        ctx.fillRect(0, 0, cw, ch);
+        if (isPlain) {
+          const grad = ctx.createLinearGradient(0, 0, 0, ch);
+          grad.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+          grad.addColorStop(0.55, "rgba(0, 0, 0, 0.08)");
+          grad.addColorStop(1, "rgba(0, 0, 0, 0.34)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, cw, ch);
+        } else if (isUplight) {
+          const grad = ctx.createLinearGradient(0, ch, 0, 0);
+          grad.addColorStop(0.0, "rgba(255, 218, 152, 0.42)");
+          grad.addColorStop(0.38, "rgba(255, 210, 140, 0.22)");
+          grad.addColorStop(0.75, "rgba(255, 200, 130, 0.06)");
+          grad.addColorStop(1.0, "rgba(0, 0, 0, 0.24)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, cw, ch);
+          const count = cw >= 380 ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            const sx = (cw * (i + 1)) / (count + 1);
+            const rGrad = ctx.createRadialGradient(sx, ch, 4, sx, ch, ch * 0.65);
+            rGrad.addColorStop(0, "rgba(255, 224, 165, 0.22)");
+            rGrad.addColorStop(1, "rgba(255, 224, 165, 0)");
+            ctx.fillStyle = rGrad;
+            ctx.fillRect(0, 0, cw, ch);
+          }
+        }
+      };
+
+      const drawTextLine = (txt, x, y) => {
+        if (isUplight) {
+          const prev = ctx.fillStyle;
+          ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+          ctx.fillText(txt, x, y - 2);
+          ctx.fillStyle = prev;
+        }
+        ctx.fillText(txt, x, y);
+      };
+
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(label, cw / 2, ch / 2 + 2);
+
+      if (isPediment) {
+        ctx.clearRect(0, 0, cw, ch);
+        const stepped = shapeStyle === "plaque" || fontStyle === "serif";
+        const buildPedimentPath = (inset = 0) => {
+          ctx.beginPath();
+          if (stepped) {
+            const s1x = cw * 0.18 + inset * 0.5;
+            const s2x = cw * 0.30 + inset * 0.5;
+            ctx.moveTo(6 + inset, ch - 6 - inset);
+            ctx.lineTo(cw - 6 - inset, ch - 6 - inset);
+            ctx.lineTo(cw - 6 - inset, 42 + inset);
+            ctx.lineTo(cw - s1x, 42 + inset);
+            ctx.lineTo(cw - s1x, 24 + inset);
+            ctx.lineTo(cw - s2x, 24 + inset);
+            ctx.lineTo(cw - s2x, 6 + inset);
+            ctx.lineTo(s2x, 6 + inset);
+            ctx.lineTo(s2x, 24 + inset);
+            ctx.lineTo(s1x, 24 + inset);
+            ctx.lineTo(s1x, 42 + inset);
+            ctx.lineTo(6 + inset, 42 + inset);
+          } else {
+            ctx.moveTo(6 + inset, ch - 6 - inset);
+            ctx.lineTo(cw - 6 - inset, ch - 6 - inset);
+            ctx.lineTo(cw - 6 - inset, 50 + inset);
+            ctx.quadraticCurveTo(cw / 2, -16 + inset * 1.4, 6 + inset, 50 + inset);
+          }
+          ctx.closePath();
+        };
+        ctx.save();
+        buildPedimentPath(0);
+        ctx.clip();
+        applyLightingWash();
+        if (isLit) {
+          ctx.shadowColor = accentColor || "#f5b942";
+          ctx.shadowBlur = 14;
+        }
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = 3;
+        buildPedimentPath(8);
+        ctx.stroke();
+
+        let fontSize = 58;
+        ctx.font = fontSpec(fontSize);
+        while (ctx.measureText(rawLabel).width > cw - 56 && fontSize > 22) {
+          fontSize -= 2;
+          ctx.font = fontSpec(fontSize);
+        }
+        ctx.fillStyle = textColor;
+        drawTextLine(rawLabel, cw / 2, ch * 0.58);
+        ctx.shadowBlur = 0;
+        ctx.restore();
+
+        // Crisp outer silhouette border
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = isLit ? 7 : 5;
+        buildPedimentPath(0);
+        ctx.stroke();
+      } else if (isVertical) {
+        applyLightingWash();
+        if (isLit) {
+          ctx.shadowColor = accentColor || "#f5b942";
+          ctx.shadowBlur = 12;
+        }
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = isPlain ? 4 : 6;
+        strokeRoundedRect(ctx, 8, 8, cw - 16, ch - 16, 20);
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.55;
+        strokeRoundedRect(ctx, 16, 16, cw - 32, ch - 32, 14);
+        ctx.globalAlpha = 1;
+
+        const parts = rawLabel.split(/\s+/).filter((w) => w.length > 0);
+        const primary = (parts.find((w) => w.length >= 3) || parts[0] || "SHOP").slice(0, 8);
+        const chars = primary.split("");
+        const spanTop = 44;
+        const spanBot = ch - 44;
+        const stepY = chars.length > 1 ? (spanBot - spanTop) / (chars.length - 1) : 0;
+        const fSz = Math.min(46, Math.max(26, Math.floor((spanBot - spanTop) / Math.max(chars.length, 4))));
+        ctx.font = fontSpec(fSz);
+        ctx.fillStyle = textColor;
+        chars.forEach((chStr, idx) => {
+          const cy = chars.length > 1 ? spanTop + idx * stepY : ch / 2;
+          drawTextLine(chStr, cw / 2, cy);
+        });
+        ctx.shadowBlur = 0;
+      } else if (isBlade) {
+        applyLightingWash();
+        if (isLit) {
+          ctx.shadowColor = accentColor || "#f5b942";
+          ctx.shadowBlur = 12;
+        }
+        ctx.strokeStyle = borderColor;
+        ctx.lineWidth = isPlain ? 4 : 6;
+        strokeRoundedRect(ctx, 8, 8, cw - 16, ch - 16, 18);
+
+        const words = rawLabel.split(/\s+/).filter(Boolean);
+        let lines = [rawLabel];
+        if (words.length >= 2) {
+          const mid = Math.ceil(words.length / 2);
+          lines = [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+        }
+        let fontSize = lines.length > 1 ? 52 : 58;
+        ctx.font = fontSpec(fontSize);
+        const widest = () => Math.max(...lines.map((l) => ctx.measureText(l).width));
+        while (widest() > cw - 40 && fontSize > 22) {
+          fontSize -= 2;
+          ctx.font = fontSpec(fontSize);
+        }
+        ctx.fillStyle = textColor;
+        if (lines.length === 1) {
+          drawTextLine(lines[0], cw / 2, ch / 2 + 2);
+        } else {
+          drawTextLine(lines[0], cw / 2, ch * 0.36);
+          drawTextLine(lines[1], cw / 2, ch * 0.66);
+        }
+        ctx.shadowBlur = 0;
+      } else {
+        let drawLabel = rawLabel;
+        let fontSize = 62;
+        if (fontStyle === "tech" && rawLabel.length <= 16) {
+          const spaced = rawLabel.split("").join(" ");
+          ctx.font = fontSpec(fontSize);
+          let spSize = fontSize;
+          while (ctx.measureText(spaced).width > cw - 52 && spSize > 26) {
+            spSize -= 2;
+            ctx.font = fontSpec(spSize);
+          }
+          if (spSize >= 26) {
+            drawLabel = spaced;
+            fontSize = spSize;
+          }
+        }
+        ctx.font = fontSpec(fontSize);
+        while (ctx.measureText(drawLabel).width > cw - 52 && fontSize > 22) {
+          fontSize -= 2;
+          ctx.font = fontSpec(fontSize);
+        }
+
+        applyLightingWash();
+        if (isLit) {
+          ctx.shadowColor = accentColor || "#f5b942";
+          ctx.shadowBlur = 14;
+        }
+
+        ctx.strokeStyle = borderColor;
+        if (shapeStyle === "plaque") {
+          ctx.lineWidth = isPlain ? 5 : 6;
+          ctx.strokeRect(6, 6, cw - 12, ch - 12);
+          ctx.lineWidth = 2;
+          ctx.strokeRect(14, 14, cw - 28, ch - 28);
+          ctx.fillStyle = borderColor;
+          [[14, 14], [cw - 14, 14], [14, ch - 14], [cw - 14, ch - 14]].forEach(([qx, qy]) => {
+            ctx.fillRect(qx - 4, qy - 4, 8, 8);
+          });
+        } else if (shapeStyle === "marquee") {
+          ctx.lineWidth = isPlain ? 5 : 7;
+          strokeRoundedRect(ctx, 8, 8, cw - 16, ch - 16, 28);
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = 0.55;
+          strokeRoundedRect(ctx, 16, 16, cw - 32, ch - 32, 22);
+          ctx.globalAlpha = 1;
+        } else if (shapeStyle === "bracketed") {
+          ctx.lineWidth = 4;
+          ctx.strokeRect(10, 10, cw - 20, ch - 20);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = isPlain ? "rgba(148, 163, 184, 0.55)" : borderColor;
+          [[18, 18], [cw - 18, 18], [18, ch - 18], [cw - 18, ch - 18]].forEach(([rx, ry]) => {
+            ctx.beginPath();
+            ctx.arc(rx, ry, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          if (isLit) ctx.shadowBlur = 14;
+        } else {
+          ctx.lineWidth = isPlain ? 4 : 8;
+          ctx.strokeRect(6, 6, cw - 12, ch - 12);
+        }
+
+        ctx.fillStyle = textColor;
+        drawTextLine(drawLabel, cw / 2, ch / 2 + 2);
+        ctx.shadowBlur = 0;
+        ctx.shadowColor = "transparent";
+      }
+
       const tex = new THREE.CanvasTexture(c);
       tex.encoding = THREE.sRGBEncoding;
+      textureCache.set(cacheKey, tex);
       return tex;
     }
 
@@ -2331,6 +2587,7 @@
     let vanBeacons = []; // { mesh, phase }
     let signalHeads = []; // { pr, mat }
     let flickeringStreetlights = []; // { bulbMat, glowMat, baseGlowOpacity, lightEntry, baseIntensity, seed }
+    let flickeringSigns = []; // { mat, haloMat, baseHaloOpacity, seed }
     let fountainAnims = []; // { x, y, r, waterDisc, ripples, droplets, streams }
     let glassCaseSpecs = []; // { id, x, y, w, h, lotId, isElec }
     let minimapCache = { bp: null, canvas: null, scale: 1 };
@@ -2630,6 +2887,7 @@
       vanBeacons = [];
       signalHeads = [];
       flickeringStreetlights = [];
+      flickeringSigns = [];
       fountainAnims = [];
       glassCaseSpecs = [];
       minimapCache = { bp: null, canvas: null, scale: 1 };
@@ -3279,7 +3537,7 @@
           const poleMat = getSimpleMat("gatePole", 0x334155, { metalness: 0.5, roughness: 0.45 });
           addBox(worldGroup, z.x + 2, 0, z.y + 4, 6, 86, 6, poleMat);
           addBox(worldGroup, z.x + z.w - 8, 0, z.y + 4, 6, 86, 6, poleMat);
-          const signTex = trackDisposable(makeSignTexture("EXIT TO HEIST", "#f5b942", "#1c1917"));
+          const signTex = makeSignTexture("EXIT TO HEIST", "#f5b942", "#1c1917");
           const signMat = trackDisposable(new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide }));
           const signMesh = new THREE.Mesh(unitPlaneGeo, signMat);
           signMesh.position.set(z.x + z.w / 2, 74, z.y + 7);
@@ -3457,6 +3715,99 @@
       const trimMat = getSimpleMat("roofTrim", 0x334155, { roughness: 0.6, metalness: 0.25 });
       const lightStripMat = getBasicMat("ceilLight", 0xfff3d6);
 
+      // Cached procedural textures for Pass 2 awnings & rooftop HVAC units
+      const awningStripeTex = makeCanvasTex("awning_stripe_tex", 64, (ctx, s) => {
+        for (let x = 0; x < s; x += 8) {
+          ctx.fillStyle = (Math.floor(x / 8) % 2 === 0) ? "#e5e7eb" : "#94a3b8";
+          ctx.fillRect(x, 0, 8, s);
+          ctx.fillStyle = "rgba(15, 23, 42, 0.18)";
+          ctx.fillRect(x, 0, 1, s);
+        }
+        const shade = ctx.createLinearGradient(0, 0, 0, s);
+        shade.addColorStop(0, "rgba(0, 0, 0, 0.22)");
+        shade.addColorStop(1, "rgba(255, 255, 255, 0.05)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, s, s);
+      });
+      const acLouverTex = makeCanvasTex("ac_louver_tex", 64, (ctx, s) => {
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(0, 0, s, s);
+        for (let y = 8; y < s - 8; y += 6) {
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(6, y, s - 12, 3);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(6, y + 3, s - 12, 1.5);
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(6, y + 4.5, s - 12, 1.5);
+        }
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, s - 4, s - 4);
+      });
+      const acFanTopTex = makeCanvasTex("ac_fan_top_tex", 64, (ctx, s) => {
+        const cx = s / 2;
+        const cy = s / 2;
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, s - 4, s - 4);
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(cx, cy, s * 0.40, 0, Math.PI * 2);
+        ctx.fill();
+        // 4 angled fan blades
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = "#334155";
+        for (let b = 0; b < 4; b++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(10, -14, 21, -8);
+          ctx.quadraticCurveTo(16, 4, 4, 4);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+        // Concentric wire grill rings & hub
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 1.5;
+        [0.14, 0.25, 0.36].forEach((rf) => {
+          ctx.beginPath();
+          ctx.arc(cx, cy, s * rf, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+        ctx.fillStyle = "#475569";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      const corniceMat = getSimpleMat("cornice", 0x1e2532, { roughness: 0.85 });
+      const copingMat = getSimpleMat("roofCoping", 0x262f3e, { roughness: 0.85, metalness: 0.2 });
+      const mutedTrimMat = getSimpleMat("roofTrimMuted", 0x3b4658, { roughness: 0.78, metalness: 0.2 });
+      const hvacBodyMat = getSimpleMat("hvacBody", 0x64748b, { map: acLouverTex, roughness: 0.65, metalness: 0.35 });
+      const hvacTopMat = getSimpleMat("hvacTop", 0xffffff, { map: acFanTopTex, roughness: 0.6, metalness: 0.3 });
+      const ductMat = getSimpleMat("roofDuct", 0x64748b, { roughness: 0.45, metalness: 0.55 });
+      const ventDarkMat = getSimpleMat("roofVentDark", 0x1e2532, { roughness: 0.7, metalness: 0.4 });
+      const downspoutMat = getSimpleMat("downspout", 0x3b4454);
+      const porticoMat = getSimpleMat("bankPortico", 0x3b4352, { roughness: 0.78, metalness: 0.25 });
+      const canopyMat = getSimpleMat("techCanopy", 0x263142, { roughness: 0.4, metalness: 0.6 });
+      const signBackMat = getSimpleMat("winFrame", 0x1e293b, { roughness: 0.5, metalness: 0.5 });
+      const uplightCanMat = getSimpleMat("uplightCan", 0x18202c, { roughness: 0.45, metalness: 0.7 });
+      const uplightLensMat = getBasicMat("uplightLens", 0xffd28c);
+      const doorJambMetalMat = getSimpleMat("doorJambMetal", 0x3b4658, { map: brushedMetalDoorTex, metalness: 0.45, roughness: 0.5 });
+      const doorJambWoodMat = getSimpleMat("doorJambWood", 0x7c634f, { map: woodDoorPanelTex, roughness: 0.78 });
+      const doorCasingMetalMat = getSimpleMat("doorCasingMetal", 0x262f3e, { roughness: 0.55, metalness: 0.45 });
+      const doorCasingWoodMat = getSimpleMat("doorCasingWood", 0x5c4636, { roughness: 0.82 });
+      const awningPalette = {
+        corner_store: [0x7f2634, 0x1f523a, 0x784c1e, 0x223a63],
+        jewelry: [0x5c2751, 0x223a63, 0x334155],
+        pawn_shop: [0x784c1e, 0x7f2634, 0x1f523a, 0x334155]
+      };
+      const awningEligibleTypes = new Set(["corner_store", "jewelry", "pawn_shop", "electronics", "atm_plaza", "bank"]);
+
       function isDoorLocked(d) {
         for (let i = 0; i < (bp.lockedDoors || []).length; i++) {
           const ld = bp.lockedDoors[i];
@@ -3471,6 +3822,24 @@
         if (!buildingRects.length) continue;
         const wallH = getLotWallHeight(lot);
         const palette = getLotAccent(lot);
+        const lotSeed = hashLotSeed(lot);
+        const tier = getLotTier(lot);
+        const isHideoutBldg = lot.type === "hideout_rv" || lot.type === "hideout_shed" || lot.type === "hideout_tent";
+        const unlockedDoors = (lot.doors || []).filter((d) => !isDoorLocked(d));
+        const accentHex = new THREE.Color(palette.accent).getHex();
+        const bandEmInt = tier <= 2 ? WORLD_POLISH.roofBandEmissiveLowTier : WORLD_POLISH.roofBandEmissiveHighTier;
+        const accentRoofMat = getSimpleMat(`accent_${lot.type}_t${tier}`, accentHex, {
+          roughness: 0.5,
+          metalness: 0.25,
+          emissive: accentHex,
+          emissiveIntensity: bandEmInt
+        });
+        let bandVariant = "A";
+        if (isHideoutBldg) bandVariant = "D";
+        else if (lot.type === "bank") bandVariant = (lotSeed % 2 === 0) ? "C" : "B";
+        else if (lot.type === "electronics" || lot.type === "jewelry") bandVariant = ["A", "B", "C"][lotSeed % 3];
+        else if (lot.type === "atm_plaza") bandVariant = ["A", "B", "C", "D"][lotSeed % 4];
+        else bandVariant = ["B", "D", "C", "D", "A"][lotSeed % 5];
 
         for (const br of buildingRects) {
           // Roof slab / ceiling
@@ -3519,28 +3888,155 @@
                 });
               }
             }
-            // Roof cornice overhang beneath accent parapet
-            const corniceMat = getSimpleMat("cornice", 0x1e2532);
+            // Roof cornice overhang beneath parapet (W/E trimmed to prevent corner overlap)
             addBox(worldGroup, br.x - 4, wallH - 3.5, br.y - 4, br.w + 8, 2.5, 4.5, corniceMat);
             addBox(worldGroup, br.x - 4, wallH - 3.5, br.y + br.h - 0.5, br.w + 8, 2.5, 4.5, corniceMat);
-            addBox(worldGroup, br.x - 4, wallH - 3.5, br.y - 4, 4.5, 2.5, br.h + 8, corniceMat);
-            addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.5, br.y - 4, 4.5, 2.5, br.h + 8, corniceMat);
-            // Accent parapet strip around roof edge
-            const accentRoofMat = getSimpleMat(`accent_${lot.type}`, new THREE.Color(palette.accent).getHex(), {
-              roughness: 0.5,
-              metalness: 0.25,
-              emissive: new THREE.Color(palette.accent).getHex(),
-              emissiveIntensity: 0.24
-            });
-            addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, br.w + 6, 3.5, 4, accentRoofMat);
-            addBox(worldGroup, br.x - 3, wallH - 1, br.y + br.h - 1, br.w + 6, 3.5, 4, accentRoofMat);
-            addBox(worldGroup, br.x - 3, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
-            addBox(worldGroup, br.x + br.w - 1, wallH - 1, br.y - 3, 4, 3.5, br.h + 6, accentRoofMat);
-            // Roof AC box, secondary vent & corner downspout for silhouette interest
+            addBox(worldGroup, br.x - 4, wallH - 3.5, br.y + 0.5, 4.5, 2.5, Math.max(0, br.h - 1), corniceMat);
+            addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.5, br.y + 0.5, 4.5, 2.5, Math.max(0, br.h - 1), corniceMat);
+
+            // Helper to draw all 4 parapet sides with clean butt joints (zero overlapping corners)
+            const addParapetRing = (y0, h, proud, thick, matN, matS, matW, matE, preferWE = false) => {
+              if (preferWE) {
+                addBox(worldGroup, br.x - proud, y0, br.y - proud, thick, h, br.h + proud * 2, matW);
+                addBox(worldGroup, br.x + br.w + proud - thick, y0, br.y - proud, thick, h, br.h + proud * 2, matE);
+                addBox(worldGroup, br.x - proud + thick, y0, br.y - proud, Math.max(0, br.w + proud * 2 - thick * 2), h, thick, matN);
+                addBox(worldGroup, br.x - proud + thick, y0, br.y + br.h + proud - thick, Math.max(0, br.w + proud * 2 - thick * 2), h, thick, matS);
+              } else {
+                addBox(worldGroup, br.x - proud, y0, br.y - proud, br.w + proud * 2, h, thick, matN);
+                addBox(worldGroup, br.x - proud, y0, br.y + br.h + proud - thick, br.w + proud * 2, h, thick, matS);
+                addBox(worldGroup, br.x - proud, y0, br.y - proud + thick, thick, h, Math.max(0, br.h + proud * 2 - thick * 2), matW);
+                addBox(worldGroup, br.x + br.w + proud - thick, y0, br.y - proud + thick, thick, h, Math.max(0, br.h + proud * 2 - thick * 2), matE);
+              }
+            };
+
+            if (bandVariant === "A") {
+              // Variant A: Full accent band (muted emissive on Tier 1/2)
+              addParapetRing(wallH - 1, 3.5, 3, 4, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+            } else if (bandVariant === "B") {
+              // Variant B: Segmented / front-only accent band on door-facing facades
+              const matchDoorSides = (doorsList) => {
+                const sides = { N: false, S: false, W: false, E: false };
+                for (const dd of doorsList) {
+                  if (dd.side === "N" && Math.abs(dd.y - br.y) < 1.5 && dd.x >= br.x - 1 && dd.x <= br.x + br.w + 1) sides.N = true;
+                  if (dd.side === "S" && Math.abs(dd.y - (br.y + br.h)) < 1.5 && dd.x >= br.x - 1 && dd.x <= br.x + br.w + 1) sides.S = true;
+                  if (dd.side === "W" && Math.abs(dd.x - br.x) < 1.5 && dd.y >= br.y - 1 && dd.y <= br.y + br.h + 1) sides.W = true;
+                  if (dd.side === "E" && Math.abs(dd.x - (br.x + br.w)) < 1.5 && dd.y >= br.y - 1 && dd.y <= br.y + br.h + 1) sides.E = true;
+                }
+                return sides;
+              };
+              let frontSides = matchDoorSides(unlockedDoors);
+              if (!frontSides.N && !frontSides.S && !frontSides.W && !frontSides.E) {
+                frontSides = matchDoorSides(lot.doors || []);
+              }
+              if (!frontSides.N && !frontSides.S && !frontSides.W && !frontSides.E) {
+                frontSides.S = true;
+              }
+              const preferWE = (frontSides.W || frontSides.E) && !frontSides.N && !frontSides.S;
+              addParapetRing(
+                wallH - 1, 3.5, 3, 4,
+                frontSides.N ? accentRoofMat : copingMat,
+                frontSides.S ? accentRoofMat : copingMat,
+                frontSides.W ? accentRoofMat : copingMat,
+                frontSides.E ? accentRoofMat : copingMat,
+                preferWE
+              );
+            } else if (bandVariant === "C") {
+              // Variant C: Double / stepped fascia trim with recessed accent beneath tall dark coping parapet
+              addParapetRing(wallH - 1.0, 1.8, 2.6, 3.2, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+              addParapetRing(wallH + 0.8, 4.4, 3.6, 4.4, copingMat, copingMat, copingMat, copingMat);
+              if (tier === 3 || (lotSeed & 1) === 1) {
+                addParapetRing(wallH + 5.2, 1.2, 3.0, 3.6, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+              }
+            } else {
+              // Variant D: Plain / unlit weathered dark coping parapet + slim upper lip
+              addParapetRing(wallH - 1.0, 4.6, 3.4, 4.2, copingMat, copingMat, copingMat, copingMat);
+              addParapetRing(wallH + 3.6, 1.4, 4.0, 4.6, mutedTrimMat, mutedTrimMat, mutedTrimMat, mutedTrimMat);
+            }
+
+            // Rooftop mechanical cluster: louvered HVAC units with fan grills, ducts, vents, hatch & downspout
             if (lot.type !== "hideout_rv" && lot.type !== "hideout_shed") {
-              addBox(worldGroup, br.x + 28, wallH + 8, br.y + 28, 42, 16, 32, trimMat);
-              addBox(worldGroup, br.x + br.w - 58, wallH + 8, br.y + br.h - 48, 22, 10, 22, trimMat);
-              queueStaticInstance("cyl", getSimpleMat("downspout", 0x3b4454), br.x - 1.5, wallH / 2, br.y + 6, 1.5, wallH, 1.5);
+              const roofY = wallH + 8;
+              const rSeed = (lotSeed ^ Math.imul(Math.round(br.x), 374761393) ^ Math.imul(Math.round(br.y), 668265263)) >>> 0;
+              const clampX = (val, w) => Math.max(br.x + 18, Math.min(br.x + br.w - w - 18, val));
+              const clampZ = (val, d) => Math.max(br.y + 18, Math.min(br.y + br.h - d - 18, val));
+
+              const placeHvacUnit = (ux, uz, uw, uh, ud) => {
+                if (uw <= 16 || ud <= 16) return;
+                addBox(worldGroup, ux - 1.5, roofY, uz - 1.5, uw + 3, 2.4, ud + 3, ventDarkMat);
+                addBox(worldGroup, ux, roofY + 2.4, uz, uw, uh, ud, hvacBodyMat);
+                addBox(worldGroup, ux - 0.6, roofY + 2.4 + uh, uz - 0.6, uw + 1.2, 1.2, ud + 1.2, ventDarkMat);
+                const fanSz = Math.min(uw, ud) * 0.74;
+                queueStaticInstance("plane", hvacTopMat, ux + uw / 2, roofY + 3.72 + uh, uz + ud / 2, fanSz, fanSz, 1, -Math.PI / 2, 0, 0);
+              };
+
+              const pW = Math.min(br.w > 260 ? 54 : 42, Math.max(24, br.w - 40));
+              const pH = br.w > 260 ? 20 : 16;
+              const pD = Math.min(br.h > 240 ? 38 : 30, Math.max(20, br.h - 40));
+              const quad = rSeed % 4;
+              const px = clampX((quad === 0 || quad === 2) ? br.x + 26 : br.x + br.w - pW - 26, pW);
+              const pz = clampZ((quad === 0 || quad === 1) ? br.y + 26 : br.y + br.h - pD - 26, pD);
+              placeHvacUnit(px, pz, pW, pH, pD);
+
+              // Sheet-metal duct run & curb elbow extending inward from primary HVAC
+              const ductLen = 24 + (rSeed % 15);
+              if (br.w >= 150 && br.h >= 120) {
+                if ((rSeed & 2) === 0) {
+                  const dirX = (px + pW / 2 < br.x + br.w / 2) ? 1 : -1;
+                  const dx0 = dirX > 0 ? px + pW : px - ductLen;
+                  const dz0 = pz + pD * 0.5 - 5;
+                  if (dx0 >= br.x + 14 && dx0 + ductLen <= br.x + br.w - 14) {
+                    addBox(worldGroup, dx0, roofY + 2.5, dz0, ductLen, 9, 10, ductMat);
+                    const elbowX = dirX > 0 ? dx0 + ductLen - 2 : dx0 - 10;
+                    addBox(worldGroup, elbowX, roofY, dz0 - 1, 12, 12, 12, ventDarkMat);
+                  }
+                } else {
+                  const dirZ = (pz + pD / 2 < br.y + br.h / 2) ? 1 : -1;
+                  const dx0 = px + pW * 0.5 - 5;
+                  const dz0 = dirZ > 0 ? pz + pD : pz - ductLen;
+                  if (dz0 >= br.y + 14 && dz0 + ductLen <= br.y + br.h - 14) {
+                    addBox(worldGroup, dx0, roofY + 2.5, dz0, 10, 9, ductLen, ductMat);
+                    const elbowZ = dirZ > 0 ? dz0 + ductLen - 2 : dz0 - 10;
+                    addBox(worldGroup, dx0 - 1, roofY, elbowZ, 12, 12, 12, ventDarkMat);
+                  }
+                }
+              }
+
+              // Twin HVAC unit on larger roofs
+              if (br.w >= 320 || br.h >= 320) {
+                const tW = 38, tH = 15, tD = 28;
+                const tx = br.w >= 320
+                  ? clampX((quad === 0 || quad === 2) ? px + pW + 22 : px - tW - 22, tW)
+                  : clampX(px + 4, tW);
+                const tz = br.w >= 320
+                  ? clampZ(pz + 4, tD)
+                  : clampZ((quad === 0 || quad === 1) ? pz + pD + 22 : pz - tD - 22, tD);
+                if (Math.hypot(tx - px, tz - pz) > 40) {
+                  placeHvacUnit(tx, tz, tW, tH, tD);
+                }
+              }
+
+              // Cylindrical mushroom exhaust vents (1-2) near opposite corner
+              const ventCount = (br.w >= 200 || br.h >= 200) ? 2 : 1;
+              const oppX = (quad === 0 || quad === 2) ? br.x + br.w - 38 : br.x + 38;
+              const oppZ = (quad === 0 || quad === 1) ? br.y + br.h - 38 : br.y + 38;
+              for (let vi = 0; vi < ventCount; vi++) {
+                const vx = Math.max(br.x + 22, Math.min(br.x + br.w - 22, oppX + (vi === 0 ? 0 : ((quad === 0 || quad === 2) ? -28 : 28))));
+                const vz = Math.max(br.y + 22, Math.min(br.y + br.h - 22, oppZ + (vi === 0 ? 0 : ((quad === 0 || quad === 1) ? -14 : 14))));
+                queueStaticInstance("cyl", ductMat, vx, roofY + 5, vz, 3.5, 10, 3.5);
+                queueStaticInstance("cyl", ventDarkMat, vx, roofY + 10.5, vz, 6.5, 3, 6.5);
+              }
+
+              // Roof access hatch on medium/large roofs in a free quadrant
+              if (br.w >= 190 && br.h >= 170) {
+                const hx = clampX((quad === 0 || quad === 2) ? br.x + br.w - 58 : br.x + 34, 24);
+                const hz = clampZ((quad === 0 || quad === 1) ? br.y + 30 : br.y + br.h - 50, 20);
+                if (Math.hypot(hx - px, hz - pz) > 48) {
+                  addBox(worldGroup, hx, roofY, hz, 24, 7.5, 20, trimMat);
+                  addBox(worldGroup, hx - 1.2, roofY + 7.5, hz - 1.2, 26.4, 2.0, 22.4, ventDarkMat);
+                }
+              }
+
+              queueStaticInstance("cyl", downspoutMat, br.x - 1.5, wallH / 2, br.y + 6, 1.5, wallH, 1.5);
             }
           }
         }
@@ -3550,11 +4046,106 @@
         const topBound = wallH - 1;
         const availH = topBound - doorH;
 
-        // Storefront signs centered between top of doorframe and roof parapet, on unlocked entrances only
+        // Storefront signs (neon-lit vs. plain painted/metal) & awnings/canopies on unlocked entrances
         if (lot.label && lot.doors && lot.doors.length && lot.type !== "hideout_tent" && availH >= 12) {
           const signH = Math.min(24, availH - 4);
-          const sy = (doorH + topBound) / 2;
-          const unlockedDoors = lot.doors.filter((d) => !isDoorLocked(d));
+          let sy = (doorH + topBound) / 2;
+          if (availH >= 28) {
+            const yShift = (((lotSeed >>> 4) % 3) - 1) * 2.0;
+            sy = Math.max(doorH + 2.0 + signH / 2, Math.min(topBound - 1.5 - signH / 2, sy + yShift));
+          }
+          const signMode =
+            lot.type === "bank" ? ((lotSeed % 3 === 0) ? "plain" : "uplight")
+            : lot.type === "jewelry" ? ["uplight", "neon", "uplight", "plain"][lotSeed % 4]
+            : lot.type === "electronics" ? ["neon", "neon", "flicker", "uplight"][lotSeed % 4]
+            : lot.type === "atm_plaza" ? ["neon", "flicker", "uplight", "plain"][lotSeed % 4]
+            : lot.type === "pawn_shop" ? ["flicker", "plain", "neon", "flicker"][lotSeed % 4]
+            : lot.type === "corner_store" ? ["plain", "flicker", "uplight", "neon", "flicker"][lotSeed % 5]
+            : ["neon", "plain", "flicker", "uplight"][lotSeed % 4];
+          const isNeonOrFlicker = signMode === "neon" || signMode === "flicker";
+          const isUplight = signMode === "uplight";
+          const signArchetype =
+            lot.type === "bank" ? ((lotSeed % 2 === 0) ? "roofline" : "pediment")
+            : lot.type === "jewelry" ? ["pediment", "vertical", "fascia", "roofline"][lotSeed % 4]
+            : lot.type === "electronics" ? ["roofline", "fascia", "blade", "pediment"][lotSeed % 4]
+            : lot.type === "atm_plaza" ? ["blade", "fascia", "roofline", "pediment"][lotSeed % 4]
+            : lot.type === "pawn_shop" ? ["vertical", "blade", "fascia", "pediment"][lotSeed % 4]
+            : lot.type === "corner_store" ? ["fascia", "blade", "vertical", "pediment"][lotSeed % 4]
+            : "fascia";
+          const signFont =
+            lot.type === "electronics" ? "tech"
+            : (lot.type === "bank" || lot.type === "jewelry") ? "serif"
+            : lot.type === "pawn_shop" ? "vintage"
+            : "condensed";
+          const signShape =
+            lot.type === "bank" ? "plaque"
+            : lot.type === "jewelry" ? ((lotSeed % 2 === 0) ? "plaque" : "marquee")
+            : lot.type === "electronics" ? ((lotSeed % 2 === 0) ? "marquee" : "rect")
+            : lot.type === "atm_plaza" ? ((lotSeed % 3 === 0) ? "marquee" : "rect")
+            : lot.type === "pawn_shop" ? (signMode === "plain" ? "bracketed" : ((lotSeed % 2 === 0) ? "marquee" : "rect"))
+            : (signMode === "plain" ? "bracketed" : ["rect", "marquee", "bracketed"][lotSeed % 3]);
+          const signBottom = sy - signH / 2;
+          const awningTopY = Math.min(73.2, signBottom - 0.8);
+          const hasAwning =
+            WORLD_POLISH.awningEnabled &&
+            !isHideoutBldg &&
+            awningEligibleTypes.has(lot.type) &&
+            (lot.type === "bank" || ((lot.type === "corner_store" || lot.type === "pawn_shop") ? (lotSeed % 5) !== 4 : true));
+
+          const addUplightFixtures = (side, centerCoord, wallPlane, w, h, botY, isRoof = false) => {
+            const railW = w * 0.86;
+            const railY = isRoof ? (botY - 1.4) : Math.max(doorH + 0.3, botY - 1.4);
+            const canCount = w >= 100 ? 3 : 2;
+            const washMat = trackDisposable(new THREE.MeshBasicMaterial({
+              map: radialGlowTex,
+              color: 0xffcf87,
+              transparent: true,
+              opacity: 0.11,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+              side: THREE.DoubleSide
+            }));
+            const wash = new THREE.Mesh(unitPlaneGeo, washMat);
+            wash.scale.set(w * 0.92, h * 0.62, 1);
+
+            if (side === "N") {
+              addBox(worldGroup, centerCoord - railW / 2, railY, wallPlane - 3.8, railW, 1.0, 3.8, signBackMat);
+              for (let ci = 0; ci < canCount; ci++) {
+                const cx = centerCoord - railW * 0.38 + (canCount > 1 ? (railW * 0.76 * ci) / (canCount - 1) : railW * 0.38);
+                addBox(worldGroup, cx - 1.7, railY + 0.5, wallPlane - 6.0, 3.4, 2.4, 2.8, uplightCanMat);
+                addBox(worldGroup, cx - 1.1, railY + 2.9, wallPlane - 5.5, 2.2, 0.5, 1.8, uplightLensMat);
+              }
+              wash.position.set(centerCoord, botY + h * 0.30, wallPlane - 2.28);
+              wash.rotation.y = Math.PI;
+            } else if (side === "S") {
+              addBox(worldGroup, centerCoord - railW / 2, railY, wallPlane, railW, 1.0, 3.8, signBackMat);
+              for (let ci = 0; ci < canCount; ci++) {
+                const cx = centerCoord - railW * 0.38 + (canCount > 1 ? (railW * 0.76 * ci) / (canCount - 1) : railW * 0.38);
+                addBox(worldGroup, cx - 1.7, railY + 0.5, wallPlane + 3.2, 3.4, 2.4, 2.8, uplightCanMat);
+                addBox(worldGroup, cx - 1.1, railY + 2.9, wallPlane + 3.7, 2.2, 0.5, 1.8, uplightLensMat);
+              }
+              wash.position.set(centerCoord, botY + h * 0.30, wallPlane + 2.28);
+            } else if (side === "W") {
+              addBox(worldGroup, wallPlane - 3.8, railY, centerCoord - railW / 2, 3.8, 1.0, railW, signBackMat);
+              for (let ci = 0; ci < canCount; ci++) {
+                const cz = centerCoord - railW * 0.38 + (canCount > 1 ? (railW * 0.76 * ci) / (canCount - 1) : railW * 0.38);
+                addBox(worldGroup, wallPlane - 6.0, railY + 0.5, cz - 1.7, 2.8, 2.4, 3.4, uplightCanMat);
+                addBox(worldGroup, wallPlane - 5.5, railY + 2.9, cz - 1.1, 1.8, 0.5, 2.2, uplightLensMat);
+              }
+              wash.position.set(wallPlane - 2.28, botY + h * 0.30, centerCoord);
+              wash.rotation.y = -Math.PI / 2;
+            } else {
+              addBox(worldGroup, wallPlane, railY, centerCoord - railW / 2, 3.8, 1.0, railW, signBackMat);
+              for (let ci = 0; ci < canCount; ci++) {
+                const cz = centerCoord - railW * 0.38 + (canCount > 1 ? (railW * 0.76 * ci) / (canCount - 1) : railW * 0.38);
+                addBox(worldGroup, wallPlane + 3.2, railY + 0.5, cz - 1.7, 2.8, 2.4, 3.4, uplightCanMat);
+                addBox(worldGroup, wallPlane + 3.7, railY + 2.9, cz - 1.1, 1.8, 0.5, 2.2, uplightLensMat);
+              }
+              wash.position.set(wallPlane + 2.28, botY + h * 0.30, centerCoord);
+              wash.rotation.y = Math.PI / 2;
+            }
+            worldGroup.add(wash);
+          };
 
           for (const r of buildingRects) {
             const wingDoors = unlockedDoors.filter((d) =>
@@ -3570,47 +4161,439 @@
             for (const d of signDoors) {
               const faceSpan = d.side === "N" || d.side === "S" ? r.w : r.h;
               const signW = Math.min(faceSpan - 16, Math.max(signH * 5.2, 92), 132);
-              const tex = trackDisposable(makeSignTexture(lot.label, palette.accent, palette.signBg, signW / signH));
-              const smat = trackDisposable(new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
-              const sign = new THREE.Mesh(unitPlaneGeo, smat);
-              const haloMat = trackDisposable(new THREE.MeshBasicMaterial({
-                map: radialGlowTex,
-                color: new THREE.Color(palette.accent).getHex(),
-                transparent: true,
-                opacity: NIGHT_THEME.haloSignOpacity,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                side: THREE.DoubleSide
-              }));
-              const signHalo = new THREE.Mesh(unitPlaneGeo, haloMat);
-              const halfW = signW / 2 + 4;
-              if (d.side === "N") {
-                const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
-                sign.position.set(cx, sy, d.y - 1.5);
-                sign.rotation.y = Math.PI;
-                signHalo.position.set(cx, sy, d.y - 1.15);
-                signHalo.rotation.y = Math.PI;
-              } else if (d.side === "S") {
-                const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
-                sign.position.set(cx, sy, d.y + 1.5);
-                signHalo.position.set(cx, sy, d.y + 1.15);
-              } else if (d.side === "W") {
-                const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
-                sign.position.set(d.x - 1.5, sy, cz);
-                sign.rotation.y = -Math.PI / 2;
-                signHalo.position.set(d.x - 1.15, sy, cz);
-                signHalo.rotation.y = -Math.PI / 2;
+              const effArch = (signArchetype === "roofline" && faceSpan < 140) ? "pediment" : signArchetype;
+
+              if (effArch === "roofline") {
+                const rsW = Math.min(faceSpan - 28, 168);
+                const rsH = 24;
+                const rsY = wallH + 6.5 + rsH / 2;
+                const rHalf = rsW / 2 + 10;
+                const rTex = makeSignTexture(lot.label, palette.accent, palette.signBg, rsW / rsH, signMode, signFont, signShape, "roofline");
+                const rMat = trackDisposable(
+                  isNeonOrFlicker
+                    ? new THREE.MeshBasicMaterial({ map: rTex, side: THREE.DoubleSide })
+                    : new THREE.MeshLambertMaterial({ map: rTex, side: THREE.DoubleSide })
+                );
+                const rSign = new THREE.Mesh(unitPlaneGeo, rMat);
+                rSign.scale.set(rsW, rsH, 1);
+                let rHalo = null;
+                let rHaloMat = null;
+                if (isNeonOrFlicker) {
+                  rHaloMat = trackDisposable(new THREE.MeshBasicMaterial({
+                    map: radialGlowTex,
+                    color: accentHex,
+                    transparent: true,
+                    opacity: NIGHT_THEME.haloSignOpacity,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                  }));
+                  rHalo = new THREE.Mesh(unitPlaneGeo, rHaloMat);
+                  rHalo.scale.set(rsW * 1.16, rsH * 1.7, 1);
+                }
+                if (signMode === "flicker") {
+                  flickeringSigns.push({
+                    mat: rMat,
+                    haloMat: rHaloMat,
+                    baseHaloOpacity: NIGHT_THEME.haloSignOpacity,
+                    seed: (lotSeed % 997) * 0.13 + (d.x + d.y) * 0.01
+                  });
+                }
+                const strutCount = rsW >= 130 ? 4 : 3;
+                if (d.side === "N") {
+                  const rcx = Math.max(r.x + rHalf, Math.min(r.x + r.w - rHalf, d.x));
+                  addBox(worldGroup, rcx - rsW / 2 - 1.2, rsY - rsH / 2 - 1.0, d.y - 2.0, rsW + 2.4, rsH + 2.0, 2.0, signBackMat);
+                  for (let si = 0; si < strutCount; si++) {
+                    const sx = rcx - rsW * 0.38 + (rsW * 0.76 * si) / (strutCount - 1);
+                    addBox(worldGroup, sx - 0.9, wallH + 4, d.y + 0.5, 1.8, 10, 1.8, signBackMat);
+                  }
+                  rSign.position.set(rcx, rsY, d.y - 2.22);
+                  rSign.rotation.y = Math.PI;
+                  if (rHalo) { rHalo.position.set(rcx, rsY, d.y - 2.08); rHalo.rotation.y = Math.PI; }
+                  if (isUplight) addUplightFixtures("N", rcx, d.y, rsW, rsH, rsY - rsH / 2, true);
+                } else if (d.side === "S") {
+                  const rcx = Math.max(r.x + rHalf, Math.min(r.x + r.w - rHalf, d.x));
+                  addBox(worldGroup, rcx - rsW / 2 - 1.2, rsY - rsH / 2 - 1.0, d.y, rsW + 2.4, rsH + 2.0, 2.0, signBackMat);
+                  for (let si = 0; si < strutCount; si++) {
+                    const sx = rcx - rsW * 0.38 + (rsW * 0.76 * si) / (strutCount - 1);
+                    addBox(worldGroup, sx - 0.9, wallH + 4, d.y - 2.3, 1.8, 10, 1.8, signBackMat);
+                  }
+                  rSign.position.set(rcx, rsY, d.y + 2.22);
+                  if (rHalo) rHalo.position.set(rcx, rsY, d.y + 2.08);
+                  if (isUplight) addUplightFixtures("S", rcx, d.y, rsW, rsH, rsY - rsH / 2, true);
+                } else if (d.side === "W") {
+                  const rcz = Math.max(r.y + rHalf, Math.min(r.y + r.h - rHalf, d.y));
+                  addBox(worldGroup, d.x - 2.0, rsY - rsH / 2 - 1.0, rcz - rsW / 2 - 1.2, 2.0, rsH + 2.0, rsW + 2.4, signBackMat);
+                  for (let si = 0; si < strutCount; si++) {
+                    const sz = rcz - rsW * 0.38 + (rsW * 0.76 * si) / (strutCount - 1);
+                    addBox(worldGroup, d.x + 0.5, wallH + 4, sz - 0.9, 1.8, 10, 1.8, signBackMat);
+                  }
+                  rSign.position.set(d.x - 2.22, rsY, rcz);
+                  rSign.rotation.y = -Math.PI / 2;
+                  if (rHalo) { rHalo.position.set(d.x - 2.08, rsY, rcz); rHalo.rotation.y = -Math.PI / 2; }
+                  if (isUplight) addUplightFixtures("W", rcz, d.x, rsW, rsH, rsY - rsH / 2, true);
+                } else {
+                  const rcz = Math.max(r.y + rHalf, Math.min(r.y + r.h - rHalf, d.y));
+                  addBox(worldGroup, d.x, rsY - rsH / 2 - 1.0, rcz - rsW / 2 - 1.2, 2.0, rsH + 2.0, rsW + 2.4, signBackMat);
+                  for (let si = 0; si < strutCount; si++) {
+                    const sz = rcz - rsW * 0.38 + (rsW * 0.76 * si) / (strutCount - 1);
+                    addBox(worldGroup, d.x - 2.3, wallH + 4, sz - 0.9, 1.8, 10, 1.8, signBackMat);
+                  }
+                  rSign.position.set(d.x + 2.22, rsY, rcz);
+                  rSign.rotation.y = Math.PI / 2;
+                  if (rHalo) { rHalo.position.set(d.x + 2.08, rsY, rcz); rHalo.rotation.y = Math.PI / 2; }
+                  if (isUplight) addUplightFixtures("E", rcz, d.x, rsW, rsH, rsY - rsH / 2, true);
+                }
+                if (rHalo) worldGroup.add(rHalo);
+                worldGroup.add(rSign);
               } else {
-                const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
-                sign.position.set(d.x + 1.5, sy, cz);
-                sign.rotation.y = Math.PI / 2;
-                signHalo.position.set(d.x + 1.15, sy, cz);
-                signHalo.rotation.y = Math.PI / 2;
+                const usePediment = effArch === "pediment";
+                const dispH = usePediment ? Math.min(26, availH - 2) : signH;
+                const tex = makeSignTexture(lot.label, palette.accent, palette.signBg, signW / dispH, signMode, signFont, signShape, usePediment ? "pediment" : "fascia");
+                const smat = trackDisposable(
+                  isNeonOrFlicker
+                    ? new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, alphaTest: usePediment ? 0.45 : 0 })
+                    : new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide, alphaTest: usePediment ? 0.45 : 0 })
+                );
+                const sign = new THREE.Mesh(unitPlaneGeo, smat);
+                let signHalo = null;
+                let haloMat = null;
+                if (isNeonOrFlicker) {
+                  haloMat = trackDisposable(new THREE.MeshBasicMaterial({
+                    map: radialGlowTex,
+                    color: accentHex,
+                    transparent: true,
+                    opacity: NIGHT_THEME.haloSignOpacity,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                  }));
+                  signHalo = new THREE.Mesh(unitPlaneGeo, haloMat);
+                  signHalo.scale.set(signW * 1.18, dispH * 1.7, 1);
+                }
+                if (signMode === "flicker") {
+                  flickeringSigns.push({
+                    mat: smat,
+                    haloMat,
+                    baseHaloOpacity: NIGHT_THEME.haloSignOpacity,
+                    seed: (lotSeed % 997) * 0.13 + (d.x + d.y) * 0.01
+                  });
+                }
+                const halfW = signW / 2 + 4;
+                const capTopY = Math.min(topBound - 1.6, sy + dispH / 2 + 0.6);
+                const capBotY = Math.max(doorH + 0.6, sy - dispH / 2 - 2.2);
+                const hoodY = Math.min(topBound - 1.4, sy + dispH / 2 + 1.1);
+                const hoodW = signW * 0.72;
+                const backW = usePediment ? signW * 0.84 : (signW + 2.4);
+                const backH = usePediment ? dispH * 0.68 : (dispH + 2.0);
+                const backY = usePediment ? (sy - dispH * 0.14 - backH / 2) : (sy - dispH / 2 - 1.0);
+                const backD = usePediment ? 1.8 : 2.0;
+
+                if (d.side === "N") {
+                  const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
+                  addBox(worldGroup, cx - backW / 2, backY, d.y - backD, backW, backH, backD, signBackMat);
+                  if (!usePediment) {
+                    if (signShape === "plaque") {
+                      addBox(worldGroup, cx - signW / 2 - 2.2, capTopY, d.y - 2.5, signW + 4.4, 1.6, 2.5, mutedTrimMat);
+                      addBox(worldGroup, cx - signW / 2 - 2.2, capBotY, d.y - 2.5, signW + 4.4, 1.6, 2.5, mutedTrimMat);
+                    } else if (signShape === "marquee") {
+                      addBox(worldGroup, cx - signW / 2 - 2.4, sy - dispH / 2 - 1.3, d.y - 2.5, 2.0, dispH + 2.6, 2.5, mutedTrimMat);
+                      addBox(worldGroup, cx + signW / 2 + 0.4, sy - dispH / 2 - 1.3, d.y - 2.5, 2.0, dispH + 2.6, 2.5, mutedTrimMat);
+                    } else if (signShape === "bracketed") {
+                      addBox(worldGroup, cx - signW / 2 - 2.6, sy - dispH / 2 - 0.8, d.y - 2.4, 1.6, dispH + 1.6, 2.4, mutedTrimMat);
+                      addBox(worldGroup, cx + signW / 2 + 1.0, sy - dispH / 2 - 0.8, d.y - 2.4, 1.6, dispH + 1.6, 2.4, mutedTrimMat);
+                      addBox(worldGroup, cx - hoodW / 2, hoodY, d.y - 3.2, hoodW, 1.3, 3.2, mutedTrimMat);
+                    }
+                  }
+                  sign.position.set(cx, sy, d.y - 2.22);
+                  sign.rotation.y = Math.PI;
+                  if (signHalo) { signHalo.position.set(cx, sy, d.y - 2.08); signHalo.rotation.y = Math.PI; }
+                  if (isUplight) addUplightFixtures("N", cx, d.y, signW, dispH, sy - dispH / 2, false);
+                } else if (d.side === "S") {
+                  const cx = Math.max(r.x + halfW, Math.min(r.x + r.w - halfW, d.x));
+                  addBox(worldGroup, cx - backW / 2, backY, d.y, backW, backH, backD, signBackMat);
+                  if (!usePediment) {
+                    if (signShape === "plaque") {
+                      addBox(worldGroup, cx - signW / 2 - 2.2, capTopY, d.y, signW + 4.4, 1.6, 2.5, mutedTrimMat);
+                      addBox(worldGroup, cx - signW / 2 - 2.2, capBotY, d.y, signW + 4.4, 1.6, 2.5, mutedTrimMat);
+                    } else if (signShape === "marquee") {
+                      addBox(worldGroup, cx - signW / 2 - 2.4, sy - dispH / 2 - 1.3, d.y, 2.0, dispH + 2.6, 2.5, mutedTrimMat);
+                      addBox(worldGroup, cx + signW / 2 + 0.4, sy - dispH / 2 - 1.3, d.y, 2.0, dispH + 2.6, 2.5, mutedTrimMat);
+                    } else if (signShape === "bracketed") {
+                      addBox(worldGroup, cx - signW / 2 - 2.6, sy - dispH / 2 - 0.8, d.y, 1.6, dispH + 1.6, 2.4, mutedTrimMat);
+                      addBox(worldGroup, cx + signW / 2 + 1.0, sy - dispH / 2 - 0.8, d.y, 1.6, dispH + 1.6, 2.4, mutedTrimMat);
+                      addBox(worldGroup, cx - hoodW / 2, hoodY, d.y, hoodW, 1.3, 3.2, mutedTrimMat);
+                    }
+                  }
+                  sign.position.set(cx, sy, d.y + 2.22);
+                  if (signHalo) signHalo.position.set(cx, sy, d.y + 2.08);
+                  if (isUplight) addUplightFixtures("S", cx, d.y, signW, dispH, sy - dispH / 2, false);
+                } else if (d.side === "W") {
+                  const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
+                  addBox(worldGroup, d.x - backD, backY, cz - backW / 2, backD, backH, backW, signBackMat);
+                  if (!usePediment) {
+                    if (signShape === "plaque") {
+                      addBox(worldGroup, d.x - 2.5, capTopY, cz - signW / 2 - 2.2, 2.5, 1.6, signW + 4.4, mutedTrimMat);
+                      addBox(worldGroup, d.x - 2.5, capBotY, cz - signW / 2 - 2.2, 2.5, 1.6, signW + 4.4, mutedTrimMat);
+                    } else if (signShape === "marquee") {
+                      addBox(worldGroup, d.x - 2.5, sy - dispH / 2 - 1.3, cz - signW / 2 - 2.4, 2.5, dispH + 2.6, 2.0, mutedTrimMat);
+                      addBox(worldGroup, d.x - 2.5, sy - dispH / 2 - 1.3, cz + signW / 2 + 0.4, 2.5, dispH + 2.6, 2.0, mutedTrimMat);
+                    } else if (signShape === "bracketed") {
+                      addBox(worldGroup, d.x - 2.4, sy - dispH / 2 - 0.8, cz - signW / 2 - 2.6, 2.4, dispH + 1.6, 1.6, mutedTrimMat);
+                      addBox(worldGroup, d.x - 2.4, sy - dispH / 2 - 0.8, cz + signW / 2 + 1.0, 2.4, dispH + 1.6, 1.6, mutedTrimMat);
+                      addBox(worldGroup, d.x - 3.2, hoodY, cz - hoodW / 2, 3.2, 1.3, hoodW, mutedTrimMat);
+                    }
+                  }
+                  sign.position.set(d.x - 2.22, sy, cz);
+                  sign.rotation.y = -Math.PI / 2;
+                  if (signHalo) { signHalo.position.set(d.x - 2.08, sy, cz); signHalo.rotation.y = -Math.PI / 2; }
+                  if (isUplight) addUplightFixtures("W", cz, d.x, signW, dispH, sy - dispH / 2, false);
+                } else {
+                  const cz = Math.max(r.y + halfW, Math.min(r.y + r.h - halfW, d.y));
+                  addBox(worldGroup, d.x, backY, cz - backW / 2, backD, backH, backW, signBackMat);
+                  if (!usePediment) {
+                    if (signShape === "plaque") {
+                      addBox(worldGroup, d.x, capTopY, cz - signW / 2 - 2.2, 2.5, 1.6, signW + 4.4, mutedTrimMat);
+                      addBox(worldGroup, d.x, capBotY, cz - signW / 2 - 2.2, 2.5, 1.6, signW + 4.4, mutedTrimMat);
+                    } else if (signShape === "marquee") {
+                      addBox(worldGroup, d.x, sy - dispH / 2 - 1.3, cz - signW / 2 - 2.4, 2.5, dispH + 2.6, 2.0, mutedTrimMat);
+                      addBox(worldGroup, d.x, sy - dispH / 2 - 1.3, cz + signW / 2 + 0.4, 2.5, dispH + 2.6, 2.0, mutedTrimMat);
+                    } else if (signShape === "bracketed") {
+                      addBox(worldGroup, d.x, sy - dispH / 2 - 0.8, cz - signW / 2 - 2.6, 2.4, dispH + 1.6, 1.6, mutedTrimMat);
+                      addBox(worldGroup, d.x, sy - dispH / 2 - 0.8, cz + signW / 2 + 1.0, 2.4, dispH + 1.6, 1.6, mutedTrimMat);
+                      addBox(worldGroup, d.x, hoodY, cz - hoodW / 2, 3.2, 1.3, hoodW, mutedTrimMat);
+                    }
+                  }
+                  sign.position.set(d.x + 2.22, sy, cz);
+                  sign.rotation.y = Math.PI / 2;
+                  if (signHalo) { signHalo.position.set(d.x + 2.08, sy, cz); signHalo.rotation.y = Math.PI / 2; }
+                  if (isUplight) addUplightFixtures("E", cz, d.x, signW, dispH, sy - dispH / 2, false);
+                }
+                sign.scale.set(signW, dispH, 1);
+                if (signHalo) worldGroup.add(signHalo);
+                worldGroup.add(sign);
+
+                // Companion hero silhouette: projecting double-sided blade/flag sign
+                if (effArch === "blade") {
+                  const bladeW = 26;
+                  const bladeH = 18;
+                  const bladeY = Math.min(wallH - 11, doorH + 10);
+                  const bTex = makeSignTexture(lot.label, palette.accent, palette.signBg, bladeW / bladeH, signMode, signFont, signShape, "blade");
+                  const bMat = trackDisposable(
+                    isNeonOrFlicker
+                      ? new THREE.MeshBasicMaterial({ map: bTex, side: THREE.DoubleSide })
+                      : new THREE.MeshLambertMaterial({ map: bTex, side: THREE.DoubleSide })
+                  );
+                  if (signMode === "flicker") {
+                    flickeringSigns.push({
+                      mat: bMat,
+                      haloMat: null,
+                      baseHaloOpacity: 0,
+                      seed: (lotSeed % 997) * 0.13 + (d.x + d.y) * 0.01 + 1.7
+                    });
+                  }
+                  const b1 = new THREE.Mesh(unitPlaneGeo, bMat);
+                  const b2 = new THREE.Mesh(unitPlaneGeo, bMat);
+                  b1.scale.set(bladeW, bladeH, 1);
+                  b2.scale.set(bladeW, bladeH, 1);
+                  const latOff = (d.w || 38) / 2 + 16;
+                  if (d.side === "N" || d.side === "S") {
+                    const spaceLeft = d.x - r.x;
+                    const spaceRight = r.x + r.w - d.x;
+                    const dir = spaceRight >= spaceLeft ? 1 : -1;
+                    const bx = Math.max(r.x + 12, Math.min(r.x + r.w - 12, d.x + dir * latOff));
+                    const sgn = d.side === "N" ? -1 : 1;
+                    const outStart = d.side === "N" ? d.y - 30 : d.y;
+                    addBox(worldGroup, bx - 0.7, bladeY + bladeH / 2 - 1.4, outStart, 1.4, 1.4, 28, signBackMat);
+                    addBox(worldGroup, bx - 0.7, bladeY - bladeH / 2, outStart, 1.4, 1.4, 28, signBackMat);
+                    addBox(worldGroup, bx - 0.9, bladeY - bladeH / 2 - 1.5, d.y + sgn * 3.0 - 0.9, 1.8, bladeH + 3.0, 1.8, mutedTrimMat);
+                    addBox(worldGroup, bx - 0.5, bladeY - bladeH / 2, d.y + (sgn < 0 ? -30 : 4), 1.0, bladeH, bladeW, signBackMat);
+                    const bMidZ = d.y + sgn * (4 + bladeW / 2);
+                    b1.position.set(bx - 0.65, bladeY, bMidZ);
+                    b1.rotation.y = -Math.PI / 2;
+                    b2.position.set(bx + 0.65, bladeY, bMidZ);
+                    b2.rotation.y = Math.PI / 2;
+                  } else {
+                    const spaceTop = d.y - r.y;
+                    const spaceBot = r.y + r.h - d.y;
+                    const dir = spaceBot >= spaceTop ? 1 : -1;
+                    const bz = Math.max(r.y + 12, Math.min(r.y + r.h - 12, d.y + dir * latOff));
+                    const sgn = d.side === "W" ? -1 : 1;
+                    const outStart = d.side === "W" ? d.x - 30 : d.x;
+                    addBox(worldGroup, outStart, bladeY + bladeH / 2 - 1.4, bz - 0.7, 28, 1.4, 1.4, signBackMat);
+                    addBox(worldGroup, outStart, bladeY - bladeH / 2, bz - 0.7, 28, 1.4, 1.4, signBackMat);
+                    addBox(worldGroup, d.x + sgn * 3.0 - 0.9, bladeY - bladeH / 2 - 1.5, bz - 0.9, 1.8, bladeH + 3.0, 1.8, mutedTrimMat);
+                    addBox(worldGroup, d.x + (sgn < 0 ? -30 : 4), bladeY - bladeH / 2, bz - 0.5, bladeW, bladeH, 1.0, signBackMat);
+                    const bMidX = d.x + sgn * (4 + bladeW / 2);
+                    b1.position.set(bMidX, bladeY, bz - 0.65);
+                    b1.rotation.y = Math.PI;
+                    b2.position.set(bMidX, bladeY, bz + 0.65);
+                  }
+                  worldGroup.add(b1);
+                  worldGroup.add(b2);
+                }
+
+                // Companion hero silhouette: tall vertical corner marquee
+                if (effArch === "vertical") {
+                  const vertW = 15;
+                  const vertH = 54;
+                  const vertY = 56;
+                  const vTex = makeSignTexture(lot.label, palette.accent, palette.signBg, vertW / vertH, signMode, signFont, signShape, "vertical");
+                  const vMat = trackDisposable(
+                    isNeonOrFlicker
+                      ? new THREE.MeshBasicMaterial({ map: vTex, side: THREE.DoubleSide })
+                      : new THREE.MeshLambertMaterial({ map: vTex, side: THREE.DoubleSide })
+                  );
+                  const vSign = new THREE.Mesh(unitPlaneGeo, vMat);
+                  vSign.scale.set(vertW, vertH, 1);
+                  let vHalo = null;
+                  let vHaloMat = null;
+                  if (isNeonOrFlicker) {
+                    vHaloMat = trackDisposable(new THREE.MeshBasicMaterial({
+                      map: radialGlowTex,
+                      color: accentHex,
+                      transparent: true,
+                      opacity: NIGHT_THEME.haloSignOpacity * 0.9,
+                      blending: THREE.AdditiveBlending,
+                      depthWrite: false,
+                      side: THREE.DoubleSide
+                    }));
+                    vHalo = new THREE.Mesh(unitPlaneGeo, vHaloMat);
+                    vHalo.scale.set(vertW * 1.9, vertH * 1.18, 1);
+                  }
+                  if (signMode === "flicker") {
+                    flickeringSigns.push({
+                      mat: vMat,
+                      haloMat: vHaloMat,
+                      baseHaloOpacity: NIGHT_THEME.haloSignOpacity * 0.9,
+                      seed: (lotSeed % 997) * 0.13 + (d.x + d.y) * 0.01 + 3.1
+                    });
+                  }
+                  if (d.side === "N" || d.side === "S") {
+                    const useRight = (d.x - r.x) >= (r.x + r.w - d.x) ? false : true;
+                    const vx = useRight ? (r.x + r.w - 10) : (r.x + 10);
+                    const vz = d.side === "N" ? d.y - 2.4 : d.y;
+                    addBox(worldGroup, vx - vertW / 2 - 1.2, vertY - vertH / 2 - 1.2, vz, vertW + 2.4, vertH + 2.4, 2.4, signBackMat);
+                    addBox(worldGroup, vx - vertW / 2 - 1.8, vertY + vertH / 2 + 0.4, vz - (d.side === "N" ? 0.4 : 0), vertW + 3.6, 1.8, 2.8, mutedTrimMat);
+                    addBox(worldGroup, vx - vertW / 2 - 1.8, vertY - vertH / 2 - 2.2, vz - (d.side === "N" ? 0.4 : 0), vertW + 3.6, 1.8, 2.8, mutedTrimMat);
+                    const sgn = d.side === "N" ? -1 : 1;
+                    vSign.position.set(vx, vertY, d.y + sgn * 2.62);
+                    if (sgn < 0) vSign.rotation.y = Math.PI;
+                    if (vHalo) { vHalo.position.set(vx, vertY, d.y + sgn * 2.45); if (sgn < 0) vHalo.rotation.y = Math.PI; }
+                  } else {
+                    const useBot = (d.y - r.y) >= (r.y + r.h - d.y) ? false : true;
+                    const vz = useBot ? (r.y + r.h - 10) : (r.y + 10);
+                    const vx = d.side === "W" ? d.x - 2.4 : d.x;
+                    addBox(worldGroup, vx, vertY - vertH / 2 - 1.2, vz - vertW / 2 - 1.2, 2.4, vertH + 2.4, vertW + 2.4, signBackMat);
+                    addBox(worldGroup, vx - (d.side === "W" ? 0.4 : 0), vertY + vertH / 2 + 0.4, vz - vertW / 2 - 1.8, 2.8, 1.8, vertW + 3.6, mutedTrimMat);
+                    addBox(worldGroup, vx - (d.side === "W" ? 0.4 : 0), vertY - vertH / 2 - 2.2, vz - vertW / 2 - 1.8, 2.8, 1.8, vertW + 3.6, mutedTrimMat);
+                    const sgn = d.side === "W" ? -1 : 1;
+                    vSign.position.set(d.x + sgn * 2.62, vertY, vz);
+                    vSign.rotation.y = sgn < 0 ? -Math.PI / 2 : Math.PI / 2;
+                    if (vHalo) { vHalo.position.set(d.x + sgn * 2.45, vertY, vz); vHalo.rotation.y = sgn < 0 ? -Math.PI / 2 : Math.PI / 2; }
+                  }
+                  if (vHalo) worldGroup.add(vHalo);
+                  worldGroup.add(vSign);
+                }
               }
-              sign.scale.set(signW, signH, 1);
-              signHalo.scale.set(signW * 1.18, signH * 1.7, 1);
-              worldGroup.add(signHalo);
-              worldGroup.add(sign);
+
+              // Storefront awning / canopy strictly below the sign plane
+              if (hasAwning && awningTopY > 64) {
+                const dw = d.w || 38;
+                const awW = Math.min(faceSpan - 12, dw + 26);
+                const halfAw = awW / 2 + 6;
+                const acx = (d.side === "N" || d.side === "S")
+                  ? Math.max(r.x + halfAw, Math.min(r.x + r.w - halfAw, d.x))
+                  : d.x;
+                const acz = (d.side === "W" || d.side === "E")
+                  ? Math.max(r.y + halfAw, Math.min(r.y + r.h - halfAw, d.y))
+                  : d.y;
+
+                if (lot.type === "bank") {
+                  const depth = 24;
+                  const slabH = 3.8;
+                  const slabY = awningTopY - slabH;
+                  if (d.side === "N") {
+                    addBox(worldGroup, acx - awW / 2, slabY, d.y - depth, awW, slabH, depth, porticoMat);
+                    addBox(worldGroup, acx - awW / 2 - 0.6, awningTopY - 1.2, d.y - depth - 0.6, awW + 1.2, 1.2, 1.4, accentRoofMat);
+                    addBox(worldGroup, acx - awW / 2 + 3, slabY - 2.6, d.y - depth + 2, 1.4, 2.6, depth - 2, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 4.4, slabY - 2.6, d.y - depth + 2, 1.4, 2.6, depth - 2, signBackMat);
+                  } else if (d.side === "S") {
+                    addBox(worldGroup, acx - awW / 2, slabY, d.y, awW, slabH, depth, porticoMat);
+                    addBox(worldGroup, acx - awW / 2 - 0.6, awningTopY - 1.2, d.y + depth - 0.8, awW + 1.2, 1.2, 1.4, accentRoofMat);
+                    addBox(worldGroup, acx - awW / 2 + 3, slabY - 2.6, d.y, 1.4, 2.6, depth - 2, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 4.4, slabY - 2.6, d.y, 1.4, 2.6, depth - 2, signBackMat);
+                  } else if (d.side === "W") {
+                    addBox(worldGroup, d.x - depth, slabY, acz - awW / 2, depth, slabH, awW, porticoMat);
+                    addBox(worldGroup, d.x - depth - 0.6, awningTopY - 1.2, acz - awW / 2 - 0.6, 1.4, 1.2, awW + 1.2, accentRoofMat);
+                    addBox(worldGroup, d.x - depth + 2, slabY - 2.6, acz - awW / 2 + 3, depth - 2, 2.6, 1.4, signBackMat);
+                    addBox(worldGroup, d.x - depth + 2, slabY - 2.6, acz + awW / 2 - 4.4, depth - 2, 2.6, 1.4, signBackMat);
+                  } else {
+                    addBox(worldGroup, d.x, slabY, acz - awW / 2, depth, slabH, awW, porticoMat);
+                    addBox(worldGroup, d.x + depth - 0.8, awningTopY - 1.2, acz - awW / 2 - 0.6, 1.4, 1.2, awW + 1.2, accentRoofMat);
+                    addBox(worldGroup, d.x, slabY - 2.6, acz - awW / 2 + 3, depth - 2, 2.6, 1.4, signBackMat);
+                    addBox(worldGroup, d.x, slabY - 2.6, acz + awW / 2 - 4.4, depth - 2, 2.6, 1.4, signBackMat);
+                  }
+                } else if (lot.type === "electronics" || lot.type === "atm_plaza") {
+                  const depth = 20;
+                  const deckH = 2.4;
+                  const deckY = awningTopY - deckH;
+                  if (d.side === "N") {
+                    addBox(worldGroup, acx - awW / 2, deckY, d.y - depth, awW, deckH, depth, canopyMat);
+                    addBox(worldGroup, acx - awW / 2, deckY + 0.7, d.y - depth - 0.5, awW, 1.0, 0.9, accentRoofMat);
+                    addBox(worldGroup, acx - awW / 2 + 2.5, deckY - 1.6, d.y - depth + 1.5, 1.2, 1.6, depth - 1.5, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 3.7, deckY - 1.6, d.y - depth + 1.5, 1.2, 1.6, depth - 1.5, signBackMat);
+                  } else if (d.side === "S") {
+                    addBox(worldGroup, acx - awW / 2, deckY, d.y, awW, deckH, depth, canopyMat);
+                    addBox(worldGroup, acx - awW / 2, deckY + 0.7, d.y + depth - 0.4, awW, 1.0, 0.9, accentRoofMat);
+                    addBox(worldGroup, acx - awW / 2 + 2.5, deckY - 1.6, d.y, 1.2, 1.6, depth - 1.5, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 3.7, deckY - 1.6, d.y, 1.2, 1.6, depth - 1.5, signBackMat);
+                  } else if (d.side === "W") {
+                    addBox(worldGroup, d.x - depth, deckY, acz - awW / 2, depth, deckH, awW, canopyMat);
+                    addBox(worldGroup, d.x - depth - 0.5, deckY + 0.7, acz - awW / 2, 0.9, 1.0, awW, accentRoofMat);
+                    addBox(worldGroup, d.x - depth + 1.5, deckY - 1.6, acz - awW / 2 + 2.5, depth - 1.5, 1.6, 1.2, signBackMat);
+                    addBox(worldGroup, d.x - depth + 1.5, deckY - 1.6, acz + awW / 2 - 3.7, depth - 1.5, 1.6, 1.2, signBackMat);
+                  } else {
+                    addBox(worldGroup, d.x, deckY, acz - awW / 2, depth, deckH, awW, canopyMat);
+                    addBox(worldGroup, d.x + depth - 0.4, deckY + 0.7, acz - awW / 2, 0.9, 1.0, awW, accentRoofMat);
+                    addBox(worldGroup, d.x, deckY - 1.6, acz - awW / 2 + 2.5, depth - 1.5, 1.6, 1.2, signBackMat);
+                    addBox(worldGroup, d.x, deckY - 1.6, acz + awW / 2 - 3.7, depth - 1.5, 1.6, 1.2, signBackMat);
+                  }
+                } else {
+                  const awList = awningPalette[lot.type] || awningPalette.corner_store;
+                  const awHex = awList[(lotSeed >>> 2) % awList.length];
+                  const awMat = getSimpleMat(`awning_${awHex}`, awHex, { map: awningStripeTex, roughness: 0.88 });
+                  const depth = WORLD_POLISH.awningDepth;
+                  const ang = 0.30;
+                  const frontOut = depth * Math.cos(ang);
+                  const drop = depth * Math.sin(ang);
+                  const yFront = awningTopY - drop;
+                  const midY = awningTopY - drop / 2;
+                  const valH = 3.4;
+                  const armLen = Math.max(4, frontOut - 1.5);
+                  if (d.side === "N") {
+                    queueStaticInstance("box", awMat, acx, midY, d.y - frontOut / 2, awW, 1.4, depth, -ang, 0, 0);
+                    addBox(worldGroup, acx - awW / 2, yFront - valH, d.y - frontOut - 0.6, awW, valH, 1.2, awMat);
+                    addBox(worldGroup, acx - awW / 2 + 2.0, yFront - 1.4, d.y - armLen, 1.4, 1.4, armLen, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 3.4, yFront - 1.4, d.y - armLen, 1.4, 1.4, armLen, signBackMat);
+                  } else if (d.side === "S") {
+                    queueStaticInstance("box", awMat, acx, midY, d.y + frontOut / 2, awW, 1.4, depth, ang, 0, 0);
+                    addBox(worldGroup, acx - awW / 2, yFront - valH, d.y + frontOut - 0.6, awW, valH, 1.2, awMat);
+                    addBox(worldGroup, acx - awW / 2 + 2.0, yFront - 1.4, d.y, 1.4, 1.4, armLen, signBackMat);
+                    addBox(worldGroup, acx + awW / 2 - 3.4, yFront - 1.4, d.y, 1.4, 1.4, armLen, signBackMat);
+                  } else if (d.side === "W") {
+                    queueStaticInstance("box", awMat, d.x - frontOut / 2, midY, acz, depth, 1.4, awW, 0, 0, ang);
+                    addBox(worldGroup, d.x - frontOut - 0.6, yFront - valH, acz - awW / 2, 1.2, valH, awW, awMat);
+                    addBox(worldGroup, d.x - armLen, yFront - 1.4, acz - awW / 2 + 2.0, armLen, 1.4, 1.4, signBackMat);
+                    addBox(worldGroup, d.x - armLen, yFront - 1.4, acz + awW / 2 - 3.4, armLen, 1.4, 1.4, signBackMat);
+                  } else {
+                    queueStaticInstance("box", awMat, d.x + frontOut / 2, midY, acz, depth, 1.4, awW, 0, 0, -ang);
+                    addBox(worldGroup, d.x + frontOut - 0.6, yFront - valH, acz - awW / 2, 1.2, valH, awW, awMat);
+                    addBox(worldGroup, d.x, yFront - 1.4, acz - awW / 2 + 2.0, armLen, 1.4, 1.4, signBackMat);
+                    addBox(worldGroup, d.x, yFront - 1.4, acz + awW / 2 - 3.4, armLen, 1.4, 1.4, signBackMat);
+                  }
+                }
+              }
             }
           }
         }
@@ -3623,9 +4606,9 @@
           const wt = bp.world.wallThickness || 16;
           const lotExtMat = getLotExteriorMat(lot);
           const lotIntMat = getLotInteriorMat(lot, false);
-          const jambMat = (lot.type === "bank" || lot.type === "electronics" || lot.type === "atm_plaza")
-            ? getSimpleMat("doorJambMetal", 0x3b4658, { map: brushedMetalDoorTex, metalness: 0.45, roughness: 0.5 })
-            : getSimpleMat("doorJambWood", 0x7c634f, { map: woodDoorPanelTex, roughness: 0.78 });
+          const isMetalDoor = lot.type === "bank" || lot.type === "electronics" || lot.type === "atm_plaza";
+          const jambMat = isMetalDoor ? doorJambMetalMat : doorJambWoodMat;
+          const casingMat = isMetalDoor ? doorCasingMetalMat : doorCasingWoodMat;
           for (const d of lot.doors) {
             const dw = d.w || 38;
             const unlocked = !isDoorLocked(d);
@@ -3637,6 +4620,10 @@
                 addBox(worldGroup, d.x - dw / 2, 0, d.y - 1.2, 4.2, doorH, wt + 2.4, jambMat);
                 addBox(worldGroup, d.x + dw / 2 - 4.2, 0, d.y - 1.2, 4.2, doorH, wt + 2.4, jambMat);
                 addBox(worldGroup, d.x - dw / 2 - 0.8, doorH - 3.6, d.y - 1.4, dw + 1.6, 3.8, wt + 2.8, jambMat);
+                // Stepped interior-face architrave casing
+                addBox(worldGroup, d.x - dw / 2 - 2.4, 0, d.y + wt, 3.2, doorH, 1.4, casingMat);
+                addBox(worldGroup, d.x + dw / 2 - 0.8, 0, d.y + wt, 3.2, doorH, 1.4, casingMat);
+                addBox(worldGroup, d.x - dw / 2 - 2.8, doorH - 1.0, d.y + wt, dw + 5.6, 4.0, 1.6, casingMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x, matY, d.y + wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "S") {
@@ -3645,6 +4632,10 @@
                 addBox(worldGroup, d.x - dw / 2, 0, d.y - wt - 1.2, 4.2, doorH, wt + 2.4, jambMat);
                 addBox(worldGroup, d.x + dw / 2 - 4.2, 0, d.y - wt - 1.2, 4.2, doorH, wt + 2.4, jambMat);
                 addBox(worldGroup, d.x - dw / 2 - 0.8, doorH - 3.6, d.y - wt - 1.4, dw + 1.6, 3.8, wt + 2.8, jambMat);
+                // Stepped interior-face architrave casing
+                addBox(worldGroup, d.x - dw / 2 - 2.4, 0, d.y - wt - 1.4, 3.2, doorH, 1.4, casingMat);
+                addBox(worldGroup, d.x + dw / 2 - 0.8, 0, d.y - wt - 1.4, 3.2, doorH, 1.4, casingMat);
+                addBox(worldGroup, d.x - dw / 2 - 2.8, doorH - 1.0, d.y - wt - 1.6, dw + 5.6, 4.0, 1.6, casingMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x, matY, d.y - wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "W") {
@@ -3653,6 +4644,10 @@
                 addBox(worldGroup, d.x - 1.2, 0, d.y - dw / 2, wt + 2.4, doorH, 4.2, jambMat);
                 addBox(worldGroup, d.x - 1.2, 0, d.y + dw / 2 - 4.2, wt + 2.4, doorH, 4.2, jambMat);
                 addBox(worldGroup, d.x - 1.4, doorH - 3.6, d.y - dw / 2 - 0.8, wt + 2.8, 3.8, dw + 1.6, jambMat);
+                // Stepped interior-face architrave casing
+                addBox(worldGroup, d.x + wt, 0, d.y - dw / 2 - 2.4, 1.4, doorH, 3.2, casingMat);
+                addBox(worldGroup, d.x + wt, 0, d.y + dw / 2 - 0.8, 1.4, doorH, 3.2, casingMat);
+                addBox(worldGroup, d.x + wt, doorH - 1.0, d.y - dw / 2 - 2.8, 1.6, 4.0, dw + 5.6, casingMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x + wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             } else if (d.side === "E") {
@@ -3661,6 +4656,10 @@
                 addBox(worldGroup, d.x - wt - 1.2, 0, d.y - dw / 2, wt + 2.4, doorH, 4.2, jambMat);
                 addBox(worldGroup, d.x - wt - 1.2, 0, d.y + dw / 2 - 4.2, wt + 2.4, doorH, 4.2, jambMat);
                 addBox(worldGroup, d.x - wt - 1.4, doorH - 3.6, d.y - dw / 2 - 0.8, wt + 2.8, 3.8, dw + 1.6, jambMat);
+                // Stepped interior-face architrave casing
+                addBox(worldGroup, d.x - wt - 1.4, 0, d.y - dw / 2 - 2.4, 1.4, doorH, 3.2, casingMat);
+                addBox(worldGroup, d.x - wt - 1.4, 0, d.y + dw / 2 - 0.8, 1.4, doorH, 3.2, casingMat);
+                addBox(worldGroup, d.x - wt - 1.6, doorH - 1.0, d.y - dw / 2 - 2.8, 1.6, 4.0, dw + 5.6, casingMat);
               }
               queueStaticInstance("plane", doorMatMat, d.x - wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             }
@@ -3686,19 +4685,42 @@
         queueStaticInstance("plane", thresholdMat, ld.x + ld.w / 2, WORLD_POLISH.doorMatY, ld.y + ld.h / 2, thLen, thDepth, 1, -Math.PI / 2, 0, horiz ? 0 : Math.PI / 2, 1);
       }
 
-      // Lintel headers & threshold strips over INTERIOR open doorways
+      // Lintel headers, threshold strips & stepped trim casings over INTERIOR open doorways
       const intWallT = bp.world.wallThickness || 16;
       for (const idoor of bp.interiorDoors || []) {
         const lot = findLotAt(bp.lots || [], idoor.x, idoor.y, idoor.lotId);
         const wallH = getLotWallHeight(lot);
         const dw = idoor.w || 68;
         const hdrMat = getLotInteriorMat(lot, false);
+        const isMetalInt = lot && (lot.type === "bank" || lot.type === "electronics" || lot.type === "atm_plaza");
+        const intJambMat = isMetalInt ? doorJambMetalMat : doorJambWoodMat;
+        const intCasingMat = isMetalInt ? doorCasingMetalMat : doorCasingWoodMat;
         if (idoor.orientation === "v") {
           if (wallH > 72) queueWorldBox(idoor.x, 72, idoor.y - dw / 2, intWallT, wallH - 72, dw, hdrMat, 64, 120);
           queueStaticInstance("plane", thresholdMat, idoor.x + intWallT / 2, WORLD_POLISH.doorMatY, idoor.y, dw - 2, intWallT + 6, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
+          // Inner jamb lining
+          addBox(worldGroup, idoor.x - 0.6, 0, idoor.y - dw / 2, intWallT + 1.2, 72, 2.4, intJambMat);
+          addBox(worldGroup, idoor.x - 0.6, 0, idoor.y + dw / 2 - 2.4, intWallT + 1.2, 72, 2.4, intJambMat);
+          addBox(worldGroup, idoor.x - 0.6, 69.2, idoor.y - dw / 2, intWallT + 1.2, 2.8, dw, intJambMat);
+          // Stepped outer architrave casing on both faces
+          for (const fx of [idoor.x - 1.5, idoor.x + intWallT]) {
+            addBox(worldGroup, fx, 0, idoor.y - dw / 2 - 2.8, 1.5, 72, 3.4, intCasingMat);
+            addBox(worldGroup, fx, 0, idoor.y + dw / 2 - 0.6, 1.5, 72, 3.4, intCasingMat);
+            addBox(worldGroup, fx, 70.5, idoor.y - dw / 2 - 3.4, 1.5, 4.5, dw + 6.8, intCasingMat);
+          }
         } else {
           if (wallH > 72) queueWorldBox(idoor.x - dw / 2, 72, idoor.y, dw, wallH - 72, intWallT, hdrMat, 64, 120);
           queueStaticInstance("plane", thresholdMat, idoor.x, WORLD_POLISH.doorMatY, idoor.y + intWallT / 2, dw - 2, intWallT + 6, 1, -Math.PI / 2, 0, 0, 1);
+          // Inner jamb lining
+          addBox(worldGroup, idoor.x - dw / 2, 0, idoor.y - 0.6, 2.4, 72, intWallT + 1.2, intJambMat);
+          addBox(worldGroup, idoor.x + dw / 2 - 2.4, 0, idoor.y - 0.6, 2.4, 72, intWallT + 1.2, intJambMat);
+          addBox(worldGroup, idoor.x - dw / 2, 69.2, idoor.y - 0.6, dw, 2.8, intWallT + 1.2, intJambMat);
+          // Stepped outer architrave casing on both faces
+          for (const fz of [idoor.y - 1.5, idoor.y + intWallT]) {
+            addBox(worldGroup, idoor.x - dw / 2 - 2.8, 0, fz, 3.4, 72, 1.5, intCasingMat);
+            addBox(worldGroup, idoor.x + dw / 2 - 0.6, 0, fz, 3.4, 72, 1.5, intCasingMat);
+            addBox(worldGroup, idoor.x - dw / 2 - 3.4, 70.5, fz, dw + 6.8, 4.5, 1.5, intCasingMat);
+          }
         }
       }
 
@@ -3712,6 +4734,10 @@
         side: THREE.DoubleSide
       });
       const frameMat = getSimpleMat("winFrame", 0x1e293b, { roughness: 0.5, metalness: 0.5 });
+      const stoneSillMat = getSimpleMat("winSillStone", 0x646e7d, { roughness: 0.85, metalness: 0.08 });
+      const concreteSillMat = getSimpleMat("winSillConcrete", 0x4b5563, { roughness: 0.9 });
+      const metalBayMat = getSimpleMat("winTrimMetal", 0x263142, { roughness: 0.42, metalness: 0.55 });
+      const ironBarMat = getSimpleMat("winIronBar", 0x181f2a, { roughness: 0.5, metalness: 0.65 });
       const perimMat = getSimpleMat("perimeter_tex", 0x3b4454, { map: perimWallTex });
       const perimPilasterMat = getSimpleMat("perimeter_pilaster", 0x313947, { map: perimWallTex });
       const perimCopingMat = getSimpleMat("perimeter_coping", 0x222936);
@@ -3835,6 +4861,70 @@
             if (w.h > 44) {
               addBox(worldGroup, w.x + w.w / 2 - 2, 8, w.y + w.h / 2 - 1, 4, 61, 2, frameMat);
               addBox(worldGroup, w.x + w.w / 2 - 1.5, 24, w.y + 4, 3, 1.6, w.h - 8, frameMat);
+            }
+          }
+
+          // Projecting exterior sill, lintel overhang, proud bay side casings & security bars
+          const extSide = lot ? getExteriorDecalSide(lot, w) : null;
+          if (extSide) {
+            const wTier = getLotTier(lot);
+            const isStone = (lot && lot.type === "bank") || wTier === 3;
+            const isMetal = lot && (lot.type === "electronics" || lot.type === "jewelry" || lot.type === "atm_plaza");
+            const sillMat = isStone ? stoneSillMat : isMetal ? metalBayMat : concreteSillMat;
+            const bayMat = isStone ? stoneSillMat : isMetal ? metalBayMat : frameMat;
+            const proj = WORLD_POLISH.windowSillProjection + (isStone ? 0.8 : 0);
+            const lintelH = isStone ? 3.8 : 3.0;
+            const lintelProj = proj * 0.85;
+            const hasBars = lot && (lot.type === "pawn_shop" || (lot.type === "corner_store" && ((hashLotSeed(lot) + i) % 2 === 0)));
+
+            if (extSide === "N") {
+              addBox(worldGroup, w.x - 1.8, 6.2, w.y - proj, w.w + 3.6, 3.2, proj + 0.6, sillMat);
+              addBox(worldGroup, w.x - 1.8, 70.8, w.y - lintelProj, w.w + 3.6, lintelH, lintelProj + 0.6, sillMat);
+              addBox(worldGroup, w.x - 0.8, 8, w.y - 1.5, 3.0, 64, 1.8, bayMat);
+              addBox(worldGroup, w.x + w.w - 2.2, 8, w.y - 1.5, 3.0, 64, 1.8, bayMat);
+              if (hasBars) {
+                const barCount = w.w > 56 ? 3 : 2;
+                for (let bi = 1; bi <= barCount; bi++) {
+                  const bx = w.x + (w.w * bi) / (barCount + 1) - 0.55;
+                  addBox(worldGroup, bx, 8.5, w.y - 1.75, 1.1, 61, 1.1, ironBarMat);
+                }
+              }
+            } else if (extSide === "S") {
+              addBox(worldGroup, w.x - 1.8, 6.2, w.y + w.h - 0.6, w.w + 3.6, 3.2, proj + 0.6, sillMat);
+              addBox(worldGroup, w.x - 1.8, 70.8, w.y + w.h - 0.6, w.w + 3.6, lintelH, lintelProj + 0.6, sillMat);
+              addBox(worldGroup, w.x - 0.8, 8, w.y + w.h - 0.3, 3.0, 64, 1.8, bayMat);
+              addBox(worldGroup, w.x + w.w - 2.2, 8, w.y + w.h - 0.3, 3.0, 64, 1.8, bayMat);
+              if (hasBars) {
+                const barCount = w.w > 56 ? 3 : 2;
+                for (let bi = 1; bi <= barCount; bi++) {
+                  const bx = w.x + (w.w * bi) / (barCount + 1) - 0.55;
+                  addBox(worldGroup, bx, 8.5, w.y + w.h + 0.65, 1.1, 61, 1.1, ironBarMat);
+                }
+              }
+            } else if (extSide === "W") {
+              addBox(worldGroup, w.x - proj, 6.2, w.y - 1.8, proj + 0.6, 3.2, w.h + 3.6, sillMat);
+              addBox(worldGroup, w.x - lintelProj, 70.8, w.y - 1.8, lintelProj + 0.6, lintelH, w.h + 3.6, sillMat);
+              addBox(worldGroup, w.x - 1.5, 8, w.y - 0.8, 1.8, 64, 3.0, bayMat);
+              addBox(worldGroup, w.x - 1.5, 8, w.y + w.h - 2.2, 1.8, 64, 3.0, bayMat);
+              if (hasBars) {
+                const barCount = w.h > 56 ? 3 : 2;
+                for (let bi = 1; bi <= barCount; bi++) {
+                  const bz = w.y + (w.h * bi) / (barCount + 1) - 0.55;
+                  addBox(worldGroup, w.x - 1.75, 8.5, bz, 1.1, 61, 1.1, ironBarMat);
+                }
+              }
+            } else if (extSide === "E") {
+              addBox(worldGroup, w.x + w.w - 0.6, 6.2, w.y - 1.8, proj + 0.6, 3.2, w.h + 3.6, sillMat);
+              addBox(worldGroup, w.x + w.w - 0.6, 70.8, w.y - 1.8, lintelProj + 0.6, lintelH, w.h + 3.6, sillMat);
+              addBox(worldGroup, w.x + w.w - 0.3, 8, w.y - 0.8, 1.8, 64, 3.0, bayMat);
+              addBox(worldGroup, w.x + w.w - 0.3, 8, w.y + w.h - 2.2, 1.8, 64, 3.0, bayMat);
+              if (hasBars) {
+                const barCount = w.h > 56 ? 3 : 2;
+                for (let bi = 1; bi <= barCount; bi++) {
+                  const bz = w.y + (w.h * bi) / (barCount + 1) - 0.55;
+                  addBox(worldGroup, w.x + w.w + 0.65, 8.5, bz, 1.1, 61, 1.1, ironBarMat);
+                }
+              }
             }
           }
 
@@ -5501,6 +6591,24 @@
         fs.glowMat.opacity = fs.baseGlowOpacity * f;
         if (fs.haloMat) fs.haloMat.opacity = NIGHT_THEME.haloBulbOpacity * 0.5 * f;
         fs.bulbMat.color.setRGB(0.10 + 0.62 * f, 0.09 + 0.48 * f, 0.10 + 0.24 * f);
+      }
+
+      // Gentle rare flicker on buzzing storefront signs (stays readable during dips)
+      for (let i = 0; i < flickeringSigns.length; i++) {
+        const fsg = flickeringSigns[i];
+        const t = sigTime + fsg.seed;
+        const inBurst = Math.sin(t * 0.67) > 0.68 || Math.sin(t * 1.13 + 1.9) > 0.82;
+        let f;
+        if (!inBurst) {
+          f = 0.95 + 0.05 * Math.sin(t * 5.2);
+        } else {
+          const p1 = Math.sin(t * 34.0) * Math.sin(t * 57.0 + 1.1);
+          f = p1 > 0.14 ? 0.24 : p1 < -0.22 ? 0.48 : 0.85;
+        }
+        fsg.mat.color.setRGB(f, f, f);
+        if (fsg.haloMat) {
+          fsg.haloMat.opacity = fsg.baseHaloOpacity * Math.max(0.08, (f - 0.18) / 0.82);
+        }
       }
 
       // Gentle shimmer scroll on park pond water
