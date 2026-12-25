@@ -971,17 +971,29 @@
       if (northWall) {
         const px = northWall.x + 560;
         const wy = northWall.y + northWall.h;
-        target = { x: px + 40, y: wy + 195, lookX: px, lookY: wy };
+        const standY = wy + (bp.world.sidewalkWidth || 96) + Math.round((bp.world.roadWidth || 288) * 0.45);
+        target = { x: px + 40, y: standY, lookX: px, lookY: wy };
       }
     } else if (key === "walkway") {
-      const wz = (bp.zones || []).find((z) => z.kind === "walkway");
+      const rwMin = bp.world.roadWidth || 144;
+      const wz = (bp.zones || []).find((z) => z.kind === "walkway" && (z.orientation === "v" || z.orientation === "h") && (z.w >= rwMin || z.h >= rwMin))
+        || (bp.zones || []).find((z) => z.kind === "walkway");
       if (wz) {
         const cx = wz.x + wz.w / 2;
         const cy = wz.y + wz.h / 2;
-        const horiz = wz.w >= wz.h;
-        target = horiz
-          ? { x: cx - 50, y: wz.y + wz.h + 44, lookX: cx, lookY: cy }
-          : { x: wz.x + wz.w + 44, y: cy + 20, lookX: cx, lookY: cy };
+        target = wz.orientation === "h"
+          ? { x: wz.x + wz.w + 40, y: cy, lookX: cx, lookY: cy }
+          : { x: cx, y: wz.y + wz.h + 40, lookX: cx, lookY: cy };
+      }
+    } else if (key === "alley") {
+      const az = (bp.zones || []).find((z) => z.kind === "alley" && z.isPairedAlley)
+        || (bp.zones || []).find((z) => z.kind === "alley");
+      if (az) {
+        const cx = az.x + az.w / 2;
+        const cy = az.y + az.h / 2;
+        target = (az.orientation === "h" || az.w > az.h)
+          ? { x: az.x + az.w - 28, y: cy, lookX: az.x + 28, lookY: cy }
+          : { x: cx, y: az.y + az.h - 28, lookX: cx, lookY: az.y + 28 };
       }
     } else if (key === "panel") {
       const sp = (bp.securityPanels || [])[0];
@@ -1053,7 +1065,7 @@
     return { ok: true, label: key, x: Math.round(p.x), y: Math.round(p.y), angle: Number(p.angle.toFixed(2)) };
   };
 
-  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|panel|cabinet|chair|silicon|street|secdoor
+  // Optional URL query trigger for instant dev inspection: ?jump=pond|vault|register|storefront|perimeter|walkway|alley|panel|cabinet|chair|silicon|street|secdoor
   try {
     const _jumpParam = new URLSearchParams(window.location.search).get("jump");
     if (_jumpParam) {

@@ -2754,6 +2754,9 @@
 
     function getLotBuildingRects(lot) {
       if (!lot) return [];
+      if (Array.isArray(lot.buildingParts) && lot.buildingParts.length) {
+        return lot.buildingParts;
+      }
       const out = [];
       if (lot.buildingRect) out.push(lot.buildingRect);
       if (lot.extraRect) out.push(lot.extraRect);
@@ -2812,13 +2815,12 @@
       }
       for (let i = 0; i < lots.length; i++) {
         const l = lots[i];
-        const b1 = l.buildingRect;
-        if (b1 && x >= b1.x - 4 && x <= b1.x + b1.w + 4 && y >= b1.y - 4 && y <= b1.y + b1.h + 4) {
-          return l;
-        }
-        const b2 = l.extraRect;
-        if (b2 && x >= b2.x - 4 && x <= b2.x + b2.w + 4 && y >= b2.y - 4 && y <= b2.y + b2.h + 4) {
-          return l;
+        const parts = getLotBuildingRects(l);
+        for (let j = 0; j < parts.length; j++) {
+          const b = parts[j];
+          if (b && x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4) {
+            return l;
+          }
         }
       }
       for (let i = 0; i < lots.length; i++) {
@@ -3004,13 +3006,76 @@
         for (let i = 0; i < 240; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
       }
       const sidewalkMat = trackDisposable(
-        getTiledMaterial("sidewalk_slab", "#323947", (ctx, s) => drawConcreteSlabs(ctx, s, false), 96, 360, 360)
+        getTiledMaterial("sidewalk_slab", "#323947", (ctx, s) => drawConcreteSlabs(ctx, s, false), 96, 96, 96)
       );
       const perimWalkMat = trackDisposable(
-        getTiledMaterial("perim_slab", "#282e3a", (ctx, s) => drawConcreteSlabs(ctx, s, true), 128, worldW, worldH)
+        getTiledMaterial("perim_slab", "#282e3a", (ctx, s) => drawConcreteSlabs(ctx, s, true), 128, 128, 128)
       );
       const parkMat = getSimpleMat("park_grass_mat", 0xffffff, { map: parkGrassTex });
-      const alleyMat = getSimpleMat("alley", 0x252b36, { roughness: 0.94 });
+      const alleyGrungeTex = makeCanvasTex("alley_grunge_tex", 128, (ctx, s) => {
+        const ar = makeLcg(66713);
+        ctx.fillStyle = "#1c212b";
+        ctx.fillRect(0, 0, s, s);
+        // Oil/damp blotches
+        for (let i = 0; i < 8; i++) {
+          const px = ar() * s;
+          const py = ar() * s;
+          const pr = 12 + ar() * 24;
+          const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
+          g.addColorStop(0, "rgba(6, 9, 14, 0.42)");
+          g.addColorStop(1, "rgba(6, 9, 14, 0.0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle hairline cracks
+        ctx.strokeStyle = "rgba(5, 7, 11, 0.55)";
+        ctx.lineWidth = 1.2;
+        for (let c = 0; c < 4; c++) {
+          ctx.beginPath();
+          let cx = ar() * s;
+          let cy = ar() * s;
+          ctx.moveTo(cx, cy);
+          for (let k = 0; k < 4; k++) {
+            cx += (ar() - 0.5) * 26;
+            cy += (ar() - 0.5) * 26;
+            ctx.lineTo(cx, cy);
+          }
+          ctx.stroke();
+        }
+        // Aggregate grit
+        ctx.fillStyle = "rgba(255,255,255,0.035)";
+        for (let i = 0; i < 220; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
+        ctx.fillStyle = "rgba(0,0,0,0.22)";
+        for (let i = 0; i < 280; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
+      });
+      const alleyMat = getSimpleMat("alley_grunge_mat", 0xffffff, { map: alleyGrungeTex, roughness: 0.96 });
+      const parkingPadMat = trackDisposable(
+        getTiledMaterial("parking_pad_mat", "#1f2633", (ctx, s) => {
+          const pr = makeLcg(49123);
+          ctx.fillStyle = "rgba(0,0,0,0.16)";
+          for (let i = 0; i < 320; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
+          ctx.fillStyle = "rgba(255,255,255,0.03)";
+          for (let i = 0; i < 180; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
+        }, 96, 96, 96)
+      );
+      const serviceYardMat = trackDisposable(
+        getTiledMaterial("service_yard_mat", "#272d38", (ctx, s) => {
+          const sr = makeLcg(58391);
+          drawConcreteSlabs(ctx, s, true);
+          ctx.fillStyle = "rgba(10,12,16,0.22)";
+          for (let i = 0; i < 5; i++) {
+            const px = sr() * s;
+            const py = sr() * s;
+            const pr = 10 + sr() * 18;
+            ctx.beginPath();
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }, 96, 96, 96)
+      );
+      const stallLineMat = getBasicMat("parkingStallLine", 0xcbd5e1, { transparent: true, opacity: 0.52 });
       const walkwayMat = getSimpleMat("walkway_paver_mat", 0xffffff, { map: walkwayPaverTex, roughness: 0.9 });
       const waterMat = trackDisposable(new THREE.MeshStandardMaterial({
         map: pondWaterTex,
@@ -3058,13 +3123,35 @@
         if (z.kind === "road") {
           addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.08, asphaltTexMat);
         } else if (z.kind === "sidewalk") {
-          addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.22, sidewalkMat);
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.22, sidewalkMat, 96);
         } else if (z.kind === "perimeter_sidewalk") {
-          addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.0, perimWalkMat);
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.0, perimWalkMat, 128);
         } else if (z.kind === "park") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.25, parkMat, WORLD_POLISH.parkGrassTileSize);
         } else if (z.kind === "alley") {
-          addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.20, alleyMat);
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.20, alleyMat, 96);
+        } else if (z.kind === "parking_pad") {
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, parkingPadMat, 96);
+          const sc = z.stallCount || 4;
+          const sd = z.stallDepth || 112;
+          const lt = 2.6;
+          if (z.side === "W" || z.side === "E") {
+            const step = z.h / sc;
+            const lx0 = z.side === "W" ? z.x + 6 : z.x + z.w - 6 - sd;
+            for (let i = 0; i <= sc; i++) {
+              const ly0 = z.y + i * step - lt / 2;
+              addFlatRect(worldGroup, lx0, Math.max(z.y, ly0), sd, lt, 0.26, stallLineMat);
+            }
+          } else {
+            const step = z.w / sc;
+            const ly0 = z.side === "N" ? z.y + 6 : z.y + z.h - 6 - sd;
+            for (let i = 0; i <= sc; i++) {
+              const lx0 = z.x + i * step - lt / 2;
+              addFlatRect(worldGroup, Math.max(z.x, lx0), ly0, lt, sd, 0.26, stallLineMat);
+            }
+          }
+        } else if (z.kind === "service_yard") {
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, serviceYardMat, 96);
         } else if (z.kind === "walkway") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, walkwayMat, 64);
         } else if (z.kind === "pond" || z.kind === "water") {
@@ -3217,8 +3304,28 @@
       cwMat.needsUpdate = true;
       const nodes = bp.patrolNodes || [];
       const edges = bp.patrolEdges || [];
+      const cwPad = (bp.world && bp.world.sidewalkWidth) || 96;
+      const alleyDriveExclusions = [];
+      for (const z of bp.zones || []) {
+        if (z.kind === "alley") {
+          alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w, h: z.h });
+        } else if (z.kind === "parking_pad" || z.kind === "service_yard") {
+          if (z.side === "W") alleyDriveExclusions.push({ x: z.x - cwPad, y: z.y, w: z.w + cwPad, h: z.h });
+          else if (z.side === "E") alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w + cwPad, h: z.h });
+          else if (z.side === "N") alleyDriveExclusions.push({ x: z.x, y: z.y - cwPad, w: z.w, h: z.h + cwPad });
+          else if (z.side === "S") alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w, h: z.h + cwPad });
+          else alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w, h: z.h });
+        }
+      }
+      const overlapsAlleyOrDriveway = (x, y, w, h) => {
+        for (let i = 0; i < alleyDriveExclusions.length; i++) {
+          const r = alleyDriveExclusions[i];
+          if (x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y) return true;
+        }
+        return false;
+      };
       if (nodes.length && edges.length) {
-        const rw = bp.world.roadWidth || 144;
+        const rw = bp.world.roadWidth || 288;
         const cwLen = bp.world.crosswalkWidth || 68;
         const cwSetback = 6;
         const hasH = new Array(nodes.length).fill(false);
@@ -3256,7 +3363,7 @@
           const ux = dx / len;
           const uy = dy / len;
 
-          // Trimmed dashed yellow center lines
+          // Trimmed dashed yellow center lines (+ subtle white lane dividers on widened roads)
           const trimA = isIntersection[a] ? trimDist : 0;
           const trimB = isIntersection[b] ? trimDist : 0;
           if (len > trimA + trimB + 4) {
@@ -3272,6 +3379,23 @@
                 addFlatRect(worldGroup, x0 - 1.5, uy > 0 ? y0 : y0 - dl, 3, dl, 0.13, dashMat);
               }
             }
+            const roadLanes = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.roadLanes) || 2;
+            if (roadLanes >= 4 && rw >= 220) {
+              const laneOff = rw * 0.25;
+              for (const side of [-1, 1]) {
+                for (let s = 0; s < segLen; s += 40) {
+                  const dl = Math.min(14, segLen - s);
+                  if (dl < 2) continue;
+                  const x0 = na.x + ux * (trimA + s);
+                  const y0 = na.y + uy * (trimA + s);
+                  if (Math.abs(ux) > Math.abs(uy)) {
+                    addFlatRect(worldGroup, ux > 0 ? x0 : x0 - dl, y0 + side * laneOff - 1, dl, 2, 0.13, cwMat);
+                  } else {
+                    addFlatRect(worldGroup, x0 + side * laneOff - 1, uy > 0 ? y0 : y0 - dl, 2, dl, 0.13, cwMat);
+                  }
+                }
+              }
+            }
           }
 
           // White zebra crosswalk stripes
@@ -3282,14 +3406,20 @@
                 const cx = na.x + dir * cwCenter;
                 for (let i = 0; i < stripeCount; i++) {
                   const off = startOff + i * step;
-                  addFlatRect(worldGroup, cx - cwLen / 2, na.y + off - stripeThick / 2, cwLen, stripeThick, 0.14, cwMat);
+                  const sx = cx - cwLen / 2, sy = na.y + off - stripeThick / 2;
+                  if (!overlapsAlleyOrDriveway(sx, sy, cwLen, stripeThick)) {
+                    addFlatRect(worldGroup, sx, sy, cwLen, stripeThick, 0.14, cwMat);
+                  }
                 }
               }
               if (isIntersection[b]) {
                 const cx = nb.x - dir * cwCenter;
                 for (let i = 0; i < stripeCount; i++) {
                   const off = startOff + i * step;
-                  addFlatRect(worldGroup, cx - cwLen / 2, nb.y + off - stripeThick / 2, cwLen, stripeThick, 0.14, cwMat);
+                  const sx = cx - cwLen / 2, sy = nb.y + off - stripeThick / 2;
+                  if (!overlapsAlleyOrDriveway(sx, sy, cwLen, stripeThick)) {
+                    addFlatRect(worldGroup, sx, sy, cwLen, stripeThick, 0.14, cwMat);
+                  }
                 }
               }
             } else {
@@ -3298,14 +3428,20 @@
                 const cy = na.y + dir * cwCenter;
                 for (let i = 0; i < stripeCount; i++) {
                   const off = startOff + i * step;
-                  addFlatRect(worldGroup, na.x + off - stripeThick / 2, cy - cwLen / 2, stripeThick, cwLen, 0.14, cwMat);
+                  const sx = na.x + off - stripeThick / 2, sy = cy - cwLen / 2;
+                  if (!overlapsAlleyOrDriveway(sx, sy, stripeThick, cwLen)) {
+                    addFlatRect(worldGroup, sx, sy, stripeThick, cwLen, 0.14, cwMat);
+                  }
                 }
               }
               if (isIntersection[b]) {
                 const cy = nb.y - dir * cwCenter;
                 for (let i = 0; i < stripeCount; i++) {
                   const off = startOff + i * step;
-                  addFlatRect(worldGroup, nb.x + off - stripeThick / 2, cy - cwLen / 2, stripeThick, cwLen, 0.14, cwMat);
+                  const sx = nb.x + off - stripeThick / 2, sy = cy - cwLen / 2;
+                  if (!overlapsAlleyOrDriveway(sx, sy, stripeThick, cwLen)) {
+                    addFlatRect(worldGroup, sx, sy, stripeThick, cwLen, 0.14, cwMat);
+                  }
                 }
               }
             }
@@ -3331,9 +3467,7 @@
 
       for (const lot of bp.lots || []) {
         if (!lot.isIndoor) continue;
-        const buildingRects = [];
-        if (lot.buildingRect) buildingRects.push(lot.buildingRect);
-        if (lot.extraRect) buildingRects.push(lot.extraRect);
+        const buildingRects = getLotBuildingRects(lot);
         if (!buildingRects.length) continue;
         const wallH = getLotWallHeight(lot);
         const palette = getLotAccent(lot);
@@ -3585,6 +3719,35 @@
       const pillarMat = getSimpleMat("pillar", 0x64748b, { roughness: 0.7, metalness: 0.15 });
       const hedgeMat = getSimpleMat("hedge_tex", 0x26542d, { map: foliageTex });
       const fenceMat = getSimpleMat("yardFence", 0x6b5239, { roughness: 0.9 });
+      const chainLinkTex = makeCanvasTex("chain_link_tex", 64, (ctx, s) => {
+        ctx.clearRect(0, 0, s, s);
+        const pitch = 32;
+        const drawMeshPass = (strokeStyle, lineWidth) => {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "square";
+          for (let k = -2; k <= 4; k++) {
+            const x0 = k * pitch;
+            ctx.beginPath();
+            ctx.moveTo(x0, 0);
+            ctx.lineTo(x0 + s, s);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x0, 0);
+            ctx.lineTo(x0 - s, s);
+            ctx.stroke();
+          }
+        };
+        drawMeshPass("rgba(36, 44, 56, 0.85)", 3.2);
+        drawMeshPass("#8b95a5", 1.8);
+      });
+      const chainLinkMat = trackDisposable(new THREE.MeshLambertMaterial({
+        map: chainLinkTex,
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+        transparent: false
+      }));
+      const chainLinkSteelMat = getSimpleMat("chainLinkSteel", 0x64748b, { roughness: 0.45, metalness: 0.6 });
       const rvWallMat = getSimpleMat("rvWall", 0xcbd5e1, { roughness: 0.48, metalness: 0.22 });
       const rvLuxWallMat = getSimpleMat("rvLuxWall", 0x1f2937, { roughness: 0.35, metalness: 0.55 });
       const tentWallMat = getSimpleMat("tentWall", 0x7a9069, { roughness: 0.95 });
@@ -3599,7 +3762,8 @@
       const propCoverKinds = new Set([
         "desk", "rv_computer", "rv_luxury_computer", "tent_laptop",
         "rv_kitchen", "rv_luxury_kitchen", "rv_bunk", "rv_luxury_bed",
-        "rv_safe", "rv_luxury_safe", "rv_closet", "rv_cab", "rv_luxury_cab", "rv_luxury_lounge"
+        "rv_safe", "rv_luxury_safe", "rv_closet", "rv_cab", "rv_luxury_cab", "rv_luxury_lounge",
+        "dumpster", "utility_crate"
       ]);
       const coveredRects = [];
       const treeProps = [];
@@ -3820,9 +3984,14 @@
           if (isCoveredByProp(w)) continue;
           addBox(worldGroup, w.x, 0, w.y, w.w, 26, w.h, counterMat);
         } else if (w.kind === "pillar") {
-          if (isCoveredByPointProps(w, pillarCoverProps)) continue;
-          const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
-          if (lot && lot.isIndoor) {
+          if (isCoveredByProp(w) || isCoveredByPointProps(w, pillarCoverProps)) continue;
+          const pcx = w.x + w.w / 2;
+          const pcy = w.y + w.h / 2;
+          const lot = findLotAt(bp.lots || [], pcx, pcy, w.lotId);
+          const insideBuilding = lot && lot.isIndoor && getLotBuildingRects(lot).some(
+            (r) => pcx >= r.x && pcx <= r.x + r.w && pcy >= r.y && pcy <= r.y + r.h
+          );
+          if (insideBuilding) {
             queueWorldBox(w.x, 0, w.y, w.w, getLotWallHeight(lot), w.h, getLotInteriorMat(lot, false), 64, 120);
           } else {
             addBox(worldGroup, w.x, 0, w.y, w.w, 28, w.h, pillarMat);
@@ -3849,7 +4018,46 @@
             queueStaticInstance("sphere", hedgeMat, bx, 40 + ((b % 2) * 2.5), bz, br, br * 0.65, br);
           }
         } else if (w.kind === "yard_fence") {
-          addBox(worldGroup, w.x, 0, w.y, w.w, 38, w.h, fenceMat);
+          if (w.style === "industrial") {
+            const isHoriz = w.w >= w.h;
+            const span = isHoriz ? w.w : w.h;
+            const fcx = w.x + w.w / 2;
+            const fcz = w.y + w.h / 2;
+            const panelH = 40;
+            const tileSz = 14;
+            const pGeo = trackDisposable(new THREE.PlaneGeometry(span, panelH));
+            const uv = pGeo.attributes.uv;
+            for (let ui = 0; ui < uv.count; ui++) {
+              uv.setXY(ui, uv.getX(ui) * (span / tileSz), uv.getY(ui) * (panelH / tileSz));
+            }
+            uv.needsUpdate = true;
+            const pMesh = new THREE.Mesh(pGeo, chainLinkMat);
+            pMesh.position.set(fcx, 22, fcz);
+            pMesh.rotation.y = isHoriz ? 0 : Math.PI / 2;
+            worldGroup.add(pMesh);
+
+            // Slim steel top & bottom rails
+            if (isHoriz) {
+              queueStaticInstance("box", chainLinkSteelMat, fcx, 42.4, fcz, span, 1.6, 1.6);
+              queueStaticInstance("box", chainLinkSteelMat, fcx, 1.6, fcz, span, 1.6, 1.6);
+            } else {
+              queueStaticInstance("box", chainLinkSteelMat, fcx, 42.4, fcz, 1.6, 1.6, span);
+              queueStaticInstance("box", chainLinkSteelMat, fcx, 1.6, fcz, 1.6, 1.6, span);
+            }
+
+            // Slim cylindrical end & intermediate line posts
+            const segCount = Math.max(1, Math.round(span / 56));
+            const postR = 1.4;
+            for (let pi = 0; pi <= segCount; pi++) {
+              const frac = pi / segCount;
+              const px = isHoriz ? w.x + postR + frac * Math.max(0, w.w - postR * 2) : fcx;
+              const pz = isHoriz ? fcz : w.y + postR + frac * Math.max(0, w.h - postR * 2);
+              queueStaticInstance("cyl", chainLinkSteelMat, px, 22.5, pz, postR, 45, postR);
+              queueStaticInstance("dome", chainLinkSteelMat, px, 45, pz, postR * 1.1, postR * 0.8, postR * 1.1);
+            }
+          } else {
+            addBox(worldGroup, w.x, 0, w.y, w.w, 38, w.h, fenceMat);
+          }
         } else if (w.kind === "perimeter") {
           queueWorldBox(w.x, 0, w.y, w.w, 110, w.h, perimMat, 96, 96);
           const perimChance = Math.round(WORLD_POLISH.perimeterDecalChance * 100);
@@ -3984,23 +4192,26 @@
 
       // --- Road Surface Decals (weathered manhole covers & curb-hugging storm grates, batched) ---
       if (!bp.isHideout && bp.roadCentersX && bp.roadCentersY) {
-        const roadW = bp.world.roadWidth || 144;
+        const roadW = bp.world.roadWidth || 288;
+        const cwLen = bp.world.crosswalkWidth || 68;
+        const interClear = Math.max(roadW * WORLD_POLISH.stormGrateInterMult, roadW / 2 + cwLen + 20);
         const nearInter = (x, y) => {
           for (let iy = 0; iy < bp.roadCentersY.length; iy++) {
             for (let ix = 0; ix < bp.roadCentersX.length; ix++) {
-              if (Math.hypot(x - bp.roadCentersX[ix], y - bp.roadCentersY[iy]) < roadW * WORLD_POLISH.stormGrateInterMult) return true;
+              if (Math.hypot(x - bp.roadCentersX[ix], y - bp.roadCentersY[iy]) < interClear) return true;
             }
           }
           return false;
         };
-        const minC = (bp.world.borderWall || 20) + 60;
+        const minC = (bp.world.borderWall || 20) + (bp.world.sidewalkWidth || 96) + 20;
         const maxWX = worldW - minC;
         const maxWY = worldH - minC;
+        const manholeLaneOff = Math.round(roadW * 0.22);
         for (const ry of bp.roadCentersY) {
           for (let x = minC + 100; x < maxWX; x += 260) {
             if (nearInter(x, ry)) continue;
             const h = Math.abs(Math.round(x * 7 + ry * 13));
-            const laneOff = ((h % 2) ? 26 : -26);
+            const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
             pushDecalQuad(roadDecalMat, "road_manhole", x, 0.16, ry + laneOff, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
             _roadDecalCount++;
           }
@@ -4017,7 +4228,7 @@
           for (let y = minC + 120; y < maxWY; y += 260) {
             if (nearInter(rx, y)) continue;
             const h = Math.abs(Math.round(rx * 13 + y * 7));
-            const laneOff = ((h % 2) ? 26 : -26);
+            const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
             pushDecalQuad(roadDecalMat, "road_manhole", rx + laneOff, 0.16, y, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
             _roadDecalCount++;
           }
@@ -4462,6 +4673,30 @@
           queueStaticInstance("cyl", benchMetalMat, pr.x, 1.5, pr.y, br * 1.12, 3, br * 1.12);
           queueStaticInstance("cyl", bollardBodyMat, pr.x, 13, pr.y, br, 26, br);
           queueStaticInstance("dome", bollardCapMat, pr.x, 26, pr.y, br, br * 0.78, br);
+        } else if (pr.kind === "wheel_stop") {
+          const wcx = pr.x + pr.w / 2;
+          const wcz = pr.y + pr.h / 2;
+          pushContactShadow(wcx, wcz, pr.w + 4, pr.h + 4, 0.26);
+          queueStaticInstance("box", stoneMat, wcx, 2.5, wcz, pr.w, 5, pr.h);
+        } else if (pr.kind === "yard_gate_post") {
+          const gr = 1.8;
+          const gateSteelMat = getSimpleMat("chainLinkSteel", 0x64748b, { roughness: 0.45, metalness: 0.6 });
+          queueStaticInstance("cyl", gateSteelMat, pr.x, 23, pr.y, gr, 46, gr);
+          queueStaticInstance("dome", gateSteelMat, pr.x, 46, pr.y, gr * 1.1, gr * 0.8, gr * 1.1);
+        } else if (pr.kind === "dumpster") {
+          const dcx = pr.x + pr.w / 2;
+          const dcz = pr.y + pr.h / 2;
+          pushContactShadow(dcx, dcz, pr.w + 10, pr.h + 10, 0.28);
+          const dumpsterMat = getSimpleMat("dumpsterBody", 0x263a32, { roughness: 0.78, metalness: 0.35 });
+          queueStaticInstance("box", dumpsterMat, dcx, 17, dcz, pr.w, 34, pr.h);
+          queueStaticInstance("box", benchMetalMat, dcx, 35.5, dcz, pr.w + 2, 3.5, pr.h + 2);
+        } else if (pr.kind === "utility_crate") {
+          const ucx = pr.x + pr.w / 2;
+          const ucz = pr.y + pr.h / 2;
+          pushContactShadow(ucx, ucz, pr.w + 8, pr.h + 8, 0.28);
+          queueStaticInstance("box", darkWoodMat, ucx, 2.5, ucz, pr.w, 5, pr.h);
+          queueStaticInstance("box", woodMat, ucx - pr.w * 0.14, 15, ucz - pr.h * 0.10, pr.w * 0.56, 20, pr.h * 0.56);
+          queueStaticInstance("cyl", metalMat, ucx + pr.w * 0.24, 17, ucz + pr.h * 0.22, 8, 24, 8);
         } else if (pr.kind === "street_clutter") {
           const csSz = pr.style === "fire_hydrant" ? 16 : 20;
           pushContactShadow(pr.x, pr.y, csSz, csSz, 0.28);
@@ -6258,7 +6493,16 @@
           } else if (z.kind === "sidewalk" || z.kind === "perimeter_sidewalk") {
             mctx.fillStyle = "#2b303a";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
-          } else if (z.kind === "alley" || z.kind === "walkway") {
+          } else if (z.kind === "alley") {
+            mctx.fillStyle = "#171c26";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "parking_pad") {
+            mctx.fillStyle = "#1d2533";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "service_yard") {
+            mctx.fillStyle = "#252c38";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "walkway") {
             mctx.fillStyle = "#232833";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
           } else if (z.kind === "park") {
@@ -6285,6 +6529,10 @@
           if (l.walkwayRect) {
             mctx.fillStyle = "#475569";
             mctx.fillRect(l.walkwayRect.x * scale, l.walkwayRect.y * scale, Math.max(2, l.walkwayRect.w * scale), Math.max(2, l.walkwayRect.h * scale));
+          }
+          if (l.alleyRect) {
+            mctx.fillStyle = "#171c26";
+            mctx.fillRect(l.alleyRect.x * scale, l.alleyRect.y * scale, Math.max(2, l.alleyRect.w * scale), Math.max(2, l.alleyRect.h * scale));
           }
         }
 

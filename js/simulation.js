@@ -1257,10 +1257,10 @@
     const wt = (bp.world && bp.world.wallThickness) || 16;
     let targetLot = null;
     for (const lot of bp.lots || []) {
-      if (
-        (lot.buildingRect && pointInRect(targetX, targetY, lot.buildingRect)) ||
-        (lot.extraRect && pointInRect(targetX, targetY, lot.extraRect))
-      ) {
+      const parts = lot.buildingParts && lot.buildingParts.length
+        ? lot.buildingParts
+        : [lot.buildingRect, lot.extraRect].filter(Boolean);
+      if (parts.some((r) => pointInRect(targetX, targetY, r))) {
         targetLot = lot;
         break;
       }
@@ -1327,14 +1327,13 @@
     let targetLot = null;
     let targetRect = null;
     for (const lot of bp.lots || []) {
-      if (lot.extraRect && pointInRect(x, y, lot.extraRect)) {
+      const parts = lot.buildingParts && lot.buildingParts.length
+        ? lot.buildingParts
+        : [lot.extraRect, lot.buildingRect].filter(Boolean);
+      const hitPart = parts.find((r) => pointInRect(x, y, r));
+      if (hitPart) {
         targetLot = lot;
-        targetRect = lot.extraRect;
-        break;
-      }
-      if (lot.buildingRect && pointInRect(x, y, lot.buildingRect)) {
-        targetLot = lot;
-        targetRect = lot.buildingRect;
+        targetRect = hitPart;
         break;
       }
     }
@@ -1456,14 +1455,13 @@
   }
 
   function panelCoversPoint(panel, lot, x, y) {
-    if (!lot || !lot.extraRect) return true;
+    if (!lot) return true;
+    const parts = lot.buildingParts && lot.buildingParts.length
+      ? lot.buildingParts
+      : [lot.buildingRect, lot.extraRect].filter(Boolean);
+    if (parts.length < 2) return true;
     if (panel.structureRect && pointInRect(x, y, panel.structureRect)) return true;
-    if (
-      lot.buildingRect &&
-      lot.extraRect &&
-      !pointInRect(x, y, lot.buildingRect) &&
-      !pointInRect(x, y, lot.extraRect)
-    ) {
+    if (!parts.some((r) => pointInRect(x, y, r))) {
       return true;
     }
     return false;
