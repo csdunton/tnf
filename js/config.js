@@ -628,6 +628,86 @@
     return { ...sanitizeAppearance(a) };
   }
 
+  const HUMANOID_VARIANTS = {
+    cop: [
+      { id: "cop_navy", skin: "#e6ba96", hair: "#1f1916", hat: "#0f172a", shirt: "#1e3a8a", shirtAccent: "#facc15", shirtPattern: "uniform", pants: "#0f172a", shoes: "#020617", belt: "#0b0f17", badge: "#facc15", shortSleeve: false },
+      { id: "cop_cobalt", skin: "#c88f65", hair: "#141414", hat: "#111827", shirt: "#1d4ed8", shirtAccent: "#e2e8f0", shirtPattern: "uniform", pants: "#111827", shoes: "#090d16", belt: "#0b0f17", badge: "#facc15", shortSleeve: true },
+      { id: "cop_slate", skin: "#8d5b3c", hair: "#0f0f10", hat: "#0f172a", shirt: "#334155", shirtAccent: "#38bdf8", shirtPattern: "uniform", pants: "#0f172a", shoes: "#020617", belt: "#090d16", badge: "#cbd5e1", shortSleeve: false },
+      { id: "cop_patrol", skin: "#f0c8a8", hair: "#4a3321", hat: "#172554", shirt: "#1e40af", shirtAccent: "#facc15", shirtPattern: "uniform", pants: "#172554", shoes: "#020617", belt: "#0b0f17", badge: "#facc15", shortSleeve: true }
+    ],
+    clerk: [
+      { id: "clerk_blue", skin: "#e8be9e", hair: "#3f2e21", shirt: "#0ea5e9", shirtAccent: "#1e3a8a", shirtPattern: "apron", pants: "#334155", shoes: "#1e293b", belt: "#111827", shortSleeve: true },
+      { id: "clerk_green", skin: "#c68e62", hair: "#1c1917", shirt: "#16a34a", shirtAccent: "#f8fafc", shirtPattern: "apron", pants: "#1f2937", shoes: "#111827", belt: "#1c1917", shortSleeve: true },
+      { id: "clerk_red", skin: "#f0cbb0", hair: "#6b3d24", shirt: "#dc2626", shirtAccent: "#fef3c7", shirtPattern: "apron", pants: "#374151", shoes: "#0f172a", belt: "#1f2937", shortSleeve: true }
+    ],
+    jeweler: [
+      { id: "jeweler_charcoal", skin: "#f0c9ad", hair: "#27272a", shirt: "#1f2937", shirtAccent: "#f5b942", shirtPattern: "suit", pants: "#111827", shoes: "#090d16", belt: "#090d16", shortSleeve: false },
+      { id: "jeweler_burgundy", skin: "#d19b72", hair: "#1e1b18", shirt: "#581c3a", shirtAccent: "#e2e8f0", shirtPattern: "suit", pants: "#18181b", shoes: "#090d16", belt: "#090d16", shortSleeve: false },
+      { id: "jeweler_navy", skin: "#9a6443", hair: "#141414", shirt: "#1e293b", shirtAccent: "#d946ef", shirtPattern: "suit", pants: "#0f172a", shoes: "#090d16", belt: "#090d16", shortSleeve: false }
+    ],
+    pawnbroker: [
+      { id: "pawn_olive", skin: "#dfaf8c", hair: "#475569", shirt: "#6b4f35", shirtAccent: "#4d7c0f", shirtPattern: "vest", pants: "#292524", shoes: "#1c1917", belt: "#1c1917", shortSleeve: false },
+      { id: "pawn_rust", skin: "#b87f58", hair: "#292524", shirt: "#9a3412", shirtAccent: "#334155", shirtPattern: "vest", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", shortSleeve: true },
+      { id: "pawn_denim", skin: "#ecc3a5", hair: "#78350f", shirt: "#3b5998", shirtAccent: "#78350f", shirtPattern: "vest", pants: "#334155", shoes: "#1c1917", belt: "#1c1917", shortSleeve: false }
+    ],
+    teller: [
+      { id: "teller_crisp", skin: "#e8be9e", hair: "#3b2618", shirt: "#e2e8f0", shirtAccent: "#1e3a8a", shirtPattern: "suit", pants: "#1e293b", shoes: "#0f172a", belt: "#0f172a", shortSleeve: false },
+      { id: "teller_sky", skin: "#c99269", hair: "#18181b", shirt: "#bae6fd", shirtAccent: "#0f172a", shirtPattern: "suit", pants: "#1f2937", shoes: "#090d16", belt: "#0f172a", shortSleeve: false },
+      { id: "teller_slate", skin: "#8d5b3c", hair: "#141414", shirt: "#cbd5e1", shirtAccent: "#b45309", shirtPattern: "suit", pants: "#0f172a", shoes: "#090d16", belt: "#0f172a", shortSleeve: false }
+    ],
+    attendant: [
+      { id: "att_teal", skin: "#e4b693", hair: "#27272a", shirt: "#0f766e", shirtAccent: "#facc15", shirtPattern: "workshirt", pants: "#1e293b", shoes: "#0f172a", belt: "#0f172a", shortSleeve: true },
+      { id: "att_cobalt", skin: "#b98057", hair: "#18181b", shirt: "#2563eb", shirtAccent: "#fb923c", shirtPattern: "workshirt", pants: "#1f2937", shoes: "#111827", belt: "#111827", shortSleeve: true },
+      { id: "att_gray", skin: "#f0cbb0", hair: "#52525b", shirt: "#475569", shirtAccent: "#38bdf8", shirtPattern: "workshirt", pants: "#0f172a", shoes: "#020617", belt: "#111827", shortSleeve: true }
+    ],
+    guard: [
+      { id: "guard_slate", skin: "#d9a37b", hair: "#1f2937", hat: "#1f2937", shirt: "#475569", shirtAccent: "#e2e8f0", shirtPattern: "uniform", pants: "#1e293b", shoes: "#0f172a", belt: "#0b0f17", badge: "#cbd5e1", shortSleeve: false },
+      { id: "guard_dark", skin: "#915d3e", hair: "#0f0f10", hat: "#0f172a", shirt: "#334155", shirtAccent: "#facc15", shirtPattern: "uniform", pants: "#0f172a", shoes: "#020617", belt: "#0b0f17", badge: "#cbd5e1", shortSleeve: true },
+      { id: "guard_steel", skin: "#e8be9e", hair: "#3f2e21", hat: "#1e293b", shirt: "#64748b", shirtAccent: "#38bdf8", shirtPattern: "uniform", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", badge: "#cbd5e1", shortSleeve: false }
+    ],
+    civilian: [
+      { id: "civ_sky", skin: "#e8be9e", hair: "#3f2e21", shirt: "#0ea5e9", shirtAccent: "#e0f2fe", shirtPattern: "casual", pants: "#334155", shoes: "#1e293b", belt: "#1e293b", shortSleeve: true },
+      { id: "civ_emerald", skin: "#c68e62", hair: "#1e293b", shirt: "#10b981", shirtAccent: "#064e3b", shirtPattern: "hoodie", pants: "#1f2937", shoes: "#111827", belt: "#111827", shortSleeve: false },
+      { id: "civ_amber", skin: "#8d5b3c", hair: "#18181b", shirt: "#f97316", shirtAccent: "#fef3c7", shirtPattern: "casual", pants: "#374151", shoes: "#0f172a", belt: "#1f2937", shortSleeve: true },
+      { id: "civ_violet", skin: "#f0cbb0", hair: "#52525b", shirt: "#a855f7", shirtAccent: "#f3e8ff", shirtPattern: "hoodie", pants: "#1e293b", shoes: "#0f172a", belt: "#0f172a", shortSleeve: false }
+    ]
+  };
+
+  function hashVariantSeed(val) {
+    if (typeof val === "number" && Number.isFinite(val)) return Math.abs(Math.floor(val));
+    const s = String(val == null ? 0 : val);
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+      h = ((h * 31) + s.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h);
+  }
+
+  function resolveHumanoidVariant(role, seedOrIndex, customAppearance) {
+    if (role === "player") {
+      const app = sanitizeAppearance(customAppearance);
+      return {
+        id: `player_${app.head}_${app.body}_${app.shoes}_${app.backpack}`,
+        skin: "#e8be9e",
+        hair: app.head,
+        hat: app.head,
+        shirt: app.body,
+        shirtAccent: "#f5b942",
+        shirtPattern: "hoodie",
+        pants: "#1e293b",
+        shoes: app.shoes,
+        belt: "#111827",
+        backpack: app.backpack,
+        shortSleeve: false,
+        shorts: false
+      };
+    }
+    const list = HUMANOID_VARIANTS[role] || HUMANOID_VARIANTS.civilian;
+    const idx = hashVariantSeed(seedOrIndex) % list.length;
+    const entry = list[idx];
+    return { ...entry, shorts: Boolean(entry.shorts) };
+  }
+
   const HIDEOUT_SHED_DEF = {
     cost: 750,
     size: 200,
@@ -1241,6 +1321,8 @@
     HIDEOUT_GRASS_LEVELS,
     PLAYER_APPEARANCE_DEFAULTS,
     PLAYER_COLOR_SWATCHES,
+    HUMANOID_VARIANTS,
+    resolveHumanoidVariant,
     sanitizeAppearance,
     cloneAppearance,
     HIDEOUT_SHED_DEF,

@@ -2245,14 +2245,14 @@
         if (!isWild && !isExtreme) {
           const zx = lx + pad;
           const zy = ly + pad;
-          const zw = 170;
-          const zh = 128;
+          const zw = 204;
+          const zh = 148;
           zones.push({ kind: "extract", x: zx, y: zy, w: zw, h: zh });
           extractZone = { x: zx, y: zy, w: zw, h: zh };
           spawn = { x: zx + zw / 2, y: zy + zh + 34 };
 
-          props.push({ kind: "van", x: zx + 26, y: zy + 20, w: 116, h: 52 });
-          walls.push({ x: zx + 26, y: zy + 20, w: 116, h: 52, kind: "vehicle" });
+          props.push({ kind: "van", x: zx + 24, y: zy + 22, w: 156, h: 66 });
+          walls.push({ x: zx + 24, y: zy + 22, w: 156, h: 66, kind: "vehicle" });
 
           walls.push({ x: lx + lotSize - pad - 80, y: ly + lotSize - pad - 24, w: 80, h: 24, kind: "hedge" });
 
@@ -2276,16 +2276,16 @@
           // Wild: SE Loading Dock with NW cover hedges, tree, and bollards
           const bx = lx + pad;
           const by = ly + pad;
-          const zw = 176;
-          const zh = 134;
+          const zw = 204;
+          const zh = 150;
           const zx = lx + lotSize - pad - zw;
           const zy = ly + lotSize - pad - zh;
           zones.push({ kind: "extract", x: zx, y: zy, w: zw, h: zh });
           extractZone = { x: zx, y: zy, w: zw, h: zh };
           spawn = { x: zx - 36, y: zy + zh / 2 };
 
-          props.push({ kind: "van", x: zx + 30, y: zy + 42, w: 116, h: 52 });
-          walls.push({ x: zx + 30, y: zy + 42, w: 116, h: 52, kind: "vehicle" });
+          props.push({ kind: "van", x: zx + 24, y: zy + 42, w: 156, h: 66 });
+          walls.push({ x: zx + 24, y: zy + 42, w: 156, h: 66, kind: "vehicle" });
 
           walls.push({ x: bx + 8, y: by + 8, w: 96, h: 20, kind: "hedge" });
           walls.push({ x: bx + 8, y: by + 28, w: 20, h: 72, kind: "hedge" });
@@ -2316,16 +2316,16 @@
           const bx = lx + pad;
           const by = ly + pad;
           const bw = lotSize - pad * 2;
-          const zw = 184;
-          const zh = 136;
+          const zw = 204;
+          const zh = 148;
           const zx = cx - zw / 2;
           const zy = cy - zh / 2;
           zones.push({ kind: "extract", x: zx, y: zy, w: zw, h: zh });
           extractZone = { x: zx, y: zy, w: zw, h: zh };
           spawn = { x: cx, y: by + 282 };
 
-          props.push({ kind: "van", x: cx - 58, y: by + 130, w: 116, h: 52 });
-          walls.push({ x: cx - 58, y: by + 130, w: 116, h: 52, kind: "vehicle" });
+          props.push({ kind: "van", x: cx - 78, y: by + 132, w: 156, h: 66 });
+          walls.push({ x: cx - 78, y: by + 132, w: 156, h: 66, kind: "vehicle" });
 
           walls.push({ x: bx + 8, y: by + 72, w: 34, h: 176, kind: "building" });
           walls.push({ x: bx + bw - 42, y: by + 72, w: 34, h: 176, kind: "building" });

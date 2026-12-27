@@ -658,6 +658,54 @@
     const lowPolyConeGeo = new THREE.ConeGeometry(1, 1, 7);
     const domeCapGeo = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
     const unitOctGeo = new THREE.OctahedronGeometry(1, 0);
+    // Shared articulated humanoid rig geometries (module-level, never disposed on blueprint clear)
+    const humanTorsoGeo = new THREE.CylinderGeometry(0.96, 0.80, 1, 8);
+    const humanLimbGeo = new THREE.CylinderGeometry(0.86, 0.78, 1, 8);
+    const humanJointGeo = new THREE.IcosahedronGeometry(1, 0);
+    const humanNeckGeo = new THREE.CylinderGeometry(0.75, 0.85, 1, 7);
+    const humanShoulderSlopeGeo = new THREE.CylinderGeometry(0.42, 0.96, 1, 8);
+    const humanShoulderCapGeo = new THREE.SphereGeometry(0.86, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.52);
+    const humanEyeGeo = (() => {
+      const g = new THREE.CylinderGeometry(1, 1, 0.22, 8);
+      g.rotateZ(Math.PI / 2);
+      return g;
+    })();
+    const humanMaskSlitGeo = (() => {
+      const g = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true, -0.72, 1.44);
+      g.rotateY(Math.PI / 2);
+      return g;
+    })();
+    function buildFootprintGeo(sideSign) {
+      // 2D (x, y) rotates via rotateX(-PI/2) -> 3D (x, y_up, -y)
+      // sideSign = -1 (left foot, medial is -y), +1 (right foot, medial is +y)
+      const s = new THREE.Shape();
+      const sy = (val) => val * sideSign;
+      // Start at back of rounded heel
+      s.moveTo(-2.45, sy(0));
+      // Rounded heel -> outer lateral arch -> rounded forefoot/ball -> toe tip
+      s.bezierCurveTo(-2.45, sy(-1.15), -1.75, sy(-1.68), -0.85, sy(-1.68));
+      s.bezierCurveTo(0.15, sy(-1.68), 0.75, sy(-1.66), 2.15, sy(-2.08));
+      s.bezierCurveTo(3.45, sy(-2.42), 5.25, sy(-1.62), 5.25, sy(0.18));
+      // Rounded toe tip -> inner forefoot -> narrower inner midfoot arch -> heel
+      s.bezierCurveTo(5.25, sy(1.62), 3.72, sy(2.26), 2.35, sy(2.02));
+      s.bezierCurveTo(1.25, sy(1.82), 0.55, sy(1.16), -0.55, sy(1.22));
+      s.bezierCurveTo(-1.55, sy(1.28), -2.45, sy(1.02), -2.45, sy(0));
+      s.closePath();
+      const g = new THREE.ExtrudeGeometry(s, {
+        depth: 1.95,
+        bevelEnabled: true,
+        bevelThickness: 0.45,
+        bevelSize: 0.24,
+        bevelSegments: 1,
+        curveSegments: 5
+      });
+      g.rotateX(-Math.PI / 2);
+      g.computeBoundingBox();
+      if (g.boundingBox) g.translate(0, -g.boundingBox.min.y, 0);
+      return g;
+    }
+    const humanFootGeoL = buildFootprintGeo(-1);
+    const humanFootGeoR = buildFootprintGeo(1);
 
     // Cached soft radial glow texture for static street/lamp ground pools
     function makeRadialGlowTex() {
@@ -5996,65 +6044,7 @@
           queueStaticInstance("sphere", warmGlowMat, pr.x, by, pr.y, 3.5, 3.5, 3.5);
           animatedLights.push({ key: `pr_${pr.x}_${pr.y}`, x: pr.x, y: by - 2, z: pr.y, color: 0xffe4a8, intensity: 1.6, distance: 210, kind: "porch" });
         } else if (pr.kind === "van") {
-          // Dark charcoal getaway van matching original top-down design (no clipping box wall)
-          const cx = pr.x + pr.w / 2;
-          const cz = pr.y + pr.h / 2;
-          const bodyMat = getSimpleMat("vanBody", 0x1f2937, { roughness: 0.55, metalness: 0.28 });
-          const trimMat = getSimpleMat("vanTrim", 0x475569, { roughness: 0.42, metalness: 0.45 });
-          const hoodMat = getSimpleMat("vanHood", 0x273244, { roughness: 0.5, metalness: 0.3 });
-          const glassMatV = getSimpleMat("vanGlass", 0x0f172a, { roughness: 0.12, metalness: 0.72, emissive: 0x38bdf8, emissiveIntensity: 0.1 });
-          const rubberMat = getSimpleMat("vanWheel", 0x0b0f17, { roughness: 0.92 });
-          const hubMat = getSimpleMat("vanHub", 0x64748b, { roughness: 0.35, metalness: 0.7 });
-          const tailMat = getBasicMat("vanTail", 0xef4444);
-
-          // Main cargo body (rear 82 units)
-          const cargoLen = pr.w - 30;
-          addBox(worldGroup, pr.x, 8, pr.y, cargoLen, 42, pr.h, bodyMat);
-          // Front cab lower body & hood (front 30 units, +X)
-          addBox(worldGroup, pr.x + cargoLen, 8, pr.y + 1, 18, 38, pr.h - 2, hoodMat);
-          addBox(worldGroup, pr.x + cargoLen + 16, 8, pr.y + 2, 14, 21, pr.h - 4, hoodMat);
-          // Subtle steel bumper & belt trim
-          addBox(worldGroup, pr.x - 2, 8, pr.y + 1, pr.w + 4, 4, pr.h - 2, trimMat);
-          // Roof edge trim rail
-          addBox(worldGroup, pr.x + 1, 49, pr.y + 1, cargoLen - 2, 2.2, pr.h - 2, trimMat);
-          // Front windshield
-          addBox(worldGroup, pr.x + cargoLen + 12, 28, pr.y + 5, 11, 15, pr.h - 10, glassMatV);
-          // Side cab windows
-          addBox(worldGroup, pr.x + cargoLen - 2, 29, pr.y + 0.2, 16, 12, 1.5, glassMatV);
-          addBox(worldGroup, pr.x + cargoLen - 2, 29, pr.y + pr.h - 1.7, 16, 12, 1.5, glassMatV);
-          // Side mirrors
-          addBox(worldGroup, pr.x + cargoLen + 10, 29, pr.y - 4.5, 4, 6, 4, trimMat);
-          addBox(worldGroup, pr.x + cargoLen + 10, 29, pr.y + pr.h + 0.5, 4, 6, 4, trimMat);
-          // Rear double-door vertical seam + handles
-          addBox(worldGroup, pr.x - 0.6, 13, cz - 0.6, 1.2, 32, 1.2, rubberMat);
-          addBox(worldGroup, pr.x - 0.8, 25, cz - 5, 1.2, 4, 1.6, trimMat);
-          addBox(worldGroup, pr.x - 0.8, 25, cz + 3.4, 1.2, 4, 1.6, trimMat);
-
-          // Four cylindrical tucked rubber tires with steel hubcaps
-          const wheelOffsets = [
-            [pr.x + 24, pr.y + 2.5],
-            [pr.x + pr.w - 28, pr.y + 2.5],
-            [pr.x + 24, pr.y + pr.h - 2.5],
-            [pr.x + pr.w - 28, pr.y + pr.h - 2.5]
-          ];
-          for (const [wx, wz] of wheelOffsets) {
-            queueStaticInstance("cyl", rubberMat, wx, 8.2, wz, 8.2, 6, 8.2, Math.PI / 2, 0, 0);
-            queueStaticInstance("cyl", hubMat, wx, 8.2, wz + (wz < cz ? -2.9 : 2.9), 4.1, 1.2, 4.1, Math.PI / 2, 0, 0);
-          }
-
-          // Low-profile amber roof strobe lightbar
-          addBox(worldGroup, pr.x + cargoLen - 16, 50.5, cz - 11, 8, 2.5, 22, trimMat);
-          const beacon = new THREE.Mesh(unitBoxGeo, getBasicMat("vanBeacon", 0xf5b942));
-          beacon.position.set(pr.x + cargoLen - 12, 54.2, cz);
-          beacon.scale.set(5.5, 3, 18);
-          worldGroup.add(beacon);
-          vanBeacons.push({ mesh: beacon, phase: 0 });
-
-          // Headlights (+X) & Taillights (-X)
-          addBox(worldGroup, pr.x + pr.w, 17, pr.y + 6, 1.5, 5, 8, warmGlowMat);
-          addBox(worldGroup, pr.x + pr.w, 17, pr.y + pr.h - 14, 1.5, 5, 8, warmGlowMat);
-          addBox(worldGroup, pr.x - 1.5, 17, pr.y + 5, 1.5, 9, 5, tailMat);
-          addBox(worldGroup, pr.x - 1.5, 17, pr.y + pr.h - 10, 1.5, 9, 5, tailMat);
+          buildCargoVan(pr, "getaway_black");
         } else if (pr.kind === "rv_computer" || pr.kind === "rv_luxury_computer" || pr.kind === "tent_laptop") {
           const isLux = pr.kind === "rv_luxury_computer";
           addBox(worldGroup, pr.x, 0, pr.y, pr.w, 26, pr.h, isLux ? getSimpleMat("luxDesk", 0x1e293b) : woodMat);
@@ -6090,155 +6080,737 @@
       }
     }
 
-    // --- Low-Poly Human Figure Factory ---
-    function createLowPolyHuman(palette, role) {
+    // --- Modular Cargo Van Factory (classic low-poly chassis, non-armored) ---
+    const VEHICLE_PALETTES = {
+      getaway_black: {
+        body: 0x11151c,
+        hood: 0x161c26,
+        roof: 0x1b2230,
+        trim: 0x2e3745,
+        bumper: 0x1d2430,
+        grille: 0x0b0f16,
+        glass: 0x0b1524,
+        glassEmissive: 0x38bdf8,
+        rubber: 0x090c12,
+        hub: 0x6b7280,
+        seam: 0x070a0f,
+        plate: 0xd1d5db,
+        tail: 0xdc2626,
+        turn: 0xf59e0b,
+        beacon: 0xf5b942
+      }
+    };
+
+    function buildCargoVan(pr, paletteKey = "getaway_black", targetGroup = worldGroup) {
+      const pal = VEHICLE_PALETTES[paletteKey] || VEHICLE_PALETTES.getaway_black;
+      const pk = paletteKey;
+      const cx = pr.x + pr.w / 2;
+      const cz = pr.y + pr.h / 2;
+      const bodyMat = getSimpleMat(`van_${pk}_body`, pal.body);
+      const hoodMat = getSimpleMat(`van_${pk}_hood`, pal.hood);
+      const roofMat = getSimpleMat(`van_${pk}_roof`, pal.roof);
+      const trimMat = getSimpleMat(`van_${pk}_trim`, pal.trim);
+      const bumperMat = getSimpleMat(`van_${pk}_bumper`, pal.bumper);
+      const grilleMat = getSimpleMat(`van_${pk}_grille`, pal.grille);
+      const glassMatV = getSimpleMat(`van_${pk}_glass`, pal.glass, {
+        emissive: pal.glassEmissive,
+        emissiveIntensity: 0.14
+      });
+      const rubberMat = getSimpleMat(`van_${pk}_rubber`, pal.rubber);
+      const hubMat = getSimpleMat(`van_${pk}_hub`, pal.hub);
+      const seamMat = getSimpleMat(`van_${pk}_seam`, pal.seam);
+      const plateMat = getSimpleMat(`van_${pk}_plate`, pal.plate);
+      const tailMat = getBasicMat(`van_${pk}_tail`, pal.tail);
+      const turnMat = getBasicMat(`van_${pk}_turn`, pal.turn);
+      const beaconMat = getBasicMat(`van_${pk}_beacon`, pal.beacon);
+      const headLightMat = getBasicMat("warmBulb", 0xffe4a8);
+
+      const isWorld = targetGroup === worldGroup;
+      const vanBox = (x, y0, z, w, h, d, mat) => addBox(targetGroup, x, y0, z, w, h, d, mat);
+      const addPart = (geoKey, mat, px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+        if (isWorld) {
+          queueStaticInstance(geoKey, mat, px, py, pz, sx, sy, sz, rx, ry, rz);
+          return null;
+        }
+        const m = new THREE.Mesh(batchGeos[geoKey], mat);
+        m.position.set(px, py, pz);
+        m.scale.set(sx, sy, sz);
+        if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+        targetGroup.add(m);
+        return m;
+      };
+
+      const baseY = 10.5;
+      const bodyH = 53.5; // Cargo roof at y = 64
+      const roofTop = baseY + bodyH;
+      const cargoLen = Math.round(pr.w * 0.71);
+      const cabStart = pr.x + cargoLen;
+      const cabLen = pr.w - cargoLen;
+      const wheelR = 10.5;
+      const wheelW = 7.2;
+
+      // Main cargo box & subtle beveled roof crown
+      vanBox(pr.x, baseY, pr.y, cargoLen, bodyH, pr.h, bodyMat);
+      vanBox(pr.x + 2.5, roofTop, pr.y + 3, cargoLen - 5, 3.2, pr.h - 6, roofMat);
+
+      // Horizontal side beltline molding along cargo flanks
+      vanBox(pr.x + 1, baseY + 21, pr.y - 0.6, cargoLen - 2, 2.2, 0.8, trimMat);
+      vanBox(pr.x + 1, baseY + 21, pr.y + pr.h - 0.2, cargoLen - 2, 2.2, 0.8, trimMat);
+      // Lower rocker trim skirts
+      vanBox(pr.x + 2, baseY - 0.5, pr.y - 0.5, pr.w - 4, 3.2, 0.9, bumperMat);
+      vanBox(pr.x + 2, baseY - 0.5, pr.y + pr.h - 0.4, pr.w - 4, 3.2, 0.9, bumperMat);
+
+      // Subtle cargo side panel seam lines & sliding curb-side door (+Z)
+      const slideStart = pr.x + cargoLen * 0.48;
+      const slideW = cargoLen * 0.44;
+      vanBox(slideStart, baseY + 4, pr.y + pr.h - 0.35, 1.0, bodyH - 9, 0.8, seamMat);
+      vanBox(slideStart + slideW, baseY + 4, pr.y + pr.h - 0.35, 1.0, bodyH - 9, 0.8, seamMat);
+      vanBox(slideStart, baseY + bodyH - 5.5, pr.y + pr.h - 0.35, slideW, 1.0, 0.8, seamMat);
+      vanBox(slideStart, baseY + 20, pr.y + pr.h + 0.1, slideW * 0.72, 1.4, 0.7, seamMat); // track groove
+      vanBox(slideStart + 5, baseY + 25, pr.y + pr.h + 0.2, 4.5, 1.8, 1.0, hubMat); // door handle
+      // Subtle driver-side (-Z) vertical seam
+      vanBox(pr.x + cargoLen * 0.52, baseY + 4, pr.y - 0.45, 1.0, bodyH - 9, 0.8, seamMat);
+
+      // Rear double cargo doors (-X): split seam, perimeter seam, handles, plate, step bumper
+      vanBox(pr.x - 0.6, baseY + 3, cz - 0.6, 0.9, bodyH - 6, 1.2, seamMat);
+      vanBox(pr.x - 0.5, baseY + bodyH - 4, pr.y + 4, 0.8, 1.0, pr.h - 8, seamMat);
+      vanBox(pr.x - 0.5, baseY + 3.5, pr.y + 4, 0.8, 1.0, pr.h - 8, seamMat);
+      vanBox(pr.x - 0.5, baseY + 3.5, pr.y + 4, 0.8, bodyH - 7, 1.0, seamMat);
+      vanBox(pr.x - 0.5, baseY + 3.5, pr.y + pr.h - 5, 0.8, bodyH - 7, 1.0, seamMat);
+      vanBox(pr.x - 1.1, baseY + 23, cz - 5.2, 1.0, 5.2, 1.6, hubMat);
+      vanBox(pr.x - 1.1, baseY + 23, cz + 3.6, 1.0, 5.2, 1.6, hubMat);
+      vanBox(pr.x - 1.0, baseY + 12, cz - 6.5, 0.9, 5.0, 13, plateMat);
+      // Molded rear step bumper
+      vanBox(pr.x - 4.2, baseY - 2.0, pr.y + 1, 5.5, 5.2, pr.h - 2, bumperMat);
+      vanBox(pr.x - 4.4, baseY + 3.0, pr.y + 6, 4.2, 1.1, pr.h - 12, trimMat);
+
+      // Front cab upper cabin & sloped hood (+X)
+      const cabMidLen = Math.round(cabLen * 0.44);
+      const hoodStart = cabStart + cabMidLen - 2;
+      const hoodLen = pr.x + pr.w - hoodStart;
+      // Cab main box (tapered roof slightly shorter than cargo roof)
+      vanBox(cabStart, baseY, pr.y + 1, cabMidLen, bodyH - 2.5, pr.h - 2, hoodMat);
+      vanBox(cabStart + 1, roofTop - 2.5, pr.y + 3.5, cabMidLen - 3, 2.5, pr.h - 7, roofMat);
+      // Cab lower door section continuing smoothly under windshield
+      vanBox(cabStart, baseY, pr.y + 1, cabLen * 0.62, 27, pr.h - 2, hoodMat);
+      // Front engine hood block
+      vanBox(hoodStart, baseY, pr.y + 2, hoodLen, 25.5, pr.h - 4, hoodMat);
+      // Sloped hood deck lid
+      addPart(
+        "box",
+        roofMat,
+        hoodStart + hoodLen * 0.48,
+        baseY + 26.8,
+        cz,
+        hoodLen * 0.96,
+        3.2,
+        pr.h - 6,
+        0,
+        0,
+        -0.16
+      );
+      // Sloped front windshield (positive rz leans +Y top toward -X cab roof)
+      addPart(
+        "box",
+        glassMatV,
+        cabStart + cabMidLen + 4.2,
+        baseY + 37.5,
+        cz,
+        2.6,
+        25.5,
+        pr.h - 10,
+        0,
+        0,
+        0.54
+      );
+      // Windshield A-pillars (left/right frames)
+      addPart("box", hoodMat, cabStart + cabMidLen + 4.6, baseY + 37.5, pr.y + 3.2, 3.6, 26.5, 3.8, 0, 0, 0.54);
+      addPart("box", hoodMat, cabStart + cabMidLen + 4.6, baseY + 37.5, pr.y + pr.h - 3.2, 3.6, 26.5, 3.8, 0, 0, 0.54);
+
+      // Cab side windows (-Z and +Z) + door handles
+      vanBox(cabStart + 1.5, baseY + 28, pr.y + 0.1, cabMidLen + 2, 16.5, 1.4, glassMatV);
+      vanBox(cabStart + 1.5, baseY + 28, pr.y + pr.h - 1.5, cabMidLen + 2, 16.5, 1.4, glassMatV);
+      vanBox(cabStart + 3.5, baseY + 21, pr.y - 0.5, 4.2, 1.8, 1.0, hubMat);
+      vanBox(cabStart + 3.5, baseY + 21, pr.y + pr.h - 0.5, 4.2, 1.8, 1.0, hubMat);
+      // Side wing mirrors on slim stalks
+      vanBox(cabStart + cabMidLen - 3, baseY + 29, pr.y - 3.5, 2.2, 2.0, 4.0, trimMat);
+      vanBox(cabStart + cabMidLen - 4, baseY + 28, pr.y - 5.5, 3.8, 9.0, 2.2, bumperMat);
+      vanBox(cabStart + cabMidLen - 3, baseY + 29, pr.y + pr.h - 0.5, 2.2, 2.0, 4.0, trimMat);
+      vanBox(cabStart + cabMidLen - 4, baseY + 28, pr.y + pr.h + 3.3, 3.8, 9.0, 2.2, bumperMat);
+
+      // Molded front bumper & slatted dark-steel radiator grille (+X)
+      vanBox(pr.x + pr.w - 1.2, baseY - 2.0, pr.y + 1, 5.2, 7.2, pr.h - 2, bumperMat);
+      vanBox(pr.x + pr.w - 0.5, baseY + 7.5, pr.y + 14, 1.8, 13.5, pr.h - 28, grilleMat);
+      for (let gi = 0; gi < 3; gi++) {
+        vanBox(pr.x + pr.w + 0.5, baseY + 9.5 + gi * 4.0, pr.y + 15.5, 1.0, 1.4, pr.h - 31, trimMat);
+      }
+      vanBox(pr.x + pr.w + 3.5, baseY - 0.5, cz - 6.5, 0.9, 4.6, 13, plateMat);
+
+      // Headlights + amber corner turn signals (+X)
+      vanBox(pr.x + pr.w - 0.2, baseY + 12, pr.y + 4.5, 1.6, 6.2, 8.2, headLightMat);
+      vanBox(pr.x + pr.w - 0.2, baseY + 12, pr.y + pr.h - 12.7, 1.6, 6.2, 8.2, headLightMat);
+      vanBox(pr.x + pr.w - 0.3, baseY + 12, pr.y + 2.0, 1.6, 6.2, 2.6, turnMat);
+      vanBox(pr.x + pr.w - 0.3, baseY + 12, pr.y + pr.h - 4.6, 1.6, 6.2, 2.6, turnMat);
+
+      // Rear vertical taillight housings + high-mount center brake light (-X)
+      vanBox(pr.x - 1.4, baseY + 11, pr.y + 1.8, 1.4, 16, 4.2, tailMat);
+      vanBox(pr.x - 1.4, baseY + 11, pr.y + pr.h - 6.0, 1.4, 16, 4.2, tailMat);
+      vanBox(pr.x - 1.0, roofTop - 3.6, cz - 6, 1.2, 2.2, 12, tailMat);
+
+      // Four tucked rubber tires with steel/alloy hubcaps & matte wheel arch trim
+      const wheelXs = [pr.x + Math.round(pr.w * 0.19), pr.x + Math.round(pr.w * 0.80)];
+      const wheelZs = [pr.y + 3.2, pr.y + pr.h - 3.2];
+      for (const wx of wheelXs) {
+        for (const wz of wheelZs) {
+          const isLeft = wz < cz;
+          addPart("cyl", rubberMat, wx, wheelR, wz, wheelR, wheelW, wheelR, Math.PI / 2, 0, 0);
+          addPart("cyl", hubMat, wx, wheelR, wz + (isLeft ? -3.4 : 3.4), wheelR * 0.52, 1.4, wheelR * 0.52, Math.PI / 2, 0, 0);
+          // Matte fender arch brow over each wheel well
+          vanBox(wx - wheelR - 1.8, wheelR + wheelR - 0.2, isLeft ? pr.y - 0.9 : pr.y + pr.h - 0.7, (wheelR + 1.8) * 2, 2.8, 1.6, seamMat);
+        }
+      }
+
+      // Low-profile roof rack (2 side rails + 2 crossbars) + compact amber strobe beacon
+      vanBox(pr.x + 12, roofTop + 3.0, pr.y + 7, cargoLen - 24, 1.8, 2.0, trimMat);
+      vanBox(pr.x + 12, roofTop + 3.0, pr.y + pr.h - 9, cargoLen - 24, 1.8, 2.0, trimMat);
+      const bar1X = pr.x + 28;
+      const bar2X = pr.x + cargoLen - 26;
+      vanBox(bar1X, roofTop + 3.8, pr.y + 7, 3.0, 1.6, pr.h - 14, trimMat);
+      vanBox(bar2X, roofTop + 3.8, pr.y + 7, 3.0, 1.6, pr.h - 14, trimMat);
+      const beacon = new THREE.Mesh(unitBoxGeo, beaconMat);
+      beacon.position.set(bar2X + 1.5, roofTop + 6.9, cz);
+      beacon.scale.set(5.8, 2.8, 16);
+      targetGroup.add(beacon);
+      if (isWorld) vanBeacons.push({ mesh: beacon, phase: 0 });
+      return { group: targetGroup, beacon };
+    }
+
+    // --- Shared Articulated Low-Poly Humanoid Rig (Texture/Color-Swap Ready) ---
+    function toCssHex(val, fallback) {
+      if (typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val)) return val.toLowerCase();
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return `#${(val & 0xffffff).toString(16).padStart(6, "0")}`;
+      }
+      return fallback;
+    }
+
+    function normalizeHumanoidVariant(input, role) {
+      if (input && typeof input === "object" && input.shirt && input.skin) {
+        return {
+          id: input.id || `${role}_${input.shirt}_${input.pants || "#1e293b"}`,
+          skin: toCssHex(input.skin, "#e8be9e"),
+          hair: toCssHex(input.hair || input.head, "#1e293b"),
+          hat: toCssHex(input.hat || input.hair || input.head, "#0f172a"),
+          shirt: toCssHex(input.shirt, "#1d4ed8"),
+          shirtAccent: toCssHex(input.shirtAccent, "#f5b942"),
+          shirtPattern: input.shirtPattern || (role === "cop" ? "uniform" : role === "player" ? "hoodie" : "casual"),
+          pants: toCssHex(input.pants, "#1e293b"),
+          shoes: toCssHex(input.shoes, "#0f172a"),
+          belt: toCssHex(input.belt, "#0b0f17"),
+          badge: toCssHex(input.badge, "#facc15"),
+          backpack: toCssHex(input.backpack, "#44403c"),
+          shortSleeve: Boolean(input.shortSleeve),
+          shorts: Boolean(input.shorts)
+        };
+      }
+      const pal = input || {};
+      return {
+        id: `${role}_legacy_${pal.body || 0}_${pal.head || 0}_${pal.shoes || 0}_${pal.backpack || 0}`,
+        skin: "#e8be9e",
+        hair: toCssHex(pal.head, "#1e293b"),
+        hat: toCssHex(pal.head, "#0f172a"),
+        shirt: toCssHex(pal.body, "#1d4ed8"),
+        shirtAccent: role === "cop" ? "#facc15" : "#e2e8f0",
+        shirtPattern: role === "cop" ? "uniform" : role === "player" ? "hoodie" : "casual",
+        pants: toCssHex(pal.pants, "#1e293b"),
+        shoes: toCssHex(pal.shoes, "#0f172a"),
+        belt: "#0b0f17",
+        badge: "#facc15",
+        backpack: toCssHex(pal.backpack, "#44403c"),
+        shortSleeve: false,
+        shorts: false
+      };
+    }
+
+    function makeHumanTorsoTex(v) {
+      const key = `hum_torso_${v.shirt}_${v.shirtAccent}_${v.shirtPattern}_${v.belt}`;
+      return makeCanvasTex(key, 64, (ctx, s) => {
+        // Base fabric + subtle shading
+        ctx.fillStyle = v.shirt;
+        ctx.fillRect(0, 0, s, s);
+        const shade = ctx.createLinearGradient(0, 0, 0, s);
+        shade.addColorStop(0, "rgba(255,255,255,0.10)");
+        shade.addColorStop(0.55, "rgba(0,0,0,0)");
+        shade.addColorStop(1, "rgba(0,0,0,0.22)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, s, s);
+
+        // Pattern centered at u=0.5 (x=32 -> +X chest front when mesh rotation.y = -PI/2)
+        const cx = s / 2;
+        if (v.shirtPattern === "uniform") {
+          // Collar & button placket
+          ctx.fillStyle = "rgba(0,0,0,0.28)";
+          ctx.fillRect(cx - 1, 8, 2, 46);
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 10, 0, 20, 6);
+          ctx.fillRect(cx - 18, 2, 8, 3); // epaulettes
+          ctx.fillRect(cx + 10, 2, 8, 3);
+          // Chest pockets
+          ctx.fillStyle = "rgba(0,0,0,0.24)";
+          ctx.fillRect(cx - 11, 18, 8, 9);
+          ctx.fillRect(cx + 3, 18, 8, 9);
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 11, 18, 8, 2);
+          ctx.fillRect(cx + 3, 18, 8, 2);
+        } else if (v.shirtPattern === "apron") {
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 12, 14, 24, 42);
+          ctx.fillRect(cx - 9, 0, 3, 14);
+          ctx.fillRect(cx + 6, 0, 3, 14);
+          ctx.fillStyle = "rgba(0,0,0,0.18)";
+          ctx.fillRect(cx - 9, 34, 18, 12);
+        } else if (v.shirtPattern === "suit") {
+          // Crisp inner shirt V & tie
+          ctx.fillStyle = "#f1f5f9";
+          ctx.beginPath();
+          ctx.moveTo(cx - 7, 0);
+          ctx.lineTo(cx + 7, 0);
+          ctx.lineTo(cx, 26);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 2, 4, 4, 28);
+          ctx.fillStyle = "rgba(0,0,0,0.26)";
+          ctx.fillRect(cx - 1, 26, 2, 28);
+        } else if (v.shirtPattern === "vest") {
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 16, 4, 13, 50);
+          ctx.fillRect(cx + 3, 4, 13, 50);
+          ctx.fillStyle = "rgba(0,0,0,0.22)";
+          ctx.fillRect(cx - 14, 30, 8, 10);
+          ctx.fillRect(cx + 6, 30, 8, 10);
+        } else if (v.shirtPattern === "workshirt") {
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(0, 34, s, 5);
+          ctx.fillRect(0, 44, s, 4);
+          ctx.fillStyle = "rgba(255,255,255,0.65)";
+          ctx.fillRect(cx - 11, 16, 9, 5);
+        } else if (v.shirtPattern === "hoodie") {
+          ctx.fillStyle = "rgba(0,0,0,0.18)";
+          ctx.fillRect(cx - 11, 36, 22, 13);
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(cx - 4, 4, 2, 15);
+          ctx.fillRect(cx + 2, 4, 2, 15);
+          ctx.fillStyle = "rgba(0,0,0,0.22)";
+          ctx.fillRect(0, 50, s, 4);
+        } else {
+          // Casual crew neck + subtle chest band
+          ctx.fillStyle = v.shirtAccent;
+          ctx.fillRect(0, 22, s, 6);
+          ctx.fillStyle = "rgba(0,0,0,0.18)";
+          ctx.fillRect(cx - 7, 0, 14, 4);
+        }
+
+        // Waist belt band + front buckle
+        ctx.fillStyle = v.belt;
+        ctx.fillRect(0, s - 9, s, 9);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(cx - 3, s - 8, 6, 7);
+      });
+    }
+
+    function makeHumanPantsTex(v) {
+      const key = `hum_pants_${v.pants}_${v.belt}`;
+      return makeCanvasTex(key, 64, (ctx, s) => {
+        ctx.fillStyle = v.pants;
+        ctx.fillRect(0, 0, s, s);
+        const shade = ctx.createLinearGradient(0, 0, 0, s);
+        shade.addColorStop(0, "rgba(255,255,255,0.06)");
+        shade.addColorStop(1, "rgba(0,0,0,0.24)");
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = v.belt;
+        ctx.fillRect(0, 0, s, 8);
+        ctx.fillStyle = "rgba(0,0,0,0.18)";
+        ctx.fillRect(s * 0.24, 8, 2, s - 8);
+        ctx.fillRect(s * 0.74, 8, 2, s - 8);
+      });
+    }
+
+    function getHumanoidMaterials(v) {
+      const torsoTex = makeHumanTorsoTex(v);
+      const shirtHex = parseInt(v.shirt.slice(1), 16);
+      const skinHex = parseInt(v.skin.slice(1), 16);
+      const hairHex = parseInt(v.hair.slice(1), 16);
+      const hatHex = parseInt(v.hat.slice(1), 16);
+      const pantsHex = parseInt(v.pants.slice(1), 16);
+      const shoeHex = parseInt(v.shoes.slice(1), 16);
+      const beltHex = parseInt(v.belt.slice(1), 16);
+      const badgeHex = parseInt(v.badge.slice(1), 16);
+      const bagHex = parseInt(v.backpack.slice(1), 16);
+      const sleeveMat = getSimpleMat(`hum_sleeve_${v.shirt}`, shirtHex);
+      const skinMat = getSimpleMat(`hum_skin_${v.skin}`, skinHex);
+      const pantsSolidMat = getSimpleMat(`hum_pants_solid_${v.pants}`, pantsHex);
+      const pantsTex = v.shorts ? makeHumanPantsTex(v) : null;
+      return {
+        skinMat,
+        hairMat: getSimpleMat(`hum_hair_${v.hair}`, hairHex),
+        hatMat: getSimpleMat(`hum_hat_${v.hat}`, hatHex),
+        torsoMat: getSimpleMat(`hum_torso_mat_${v.id}`, 0xffffff, { map: torsoTex }),
+        sleeveMat,
+        forearmMat: v.shortSleeve ? skinMat : sleeveMat,
+        pantsMat: v.shorts
+          ? getSimpleMat(`hum_pants_mat_${v.pants}_${v.belt}`, 0xffffff, { map: pantsTex })
+          : pantsSolidMat,
+        pantsSolidMat,
+        shinMat: v.shorts ? skinMat : pantsSolidMat,
+        shoeMat: getSimpleMat(`hum_shoe_${v.shoes}`, shoeHex),
+        beltMat: getSimpleMat(`hum_belt_${v.belt}`, beltHex),
+        badgeMat: getSimpleMat(`hum_badge_${v.badge}`, badgeHex),
+        backpackMat: getSimpleMat(`hum_bag_${v.backpack}`, bagHex),
+        eyeMat: getBasicMat("hum_eye", 0x0f172a),
+        gunMat: getSimpleMat("pistol", 0x111827)
+      };
+    }
+
+    function applyHumanoidVariant(fig, variantInput, role) {
+      const v = normalizeHumanoidVariant(variantInput, role);
+      if (fig.variantKey === v.id) return;
+      const m = getHumanoidMaterials(v);
+      const s = fig.materialSlots;
+      if (!s) return;
+      for (const mesh of s.skin) mesh.material = m.skinMat;
+      for (const mesh of s.hair) mesh.material = m.hairMat;
+      for (const mesh of s.hat) mesh.material = m.hatMat;
+      for (const mesh of s.torso) mesh.material = m.torsoMat;
+      for (const mesh of s.sleeve) mesh.material = m.sleeveMat;
+      for (const mesh of s.forearm) mesh.material = m.forearmMat;
+      for (const mesh of s.pants) mesh.material = m.pantsMat;
+      for (const mesh of s.pantsSolid) mesh.material = m.pantsSolidMat;
+      for (const mesh of s.shin) mesh.material = m.shinMat;
+      for (const mesh of s.shoes) mesh.material = m.shoeMat;
+      for (const mesh of s.belt) mesh.material = m.beltMat;
+      for (const mesh of s.badge) mesh.material = m.badgeMat;
+      for (const mesh of s.backpack) mesh.material = m.backpackMat;
+      fig.variantKey = v.id;
+    }
+
+    function createLowPolyHuman(paletteOrVariant, role) {
+      const v = normalizeHumanoidVariant(paletteOrVariant, role);
+      const m = getHumanoidMaterials(v);
+      const slots = {
+        skin: [], hair: [], hat: [], torso: [], sleeve: [], forearm: [],
+        pants: [], pantsSolid: [], shin: [], shoes: [], belt: [], badge: [], backpack: []
+      };
+      const track = (arr, mesh) => {
+        arr.push(mesh);
+        return mesh;
+      };
+
       const root = new THREE.Group();
       const bodyPivot = new THREE.Group();
       root.add(bodyPivot);
 
-      const skinMat = getSimpleMat("skin", 0xe8be9e, { roughness: 0.78 });
-      const headMat = getSimpleMat(`head_${palette.head}`, palette.head, { roughness: 0.75 });
-      const shirtMat = getSimpleMat(`body_${palette.body}`, palette.body, { roughness: 0.78 });
-      const pantsMat = getSimpleMat(`pants_${palette.pants || 0x1e293b}`, palette.pants || 0x1e293b, { roughness: 0.85 });
-      const shoeMat = getSimpleMat(`shoe_${palette.shoes}`, palette.shoes, { roughness: 0.85 });
-      const gunMat = getSimpleMat("pistol", 0x111827, { roughness: 0.4, metalness: 0.65 });
+      // Pelvis bridging hips & lower torso
+      const pelvis = track(slots.pantsSolid, new THREE.Mesh(humanTorsoGeo, m.pantsSolidMat));
+      pelvis.position.set(0, 23.0, 0);
+      pelvis.scale.set(4.5, 4.0, 7.6);
+      bodyPivot.add(pelvis);
 
-      // Legs
-      const legL = new THREE.Group();
-      legL.position.set(0, 22, -4.2);
-      const legLMesh = new THREE.Mesh(unitBoxGeo, pantsMat);
-      legLMesh.position.set(0, -10, 0);
-      legLMesh.scale.set(5.8, 20, 5.5);
-      legL.add(legLMesh);
-      const shoeL = new THREE.Mesh(unitBoxGeo, shoeMat);
-      shoeL.position.set(1.5, -20.5, 0);
-      shoeL.scale.set(8.5, 4, 5.8);
-      legL.add(shoeL);
-      bodyPivot.add(legL);
+      // Legs: Hip -> Thigh -> Knee pivot -> Shin -> Shoe (solid uniform pants unless v.shorts)
+      function buildLeg(zOffset) {
+        const leg = new THREE.Group();
+        leg.position.set(0, 23.0, zOffset);
 
-      const legR = new THREE.Group();
-      legR.position.set(0, 22, 4.2);
-      const legRMesh = new THREE.Mesh(unitBoxGeo, pantsMat);
-      legRMesh.position.set(0, -10, 0);
-      legRMesh.scale.set(5.8, 20, 5.5);
-      legR.add(legRMesh);
-      const shoeR = new THREE.Mesh(unitBoxGeo, shoeMat);
-      shoeR.position.set(1.5, -20.5, 0);
-      shoeR.scale.set(8.5, 4, 5.8);
-      legR.add(shoeR);
-      bodyPivot.add(legR);
+        const hipJoint = track(slots.pantsSolid, new THREE.Mesh(humanJointGeo, m.pantsSolidMat));
+        hipJoint.scale.set(2.15, 2.05, 2.1);
+        leg.add(hipJoint);
 
-      // Torso (faces +X locally)
-      const torso = new THREE.Mesh(unitBoxGeo, shirtMat);
-      torso.position.set(0, 32, 0);
-      torso.scale.set(9.5, 20, 15.5);
-      bodyPivot.add(torso);
+        const thigh = track(slots.pantsSolid, new THREE.Mesh(humanLimbGeo, m.pantsSolidMat));
+        thigh.position.set(0, -5.2, 0);
+        thigh.scale.set(3.0, 11.6, 2.95);
+        leg.add(thigh);
 
-      // Head
-      const head = new THREE.Mesh(unitBoxGeo, role === "player" || role === "cop" ? headMat : skinMat);
-      head.position.set(0.5, 48.5, 0);
-      head.scale.set(10.5, 11, 10.5);
-      bodyPivot.add(head);
+        const knee = new THREE.Group();
+        knee.position.set(0, -11.2, 0);
+        leg.add(knee);
 
-      // Eyes / face direction cue on +X
-      const eyeMat = getBasicMat("eye", role === "cop" ? 0x0f172a : 0x111827);
-      const eyeL = new THREE.Mesh(unitBoxGeo, eyeMat);
-      eyeL.position.set(5.9, 49, -2.5);
-      eyeL.scale.set(0.8, 1.8, 1.8);
-      bodyPivot.add(eyeL);
-      const eyeR = new THREE.Mesh(unitBoxGeo, eyeMat);
-      eyeR.position.set(5.9, 49, 2.5);
-      eyeR.scale.set(0.8, 1.8, 1.8);
-      bodyPivot.add(eyeR);
+        const kneeJoint = track(slots.shin, new THREE.Mesh(humanJointGeo, m.shinMat));
+        kneeJoint.scale.set(1.90, 1.82, 1.86);
+        knee.add(kneeJoint);
 
-      // Arms
-      const armL = new THREE.Group();
-      armL.position.set(0, 40, -10);
-      const armLMesh = new THREE.Mesh(unitBoxGeo, shirtMat);
-      armLMesh.position.set(0, -8, 0);
-      armLMesh.scale.set(4.8, 16, 4.8);
-      armL.add(armLMesh);
-      bodyPivot.add(armL);
+        const shin = track(slots.shin, new THREE.Mesh(humanLimbGeo, m.shinMat));
+        shin.position.set(0, -4.6, 0);
+        shin.scale.set(2.65, 10.6, 2.6);
+        knee.add(shin);
 
-      const armR = new THREE.Group();
-      armR.position.set(0, 40, 10);
-      const armRMesh = new THREE.Mesh(unitBoxGeo, shirtMat);
-      armRMesh.position.set(0, -8, 0);
-      armRMesh.scale.set(4.8, 16, 4.8);
-      armR.add(armRMesh);
-      bodyPivot.add(armR);
+        const footGeo = zOffset < 0 ? humanFootGeoL : humanFootGeoR;
+        const shoe = track(slots.shoes, new THREE.Mesh(footGeo, m.shoeMat));
+        shoe.position.set(0, -11.8, 0);
+        knee.add(shoe);
+
+        bodyPivot.add(leg);
+        return { leg, knee };
+      }
+      const { leg: legL, knee: kneeL } = buildLeg(-3.7);
+      const { leg: legR, knee: kneeR } = buildLeg(3.7);
+
+      // Torso group (faces +X locally)
+      const torsoGroup = new THREE.Group();
+      torsoGroup.position.set(0, 24.0, 0);
+      bodyPivot.add(torsoGroup);
+
+      const torsoMesh = track(slots.torso, new THREE.Mesh(humanTorsoGeo, m.torsoMat));
+      torsoMesh.position.set(0, 7.7, 0);
+      torsoMesh.rotation.y = -Math.PI / 2; // Align u=0.5 front texture to +X
+      torsoMesh.scale.set(8.2, 15.4, 5.4);
+      torsoGroup.add(torsoMesh);
+
+      // Tapered upper torso / shoulder slope joining torso rim smoothly into the neck base
+      const shoulderSlope = track(slots.sleeve, new THREE.Mesh(humanShoulderSlopeGeo, m.sleeveMat));
+      shoulderSlope.position.set(0, 16.85, 0);
+      shoulderSlope.rotation.y = -Math.PI / 2;
+      shoulderSlope.scale.set(8.2, 3.1, 5.4);
+      torsoGroup.add(shoulderSlope);
+
+      const neckMesh = track(slots.skin, new THREE.Mesh(humanNeckGeo, m.skinMat));
+      neckMesh.position.set(0.25, 19.6, 0);
+      neckMesh.scale.set(2.55, 4.6, 2.45);
+      torsoGroup.add(neckMesh);
+
+      // Rounded/faceted low-poly head
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0.4, 23.4, 0);
+      torsoGroup.add(headGroup);
+
+      const headIsMasked = role === "player";
+      const headMesh = track(headIsMasked ? slots.hair : slots.skin, new THREE.Mesh(lowPolySphereGeo, headIsMasked ? m.hairMat : m.skinMat));
+      headMesh.scale.set(4.8, 5.5, 4.5);
+      headGroup.add(headMesh);
+
+      if (headIsMasked) {
+        const eyeSlit = track(slots.skin, new THREE.Mesh(humanMaskSlitGeo, m.skinMat));
+        eyeSlit.position.set(0, 0.65, 0);
+        eyeSlit.scale.set(4.86, 1.65, 4.56);
+        headGroup.add(eyeSlit);
+      }
+
+      // Flush curved low-profile eyes facing +X
+      const eyeX = headIsMasked ? 4.54 : 4.44;
+      const eyeL = new THREE.Mesh(humanEyeGeo, m.eyeMat);
+      eyeL.position.set(eyeX, 0.65, -1.62);
+      eyeL.scale.set(1.0, 0.72, 0.66);
+      eyeL.rotation.set(0, 0.34, 0.08);
+      headGroup.add(eyeL);
+      const eyeR = new THREE.Mesh(humanEyeGeo, m.eyeMat);
+      eyeR.position.set(eyeX, 0.65, 1.62);
+      eyeR.scale.set(1.0, 0.72, 0.66);
+      eyeR.rotation.set(0, -0.34, 0.08);
+      headGroup.add(eyeR);
+
+      // Arms: Shoulder -> Upper arm -> Elbow pivot -> Forearm -> Hand
+      function buildArm(zOffset) {
+        const arm = new THREE.Group();
+        arm.position.set(0, 15.2, zOffset);
+
+        const shoulderCap = track(slots.sleeve, new THREE.Mesh(humanShoulderCapGeo, m.sleeveMat));
+        shoulderCap.position.set(0, -0.05, 0);
+        shoulderCap.scale.set(2.22, 1.55, 2.22);
+        arm.add(shoulderCap);
+
+        const upperArm = track(slots.sleeve, new THREE.Mesh(humanLimbGeo, m.sleeveMat));
+        upperArm.position.set(0, -4.1, 0);
+        upperArm.scale.set(2.22, 8.2, 2.22);
+        arm.add(upperArm);
+
+        const elbow = new THREE.Group();
+        elbow.position.set(0, -8.2, 0);
+        arm.add(elbow);
+
+        const elbowJoint = track(slots.forearm, new THREE.Mesh(humanJointGeo, m.forearmMat));
+        elbowJoint.scale.set(1.50, 1.46, 1.48);
+        elbow.add(elbowJoint);
+
+        const forearm = track(slots.forearm, new THREE.Mesh(humanLimbGeo, m.forearmMat));
+        forearm.position.set(0, -3.4, 0);
+        forearm.scale.set(1.95, 8.0, 1.92);
+        elbow.add(forearm);
+
+        const hand = track(slots.skin, new THREE.Mesh(lowPolySphereGeo, m.skinMat));
+        hand.position.set(0.2, -8.0, 0);
+        hand.scale.set(1.65, 1.85, 1.45);
+        elbow.add(hand);
+
+        torsoGroup.add(arm);
+        return { arm, elbow };
+      }
+      const { arm: armL, elbow: elbowL } = buildArm(-7.75);
+      const { arm: armR, elbow: elbowR } = buildArm(7.75);
 
       let gunMesh = null;
       let phoneMesh = null;
       let sirenL = null;
       let sirenR = null;
 
-      if (role === "cop") {
-        // Police cap + visor + badge + pistol + shoulder sirens
-        const cap = new THREE.Mesh(unitBoxGeo, getSimpleMat("copCap", 0x0f172a));
-        cap.position.set(0.5, 55, 0);
-        cap.scale.set(11.5, 3.5, 11.5);
-        bodyPivot.add(cap);
-        const visor = new THREE.Mesh(unitBoxGeo, getSimpleMat("copVisor", 0x020617));
-        visor.position.set(6.5, 53.5, 0);
-        visor.scale.set(4.5, 1.5, 10.5);
-        bodyPivot.add(visor);
-        const badge = new THREE.Mesh(unitBoxGeo, getSimpleMat("copBadge", 0xfacc15, { metalness: 0.7, roughness: 0.25 }));
-        badge.position.set(5.1, 35, 3.5);
-        badge.scale.set(0.9, 3.2, 2.5);
-        bodyPivot.add(badge);
-
-        gunMesh = new THREE.Mesh(unitBoxGeo, gunMat);
-        gunMesh.position.set(3.5, -14, 0);
-        gunMesh.scale.set(9, 3.2, 2.2);
-        gunMesh.visible = false;
-        armR.add(gunMesh);
-
-        sirenL = new THREE.Mesh(lowPolySphereGeo, getBasicMat("sirenR", 0xef4444));
-        sirenL.position.set(0, 44, -8.5);
-        sirenL.scale.set(2.5, 2.5, 2.5);
-        sirenL.visible = false;
-        bodyPivot.add(sirenL);
-
-        sirenR = new THREE.Mesh(lowPolySphereGeo, getBasicMat("sirenB", 0x3b82f6));
-        sirenR.position.set(0, 44, 8.5);
-        sirenR.scale.set(2.5, 2.5, 2.5);
-        sirenR.visible = false;
-        bodyPivot.add(sirenR);
-      } else if (role === "civ") {
-        // Hair cap
-        const hair = new THREE.Mesh(unitBoxGeo, headMat);
-        hair.position.set(0.1, 54.4, 0);
-        hair.scale.set(11, 3, 11);
-        bodyPivot.add(hair);
-
-        phoneMesh = new THREE.Mesh(unitBoxGeo, getBasicMat("civPhone", 0x38bdf8));
-        phoneMesh.position.set(2.5, -14, 0);
-        phoneMesh.scale.set(2, 4.5, 3.2);
-        phoneMesh.visible = false;
-        armR.add(phoneMesh);
-      } else if (role === "player") {
-        const bag = new THREE.Mesh(unitBoxGeo, getSimpleMat(`bag_${palette.backpack}`, palette.backpack || 0x44403c));
-        bag.position.set(-7.5, 33, 0);
-        bag.scale.set(6, 15, 11);
-        bodyPivot.add(bag);
+      function attachPistol(elbowPivot) {
+        const g = new THREE.Group();
+        g.position.set(0.4, -8.2, 0);
+        // When arm is raised ~PI/2 around +Z, local -Y points forward (+X) and local -X points down (-Y)
+        const grip = new THREE.Mesh(unitBoxGeo, m.gunMat);
+        grip.position.set(-1.2, -0.4, 0);
+        grip.scale.set(3.4, 1.9, 1.5);
+        g.add(grip);
+        const slide = new THREE.Mesh(unitBoxGeo, m.gunMat);
+        slide.position.set(1.2, -2.5, 0);
+        slide.scale.set(1.8, 6.8, 1.5);
+        g.add(slide);
+        g.visible = false;
+        elbowPivot.add(g);
+        return g;
       }
 
-      return { root, bodyPivot, legL, legR, armL, armR, gunMesh, phoneMesh, sirenL, sirenR };
+      if (role === "cop") {
+        // Police peaked cap + dark visor + cap emblem + chest badge + duty buckle + pistol + shoulder sirens
+        const capCrown = track(slots.hat, new THREE.Mesh(domeCapGeo, m.hatMat));
+        capCrown.position.set(0.1, 3.2, 0);
+        capCrown.scale.set(5.35, 3.2, 5.1);
+        headGroup.add(capCrown);
+
+        const capBand = track(slots.hat, new THREE.Mesh(unitBoxGeo, m.hatMat));
+        capBand.position.set(0.2, 3.1, 0);
+        capBand.scale.set(10.0, 1.6, 9.6);
+        headGroup.add(capBand);
+
+        const visor = new THREE.Mesh(unitBoxGeo, getSimpleMat("copVisor", 0x020617));
+        visor.position.set(5.8, 2.7, 0);
+        visor.scale.set(4.0, 0.9, 8.6);
+        visor.rotation.z = -0.18;
+        headGroup.add(visor);
+
+        const capEmblem = track(slots.badge, new THREE.Mesh(unitOctGeo, m.badgeMat));
+        capEmblem.position.set(5.2, 4.3, 0);
+        capEmblem.scale.set(0.6, 1.1, 0.9);
+        headGroup.add(capEmblem);
+
+        const badge = track(slots.badge, new THREE.Mesh(unitBoxGeo, m.badgeMat));
+        badge.position.set(5.0, 12.2, 3.1);
+        badge.scale.set(0.8, 2.6, 2.1);
+        torsoGroup.add(badge);
+
+        const buckle = track(slots.badge, new THREE.Mesh(unitBoxGeo, m.badgeMat));
+        buckle.position.set(4.5, 1.2, 0);
+        buckle.scale.set(0.7, 1.6, 2.6);
+        torsoGroup.add(buckle);
+
+        gunMesh = attachPistol(elbowR);
+
+        sirenL = new THREE.Mesh(lowPolySphereGeo, getBasicMat("sirenR", 0xef4444));
+        sirenL.position.set(0, 19.8, -7.8);
+        sirenL.scale.set(2.3, 2.3, 2.3);
+        sirenL.visible = false;
+        torsoGroup.add(sirenL);
+
+        sirenR = new THREE.Mesh(lowPolySphereGeo, getBasicMat("sirenB", 0x3b82f6));
+        sirenR.position.set(0, 19.8, 7.8);
+        sirenR.scale.set(2.3, 2.3, 2.3);
+        sirenR.visible = false;
+        torsoGroup.add(sirenR);
+      } else if (role === "civ") {
+        // Layered low-poly hair dome + back hair block
+        const hairDome = track(slots.hair, new THREE.Mesh(domeCapGeo, m.hairMat));
+        hairDome.position.set(-0.35, 1.8, 0);
+        hairDome.scale.set(5.1, 4.2, 4.85);
+        hairDome.rotation.z = 0.22;
+        headGroup.add(hairDome);
+
+        const hairBack = track(slots.hair, new THREE.Mesh(lowPolySphereGeo, m.hairMat));
+        hairBack.position.set(-2.5, 0.2, 0);
+        hairBack.scale.set(2.8, 4.0, 4.15);
+        headGroup.add(hairBack);
+
+        phoneMesh = new THREE.Mesh(unitBoxGeo, getBasicMat("civPhone", 0x38bdf8));
+        phoneMesh.position.set(1.2, -8.3, -0.8);
+        phoneMesh.scale.set(1.5, 4.0, 2.5);
+        phoneMesh.visible = false;
+        elbowR.add(phoneMesh);
+      } else if (role === "player") {
+        // Snug beanie/balaclava top + contoured heist backpack + shoulder straps + optional pistol
+        const beanie = track(slots.hair, new THREE.Mesh(domeCapGeo, m.hairMat));
+        beanie.position.set(-0.1, 2.4, 0);
+        beanie.scale.set(5.0, 3.6, 4.75);
+        headGroup.add(beanie);
+
+        const bagMain = track(slots.backpack, new THREE.Mesh(unitBoxGeo, m.backpackMat));
+        bagMain.position.set(-6.4, 9.5, 0);
+        bagMain.scale.set(5.2, 13.5, 10.6);
+        torsoGroup.add(bagMain);
+
+        const bagFlap = track(slots.backpack, new THREE.Mesh(unitBoxGeo, m.backpackMat));
+        bagFlap.position.set(-6.9, 15.2, 0);
+        bagFlap.scale.set(5.8, 3.4, 11.2);
+        torsoGroup.add(bagFlap);
+
+        const strapL = track(slots.belt, new THREE.Mesh(unitBoxGeo, m.beltMat));
+        strapL.position.set(-0.2, 11.2, -4.6);
+        strapL.scale.set(9.4, 11.5, 1.4);
+        torsoGroup.add(strapL);
+
+        const strapR = track(slots.belt, new THREE.Mesh(unitBoxGeo, m.beltMat));
+        strapR.position.set(-0.2, 11.2, 4.6);
+        strapR.scale.set(9.4, 11.5, 1.4);
+        torsoGroup.add(strapR);
+
+        gunMesh = attachPistol(elbowR);
+      }
+
+      return {
+        root,
+        bodyPivot,
+        torsoGroup,
+        headGroup,
+        legL,
+        legR,
+        kneeL,
+        kneeR,
+        armL,
+        armR,
+        elbowL,
+        elbowR,
+        gunMesh,
+        phoneMesh,
+        sirenL,
+        sirenR,
+        materialSlots: slots,
+        variantKey: v.id
+      };
     }
 
     function animateHuman(fig, entity, role, time) {
       fig.root.position.set(entity.x, 0, entity.y);
       fig.root.rotation.y = -entity.angle;
 
+      // Reset secondary pose rotations each frame
+      fig.armL.rotation.set(0, 0, 0);
+      fig.armR.rotation.set(0, 0, 0);
+      fig.elbowL.rotation.set(0, 0, 0);
+      fig.elbowR.rotation.set(0, 0, 0);
+      fig.kneeL.rotation.set(0, 0, 0);
+      fig.kneeR.rotation.set(0, 0, 0);
+      fig.torsoGroup.rotation.set(0, 0, 0);
+      fig.headGroup.rotation.set(0, 0, 0);
+
       const isDown = Boolean(entity.dead) || (entity.knockoutTimer && entity.knockoutTimer > 0);
       if (isDown) {
         fig.bodyPivot.rotation.set(0, 0, Math.PI / 2);
-        fig.bodyPivot.position.set(0, 6.5, 0);
-        fig.legL.rotation.z = 0;
-        fig.legR.rotation.z = 0;
-        fig.armL.rotation.z = 0;
-        fig.armR.rotation.z = 0;
+        fig.bodyPivot.position.set(0, 6.2, 0);
+        fig.legL.rotation.z = 0.14;
+        fig.legR.rotation.z = -0.08;
+        fig.kneeL.rotation.z = -0.35;
+        fig.kneeR.rotation.z = -0.18;
+        fig.armL.rotation.z = 0.35;
+        fig.armR.rotation.z = -0.25;
+        fig.elbowL.rotation.z = 0.45;
+        fig.elbowR.rotation.z = 0.30;
         if (fig.gunMesh) fig.gunMesh.visible = false;
         if (fig.phoneMesh) fig.phoneMesh.visible = false;
         if (fig.sirenL) fig.sirenL.visible = false;
@@ -6246,17 +6818,38 @@
         return;
       }
 
-      fig.bodyPivot.rotation.set(0, 0, 0);
-      fig.bodyPivot.position.set(0, 0, 0);
+      const amp = Math.min(1.25, entity.strideAmp || 0);
+      const phase = entity.walkPhase || 0;
+      const isFast = Boolean(entity.sprinting) || (role === "cop" && entity.state === "chase") || amp > 0.95;
 
-      const swing = Math.sin(entity.walkPhase || 0) * (entity.strideAmp || 0) * 0.55;
+      fig.bodyPivot.rotation.set(0, 0, 0);
+      fig.bodyPivot.position.set(0, Math.abs(Math.sin(phase)) * amp * (isFast ? 1.8 : 1.0), 0);
+      fig.torsoGroup.rotation.z = -amp * (isFast ? 0.12 : 0.05);
+
+      const swing = Math.sin(phase) * amp * (isFast ? 0.62 : 0.48);
       fig.legL.rotation.z = swing;
       fig.legR.rotation.z = -swing;
+      // Negative knee rotation.z flexes shin backward (-X)
+      fig.kneeL.rotation.z = -(0.05 + amp * (isFast ? 0.80 : 0.52) * Math.max(0, Math.sin(phase - 0.85)));
+      fig.kneeR.rotation.z = -(0.05 + amp * (isFast ? 0.80 : 0.52) * Math.max(0, Math.sin(phase + Math.PI - 0.85)));
+
+      // Positive elbow rotation.z bends forearm forward/upward (+X)
+      const armBaseSwing = swing * (isFast ? 0.88 : 0.68);
+      fig.armL.rotation.z = -armBaseSwing;
+      fig.armR.rotation.z = armBaseSwing;
+      fig.elbowL.rotation.z = 0.18 + amp * (isFast ? 0.68 : 0.34) + Math.max(0, -Math.sin(phase)) * amp * 0.24;
+      fig.elbowR.rotation.z = 0.18 + amp * (isFast ? 0.68 : 0.34) + Math.max(0, Math.sin(phase)) * amp * 0.24;
 
       if (role === "cop") {
         const aiming = Boolean(entity.aiming);
-        fig.armR.rotation.z = aiming ? Math.PI / 2 : -swing * 0.7;
-        fig.armL.rotation.z = aiming ? Math.PI / 2.2 : swing * 0.7;
+        if (aiming) {
+          fig.armR.rotation.z = 1.38;
+          fig.elbowR.rotation.z = 0.19;
+          fig.armR.rotation.y = 0.22;
+          fig.armL.rotation.z = 1.24;
+          fig.elbowL.rotation.z = 0.36;
+          fig.armL.rotation.y = -0.34;
+        }
         if (fig.gunMesh) fig.gunMesh.visible = aiming;
         const chase = entity.state === "chase";
         if (fig.sirenL && fig.sirenR) {
@@ -6271,18 +6864,36 @@
         }
       } else if (role === "civ") {
         if (entity.calling) {
-          fig.armR.rotation.z = Math.PI * 0.65;
-          fig.armL.rotation.z = 0.25;
+          fig.armR.rotation.z = 0.85;
+          fig.elbowR.rotation.z = 1.25;
+          fig.armR.rotation.y = -0.22;
+          fig.armL.rotation.z = 0.22;
+          fig.elbowL.rotation.z = 0.45;
           if (fig.phoneMesh) fig.phoneMesh.visible = true;
         } else if (entity.scaredTimer > 0) {
-          fig.armL.rotation.z = Math.PI * 0.85;
-          fig.armR.rotation.z = Math.PI * 0.85;
+          const tremor = Math.sin((time || 0) * 14 + (entity.x || 0) * 0.1) * 0.06;
+          fig.armL.rotation.z = 2.05 + tremor;
+          fig.armR.rotation.z = 2.05 - tremor;
+          fig.elbowL.rotation.z = 0.72;
+          fig.elbowR.rotation.z = 0.72;
+          fig.kneeL.rotation.z = -0.22;
+          fig.kneeR.rotation.z = -0.22;
+          fig.headGroup.rotation.z = -0.12;
           if (fig.phoneMesh) fig.phoneMesh.visible = false;
         } else {
-          fig.armL.rotation.z = swing * 0.4;
-          fig.armR.rotation.z = -swing * 0.4;
           if (fig.phoneMesh) fig.phoneMesh.visible = false;
         }
+      } else if (role === "player") {
+        const aiming = Boolean(entity.aiming);
+        if (aiming) {
+          fig.armR.rotation.z = 1.38;
+          fig.elbowR.rotation.z = 0.19;
+          fig.armR.rotation.y = 0.22;
+          fig.armL.rotation.z = 1.24;
+          fig.elbowL.rotation.z = 0.36;
+          fig.armL.rotation.y = -0.34;
+        }
+        if (fig.gunMesh) fig.gunMesh.visible = aiming;
       }
     }
 
@@ -7195,10 +7806,11 @@
         liveCopIds.add(cop.id);
         let fig = copMeshes.get(cop.id);
         if (!fig) {
-          fig = createLowPolyHuman(
-            { head: 0x0f172a, body: 0x1d4ed8, pants: 0x0f172a, shoes: 0x020617 },
-            "cop"
+          const variant = window.TF.config.resolveHumanoidVariant(
+            "cop",
+            cop.variantIdx != null ? cop.variantIdx : cop.id
           );
+          fig = createLowPolyHuman(variant, "cop");
           entityGroup.add(fig.root);
           copMeshes.set(cop.id, fig);
         }
@@ -7218,22 +7830,16 @@
         }
       }
 
-      // Civilians
-      const civPalettes = [
-        { head: 0x3f2e21, body: 0x0ea5e9, pants: 0x334155, shoes: 0x1e293b },
-        { head: 0x1e293b, body: 0x10b981, pants: 0x1f2937, shoes: 0x111827 },
-        { head: 0x78350f, body: 0xf97316, pants: 0x374151, shoes: 0x0f172a },
-        { head: 0x52525b, body: 0xa855f7, pants: 0x1e293b, shoes: 0x0f172a }
-      ];
+      // Civilians & Shopkeepers (shared rig with role-specific variant textures/palettes)
       for (let i = 0; i < (state.civilians || []).length; i++) {
         const civ = state.civilians[i];
         let fig = civMeshes.get(civ.id);
         if (!fig) {
-          const isGuard = civ.role === "guard" || civ.role === "clerk";
-          const pal = isGuard
-            ? { head: 0x1e293b, body: 0x64748b, pants: 0x1e293b, shoes: 0x0f172a }
-            : civPalettes[i % civPalettes.length];
-          fig = createLowPolyHuman(pal, "civ");
+          const variant = window.TF.config.resolveHumanoidVariant(
+            civ.role || "civilian",
+            civ.variantIdx != null ? civ.variantIdx : i
+          );
+          fig = createLowPolyHuman(variant, "civ");
           entityGroup.add(fig.root);
           civMeshes.set(civ.id, fig);
         }
@@ -7721,9 +8327,16 @@
 
       // Third-person player body only visible on title backdrop (never blocks FPS camera)
       if (isTitleBackdrop) {
+        const pVariant = window.TF.config.resolveHumanoidVariant(
+          "player",
+          0,
+          p.appearance || window.TF.config.PLAYER_APPEARANCE_DEFAULTS
+        );
         if (!playerThirdPerson) {
-          playerThirdPerson = createLowPolyHuman(p.appearance || window.TF.config.PLAYER_APPEARANCE_DEFAULTS, "player");
+          playerThirdPerson = createLowPolyHuman(pVariant, "player");
           entityGroup.add(playerThirdPerson.root);
+        } else {
+          applyHumanoidVariant(playerThirdPerson, pVariant, "player");
         }
         playerThirdPerson.root.visible = true;
         animateHuman(playerThirdPerson, p, "player", state.time);
@@ -8912,7 +9525,218 @@
       if (onProgress) onProgress(100, "Ready");
     }
 
-    return { render, prepareScene, resetCamera, screenToWorld, setCameraPitch, setPointerLocked, getPerfInfo };
+    // --- Dev/Debug-Only Isolated In-Session Asset Viewer ---
+    const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "guard", "civilian", "player"];
+    let av = null;
+
+    function roleToRigKind(role) {
+      if (role === "cop") return "cop";
+      if (role === "player") return "player";
+      return "civ";
+    }
+
+    function ensureAssetViewer() {
+      if (av) return av;
+      const avScene = new THREE.Scene();
+      avScene.background = new THREE.Color(0x141b26);
+
+      const avCamera = new THREE.PerspectiveCamera(44, currentWidth / Math.max(1, currentHeight), 1, 2000);
+      avScene.add(new THREE.AmbientLight(0xcbd5e1, 0.72));
+      avScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.65));
+
+      const keyLight = new THREE.DirectionalLight(0xfff4df, 1.15);
+      keyLight.position.set(180, 260, 160);
+      avScene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+      rimLight.position.set(-200, 140, -180);
+      avScene.add(rimLight);
+
+      // Clean flat studio test pad + crisp grid
+      const padGeo = new THREE.PlaneGeometry(760, 760);
+      const padMat = new THREE.MeshLambertMaterial({ color: 0x1e2633 });
+      const padMesh = new THREE.Mesh(padGeo, padMat);
+      padMesh.rotation.x = -Math.PI / 2;
+      padMesh.position.y = -0.05;
+      avScene.add(padMesh);
+
+      const avGrid = new THREE.GridHelper(640, 32, 0x475569, 0x2a3444);
+      avScene.add(avGrid);
+
+      const avRoot = new THREE.Group();
+      avScene.add(avRoot);
+
+      av = {
+        scene: avScene,
+        camera: avCamera,
+        root: avRoot,
+        padGeo,
+        padMat,
+        grid: avGrid,
+        modeKey: "",
+        entries: [],
+        beacons: []
+      };
+      return av;
+    }
+
+    function clearAssetViewerContent() {
+      if (!av) return;
+      while (av.root.children.length > 0) {
+        av.root.remove(av.root.children[0]);
+      }
+      av.entries = [];
+      av.beacons = [];
+      av.modeKey = "";
+    }
+
+    function disposeAssetViewer() {
+      if (!av) return;
+      clearAssetViewerContent();
+      av.scene.remove(av.grid);
+      if (av.grid.geometry && av.grid.geometry.dispose) av.grid.geometry.dispose();
+      if (av.grid.material && av.grid.material.dispose) av.grid.material.dispose();
+      av.padGeo.dispose();
+      av.padMat.dispose();
+      av = null;
+    }
+
+    function applyAvPose(fig, rigKind, pose, phase, timeSec) {
+      const dummy = {
+        x: fig.root.position.x,
+        y: fig.root.position.z,
+        angle: -fig.root.rotation.y,
+        dead: pose === "downed",
+        knockoutTimer: pose === "knockout" ? 10 : 0,
+        sprinting: pose === "sprint",
+        aiming: pose === "aim",
+        calling: pose === "calling",
+        scaredTimer: pose === "scared" ? 5 : 0,
+        state: pose === "sprint" && rigKind === "cop" ? "chase" : "patrol",
+        sirenPhase: timeSec * 8,
+        walkPhase: phase,
+        strideAmp: pose === "walk" ? 0.85 : pose === "sprint" ? 1.15 : 0
+      };
+      animateHuman(fig, dummy, rigKind, timeSec);
+    }
+
+    function renderAssetViewer(avState, dt = 0.016) {
+      const ctx = ensureAssetViewer();
+      const mode = avState.mode || "human";
+      const role = avState.role || "cop";
+      const variantIdx = Math.max(0, Math.floor(avState.variantIdx || 0));
+      const pose = avState.pose || "idle";
+      const phase = avState.phase || 0;
+      const preset = avState.cameraPreset || "three_quarter";
+
+      const key = `${mode}|${role}|${variantIdx}`;
+      if (ctx.modeKey !== key) {
+        clearAssetViewerContent();
+        ctx.modeKey = key;
+
+        if (mode === "human") {
+          const rigKind = roleToRigKind(role);
+          const v = window.TF.config.resolveHumanoidVariant(
+            role,
+            variantIdx,
+            window.TF.config.PLAYER_APPEARANCE_DEFAULTS
+          );
+          const fig = createLowPolyHuman(v, rigKind);
+          fig.root.position.set(0, 0, 0);
+          fig.root.rotation.y = 0;
+          ctx.root.add(fig.root);
+          ctx.entries.push({ fig, rigKind, role });
+        } else if (mode === "lineup") {
+          const spacing = 36;
+          const startZ = -((AV_ROLES.length - 1) * spacing) / 2;
+          for (let i = 0; i < AV_ROLES.length; i++) {
+            const r = AV_ROLES[i];
+            const rigKind = roleToRigKind(r);
+            const v = window.TF.config.resolveHumanoidVariant(
+              r,
+              variantIdx,
+              window.TF.config.PLAYER_APPEARANCE_DEFAULTS
+            );
+            const fig = createLowPolyHuman(v, rigKind);
+            fig.root.position.set(0, 0, startZ + i * spacing);
+            fig.root.rotation.y = 0;
+            ctx.root.add(fig.root);
+            ctx.entries.push({ fig, rigKind, role: r });
+          }
+        } else if (mode === "van" || mode === "van_scale") {
+          const vanGroup = new THREE.Group();
+          const built = buildCargoVan({ x: -78, y: -33, w: 156, h: 66 }, "getaway_black", vanGroup);
+          ctx.root.add(vanGroup);
+          if (built && built.beacon) ctx.beacons.push(built.beacon);
+
+          if (mode === "van_scale") {
+            const copV = window.TF.config.resolveHumanoidVariant("cop", variantIdx);
+            const copFig = createLowPolyHuman(copV, "cop");
+            copFig.root.position.set(42, 0, 62);
+            copFig.root.rotation.y = 0;
+            ctx.root.add(copFig.root);
+            ctx.entries.push({ fig: copFig, rigKind: "cop", role: "cop" });
+
+            const pV = window.TF.config.resolveHumanoidVariant(
+              "player",
+              0,
+              window.TF.config.PLAYER_APPEARANCE_DEFAULTS
+            );
+            const pFig = createLowPolyHuman(pV, "player");
+            pFig.root.position.set(-16, 0, 62);
+            pFig.root.rotation.y = 0;
+            ctx.root.add(pFig.root);
+            ctx.entries.push({ fig: pFig, rigKind: "player", role: "player" });
+          }
+        }
+      }
+
+      const timeSec = avState.timeSec || 0;
+      for (const entry of ctx.entries) {
+        applyAvPose(entry.fig, entry.rigKind, pose, phase, timeSec);
+      }
+      for (const b of ctx.beacons) {
+        b.visible = Math.sin(timeSec * 4.5) > -0.2;
+      }
+
+      // Deterministic camera presets + interactive orbit override
+      let targetX = 0, targetY = 28, targetZ = 0;
+      let yaw = avState.yaw != null ? avState.yaw : 0.65;
+      let pitch = avState.pitch != null ? avState.pitch : 0.22;
+      let dist = avState.dist != null ? avState.dist : 96;
+
+      if (!avState.orbitActive) {
+        if (preset === "front") { yaw = 0; pitch = 0.14; dist = 94; targetY = 28; }
+        else if (preset === "side") { yaw = Math.PI / 2; pitch = 0.12; dist = 96; targetY = 28; }
+        else if (preset === "back") { yaw = Math.PI; pitch = 0.16; dist = 96; targetY = 28; }
+        else if (preset === "three_quarter") { yaw = 0.65; pitch = 0.22; dist = 96; targetY = 28; }
+        else if (preset === "lineup") { yaw = 0.14; pitch = 0.16; dist = 345; targetY = 27; }
+        else if (preset === "van_hero") { yaw = 0.68; pitch = 0.24; dist = 250; targetY = 30; targetZ = 10; }
+        else if (preset === "van_rear") { yaw = Math.PI - 0.58; pitch = 0.22; dist = 240; targetY = 30; targetZ = 10; }
+      } else if (mode === "van" || mode === "van_scale") {
+        targetY = 30;
+        targetZ = mode === "van_scale" ? 10 : 0;
+      }
+
+      const cp = Math.cos(pitch);
+      ctx.camera.aspect = currentWidth / Math.max(1, currentHeight);
+      ctx.camera.updateProjectionMatrix();
+      ctx.camera.position.set(
+        targetX + Math.cos(yaw) * cp * dist,
+        Math.max(4, targetY + Math.sin(pitch) * dist),
+        targetZ + Math.sin(yaw) * cp * dist
+      );
+      ctx.camera.lookAt(targetX, targetY, targetZ);
+
+      const t0 = performance.now();
+      webgl.render(ctx.scene, ctx.camera);
+      perfTimers.webglRenderMs = performance.now() - t0;
+
+      if (hctx) hctx.clearRect(0, 0, currentWidth, currentHeight);
+      void dt;
+    }
+
+    return { render, prepareScene, resetCamera, screenToWorld, setCameraPitch, setPointerLocked, getPerfInfo, renderAssetViewer, disposeAssetViewer };
   }
 
   window.TF.createRenderer = createRenderer;

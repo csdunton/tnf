@@ -441,8 +441,14 @@
     const bp = state.blueprint;
     const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
     const node = nodes[nodeIdx % nodes.length];
+    const idStr = String(id == null ? nodeIdx : id);
+    let variantHash = 0;
+    for (let i = 0; i < idStr.length; i++) {
+      variantHash = ((variantHash * 31) + idStr.charCodeAt(i)) | 0;
+    }
     return {
       id,
+      variantIdx: Math.abs(variantHash),
       x: node.x,
       y: node.y,
       angle: 0,
@@ -563,8 +569,9 @@
       disabled: false
     }));
 
-    const civilians = (blueprint.civilians || []).map((civ) => ({
+    const civilians = (blueprint.civilians || []).map((civ, idx) => ({
       ...civ,
+      variantIdx: idx,
       angle: civ.facing != null ? civ.facing : Math.PI / 2,
       radius: 12,
       dead: false,

@@ -13,6 +13,51 @@
   let activeSeed = save.lastSeed || "48219";
   let activeDebug = false;
   let runState = null;
+  let cityPrepared = false;
+  let assetViewerOpen = false;
+  let avPanelEl = null;
+  let avTelemetryEl = null;
+  let avLastFps = 0;
+  let avFpsFrames = 0;
+  let avFpsAccum = 0;
+  let avDragging = false;
+  let avDragX = 0;
+  let avDragY = 0;
+  let avHiddenEls = [];
+  const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "guard", "civilian", "player"];
+  const AV_POSES = ["idle", "walk", "sprint", "aim", "calling", "scared", "knockout", "downed"];
+  const AV_MODES = ["human", "lineup", "van", "van_scale"];
+  const AV_PRESETS = ["three_quarter", "front", "side", "back", "lineup", "van_hero", "van_rear"];
+  const assetViewerState = {
+    mode: "lineup",
+    role: "cop",
+    variantIdx: 0,
+    pose: "idle",
+    paused: false,
+    phase: 0,
+    timeSec: 0,
+    cameraPreset: "lineup",
+    orbitActive: false,
+    yaw: 0.65,
+    pitch: 0.22,
+    dist: 96
+  };
+  let avRuntimeTelemetry = {
+    pageErrors: [],
+    consoleErrors: [],
+    webglContextLost: 0
+  };
+  window.addEventListener("error", (ev) => {
+    avRuntimeTelemetry.pageErrors.push(ev && ev.message ? ev.message : String(ev));
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    avRuntimeTelemetry.pageErrors.push(ev && ev.reason ? String(ev.reason) : "unhandledrejection");
+  });
+  if (canvas) {
+    canvas.addEventListener("webglcontextlost", () => {
+      avRuntimeTelemetry.webglContextLost += 1;
+    });
+  }
 
   // Input state
   const keys = new Set();
@@ -689,10 +734,193 @@
     return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
   }
 
+  function ensureAssetViewerPanel() {
+    if (avPanelEl) return avPanelEl;
+    const panel = document.createElement("div");
+    panel.id = "assetViewerPanel";
+    panel.style.cssText =
+      "position:fixed;top:12px;left:12px;z-index:99990;width:248px;background:rgba(15,23,42,0.92);border:1px solid rgba(148,163,184,0.35);border-radius:10px;padding:10px 12px;color:#e2e8f0;font:12px/1.35 Segoe UI,system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.45);user-select:none;backdrop-filter:blur(6px);";
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong style="font-size:12px;letter-spacing:0.06em;color:#f5b942;">ASSET VIEWER (DEV)</strong>
+        <button id="avCloseBtn" style="background:#334155;color:#f8fafc;border:1px solid #475569;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">Close (F6)</button>
+      </div>
+      <div style="display:grid;grid-template-columns:64px 1fr;gap:5px 6px;align-items:center;">
+        <label style="color:#94a3b8;">Mode</label>
+        <select id="avMode" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 4px;">
+          ${AV_MODES.map((m) => `<option value="${m}">${m}</option>`).join("")}
+        </select>
+        <label style="color:#94a3b8;">Role</label>
+        <select id="avRole" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 4px;">
+          ${AV_ROLES.map((r) => `<option value="${r}">${r}</option>`).join("")}
+        </select>
+        <label style="color:#94a3b8;">Variant</label>
+        <input id="avVariant" type="number" min="0" max="9" value="0" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 6px;width:64px;" />
+        <label style="color:#94a3b8;">Pose</label>
+        <select id="avPose" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 4px;">
+          ${AV_POSES.map((p) => `<option value="${p}">${p}</option>`).join("")}
+        </select>
+        <label style="color:#94a3b8;">Camera</label>
+        <select id="avPreset" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 4px;">
+          ${AV_PRESETS.map((c) => `<option value="${c}">${c}</option>`).join("")}
+        </select>
+        <label style="color:#94a3b8;">Phase</label>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <input id="avPhase" type="range" min="0" max="6.28" step="0.05" value="0" style="flex:1;" />
+          <button id="avPauseBtn" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;padding:2px 6px;cursor:pointer;font-size:11px;">Pause</button>
+        </div>
+      </div>
+      <div id="avTelemetry" style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.2);font:11px/1.35 Consolas,monospace;color:#94a3b8;">FPS: --</div>
+      <div style="margin-top:4px;display:flex;justify-content:space-between;color:#64748b;font-size:10px;">
+        <span>Drag orbit · Scroll zoom</span>
+        <span id="avPhaseVal">0.00</span>
+      </div>
+    `;
+    document.body.appendChild(panel);
+    avPanelEl = panel;
+    avTelemetryEl = panel.querySelector("#avTelemetry");
+
+    panel.querySelector("#avCloseBtn").addEventListener("click", () => closeAssetViewer());
+    panel.querySelector("#avMode").addEventListener("change", (e) => {
+      const m = e.target.value;
+      assetViewerState.mode = m;
+      assetViewerState.orbitActive = false;
+      if (m === "lineup") assetViewerState.cameraPreset = "lineup";
+      else if (m === "van" || m === "van_scale") assetViewerState.cameraPreset = "van_hero";
+      else assetViewerState.cameraPreset = "three_quarter";
+      syncAssetViewerPanel();
+    });
+    panel.querySelector("#avRole").addEventListener("change", (e) => {
+      assetViewerState.role = e.target.value;
+    });
+    panel.querySelector("#avVariant").addEventListener("change", (e) => {
+      assetViewerState.variantIdx = Math.max(0, parseInt(e.target.value || "0", 10) || 0);
+    });
+    panel.querySelector("#avPose").addEventListener("change", (e) => {
+      assetViewerState.pose = e.target.value;
+    });
+    panel.querySelector("#avPreset").addEventListener("change", (e) => {
+      assetViewerState.cameraPreset = e.target.value;
+      assetViewerState.orbitActive = false;
+    });
+    panel.querySelector("#avPhase").addEventListener("input", (e) => {
+      assetViewerState.phase = parseFloat(e.target.value) || 0;
+      assetViewerState.paused = true;
+      syncAssetViewerPanel();
+    });
+    panel.querySelector("#avPauseBtn").addEventListener("click", () => {
+      assetViewerState.paused = !assetViewerState.paused;
+      syncAssetViewerPanel();
+    });
+    return panel;
+  }
+
+  function syncAssetViewerPanel() {
+    if (!avPanelEl) return;
+    avPanelEl.querySelector("#avMode").value = assetViewerState.mode;
+    avPanelEl.querySelector("#avRole").value = assetViewerState.role;
+    avPanelEl.querySelector("#avVariant").value = String(assetViewerState.variantIdx);
+    avPanelEl.querySelector("#avPose").value = assetViewerState.pose;
+    avPanelEl.querySelector("#avPreset").value = assetViewerState.cameraPreset;
+    avPanelEl.querySelector("#avPhase").value = String((assetViewerState.phase % (Math.PI * 2)).toFixed(2));
+    const pv = avPanelEl.querySelector("#avPhaseVal");
+    if (pv) pv.textContent = (assetViewerState.phase % (Math.PI * 2)).toFixed(2);
+    avPanelEl.querySelector("#avPauseBtn").textContent = assetViewerState.paused ? "Play" : "Pause";
+  }
+
+  function openAssetViewer(overrides) {
+    if (!renderer) return { ok: false, reason: "no_renderer" };
+    if (overrides && typeof overrides === "object") {
+      Object.assign(assetViewerState, overrides);
+    }
+    if (!assetViewerOpen) {
+      exitPointerLockSafe();
+      assetViewerOpen = true;
+      avHiddenEls = [];
+      for (const id of ["titleOverlay", "hud", "hideoutOverlay", "safeOverlay", "closetOverlay", "resultOverlay", "blueprintOverlay"]) {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains("hidden")) {
+          el.classList.add("hidden");
+          avHiddenEls.push(el);
+        }
+      }
+      const p = ensureAssetViewerPanel();
+      p.style.display = "block";
+    }
+    syncAssetViewerPanel();
+    return { ok: true, state: { ...assetViewerState } };
+  }
+
+  async function ensureCityPrepared() {
+    if (cityPrepared && runState) return;
+    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+    fpsYaw = runState.players[0].angle;
+    await renderer.prepareScene(runState, { isTitleBackdrop: true });
+    cityPrepared = true;
+  }
+
+  function closeAssetViewer() {
+    if (!assetViewerOpen) return { ok: true };
+    assetViewerOpen = false;
+    avDragging = false;
+    if (avPanelEl) avPanelEl.style.display = "none";
+    for (const el of avHiddenEls) {
+      el.classList.remove("hidden");
+    }
+    avHiddenEls = [];
+    if (!cityPrepared) {
+      const titleEl = document.getElementById("titleOverlay");
+      if (titleEl) titleEl.classList.remove("hidden");
+      ensureCityPrepared().catch((err) => console.error("Deferred city init failed:", err));
+    }
+    return { ok: true };
+  }
+
+  window.TF.assetViewer = {
+    open: (opts) => openAssetViewer(opts),
+    close: () => closeAssetViewer(),
+    setState: (patch) => {
+      if (patch && typeof patch === "object") {
+        if ("cameraPreset" in patch && !("orbitActive" in patch)) {
+          assetViewerState.orbitActive = false;
+        }
+        Object.assign(assetViewerState, patch);
+        syncAssetViewerPanel();
+      }
+      if (assetViewerOpen && renderer && renderer.renderAssetViewer) {
+        renderer.renderAssetViewer(assetViewerState, 0);
+      }
+      return { ...assetViewerState };
+    },
+    getState: () => ({ open: assetViewerOpen, ...assetViewerState }),
+    getTelemetry: () => {
+      const perf = renderer && renderer.getPerfInfo ? renderer.getPerfInfo() : null;
+      return {
+        open: assetViewerOpen,
+        fps: avLastFps,
+        pageErrors: avRuntimeTelemetry.pageErrors.slice(),
+        consoleErrors: avRuntimeTelemetry.consoleErrors.slice(),
+        webglContextLost: avRuntimeTelemetry.webglContextLost,
+        info: perf ? perf.info : null,
+        renderMs: perf && perf.timings ? perf.timings.webglRenderMs : 0,
+        state: { ...assetViewerState }
+      };
+    }
+  };
+
   window.addEventListener("keydown", (e) => {
-    if (!renderer || !runState) return;
+    if (!renderer) return;
     if (isTypingTarget(e.target)) return;
     const code = e.code;
+
+    if (code === "F6") {
+      e.preventDefault();
+      if (assetViewerOpen) closeAssetViewer();
+      else openAssetViewer();
+      return;
+    }
+    if (assetViewerOpen) return;
+    if (!runState) return;
 
     if (
       ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code) &&
@@ -739,7 +967,17 @@
   });
 
   window.addEventListener("mousemove", (e) => {
-    if (!renderer || !runState) return;
+    if (assetViewerOpen && avDragging) {
+      const dx = e.clientX - avDragX;
+      const dy = e.clientY - avDragY;
+      avDragX = e.clientX;
+      avDragY = e.clientY;
+      assetViewerState.orbitActive = true;
+      assetViewerState.yaw += dx * 0.008;
+      assetViewerState.pitch = Math.max(-0.2, Math.min(1.25, assetViewerState.pitch + dy * 0.006));
+      return;
+    }
+    if (!renderer || !runState || assetViewerOpen) return;
     if (
       document.pointerLockElement === canvas &&
       (screen === "playing" || screen === "hideout") &&
@@ -753,7 +991,36 @@
     }
   });
 
+  window.addEventListener("mouseup", () => {
+    avDragging = false;
+  });
+
+  canvas.addEventListener("wheel", (e) => {
+    if (!assetViewerOpen) return;
+    e.preventDefault();
+    assetViewerState.orbitActive = true;
+    assetViewerState.dist = Math.max(40, Math.min(520, assetViewerState.dist + (e.deltaY > 0 ? 18 : -18)));
+  }, { passive: false });
+
   canvas.addEventListener("mousedown", (e) => {
+    if (assetViewerOpen) {
+      if (e.button === 0) {
+        avDragging = true;
+        avDragX = e.clientX;
+        avDragY = e.clientY;
+        if (!assetViewerState.orbitActive) {
+          const p = assetViewerState.cameraPreset;
+          if (p === "front") { assetViewerState.yaw = 0; assetViewerState.pitch = 0.14; assetViewerState.dist = 94; }
+          else if (p === "side") { assetViewerState.yaw = Math.PI / 2; assetViewerState.pitch = 0.12; assetViewerState.dist = 96; }
+          else if (p === "back") { assetViewerState.yaw = Math.PI; assetViewerState.pitch = 0.16; assetViewerState.dist = 96; }
+          else if (p === "lineup") { assetViewerState.yaw = 0.14; assetViewerState.pitch = 0.16; assetViewerState.dist = 345; }
+          else if (p === "van_hero") { assetViewerState.yaw = 0.68; assetViewerState.pitch = 0.24; assetViewerState.dist = 250; }
+          else if (p === "van_rear") { assetViewerState.yaw = Math.PI - 0.58; assetViewerState.pitch = 0.22; assetViewerState.dist = 240; }
+          else { assetViewerState.yaw = 0.65; assetViewerState.pitch = 0.22; assetViewerState.dist = 96; }
+        }
+      }
+      return;
+    }
     if (!renderer || !runState) return;
     if (
       (screen !== "playing" && screen !== "hideout") ||
@@ -1078,6 +1345,47 @@
         fpsAccumTime = 0;
       }
     }
+
+    if (assetViewerOpen && renderer && renderer.renderAssetViewer) {
+      avFpsFrames += 1;
+      avFpsAccum += rawDt > 0 && rawDt < 1 ? rawDt : 0;
+      if (avFpsAccum >= 0.35) {
+        avLastFps = Math.round(avFpsFrames / avFpsAccum);
+        avFpsFrames = 0;
+        avFpsAccum = 0;
+        if (avTelemetryEl) {
+          const perf = renderer.getPerfInfo ? renderer.getPerfInfo() : null;
+          const info = perf ? perf.info : { calls: 0, triangles: 0, geometries: 0, textures: 0 };
+          const renderMs = perf && perf.timings ? perf.timings.webglRenderMs : 0;
+          const summary = {
+            fps: avLastFps,
+            calls: info.calls,
+            tris: info.triangles,
+            geos: info.geometries,
+            tex: info.textures,
+            renderMs: Number(renderMs.toFixed(2)),
+            pageErrors: avRuntimeTelemetry.pageErrors.length,
+            webglLost: avRuntimeTelemetry.webglContextLost,
+            mode: assetViewerState.mode,
+            role: assetViewerState.role,
+            variantIdx: assetViewerState.variantIdx,
+            pose: assetViewerState.pose,
+            preset: assetViewerState.cameraPreset
+          };
+          avTelemetryEl.dataset.telemetry = JSON.stringify(summary);
+          avTelemetryEl.textContent = `FPS:${avLastFps} Calls:${info.calls} Tris:${info.triangles} Err:${summary.pageErrors} Lost:${summary.webglLost}`;
+        }
+      }
+      if (!assetViewerState.paused) {
+        assetViewerState.timeSec += dt;
+        if (assetViewerState.pose === "walk") assetViewerState.phase = (assetViewerState.phase + dt * 5.2) % (Math.PI * 2);
+        else if (assetViewerState.pose === "sprint") assetViewerState.phase = (assetViewerState.phase + dt * 8.4) % (Math.PI * 2);
+      }
+      renderer.renderAssetViewer(assetViewerState, dt);
+      return;
+    }
+
+    if (!runState) return;
 
     if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !safeModalOpen && !closetModalOpen) {
       if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
@@ -1500,10 +1808,22 @@
     try {
       const _params = new URLSearchParams(window.location.search);
       const _jumpParam = _params.get("jump");
+      const _assetViewerParam = _params.get("assetViewer") === "1";
       const _isAutorun = _params.get("perf") === "1" && _params.get("autorun") === "1";
       const _seedParam = _params.get("seed");
       if (_seedParam && _seedParam.trim()) {
         activeSeed = _seedParam.trim();
+      }
+
+      if (_assetViewerParam) {
+        setLoading(40, "Initializing Asset Viewer...");
+        await yieldPaint();
+        renderer = createRenderer(canvas);
+        openAssetViewer({ mode: "lineup", pose: "idle", cameraPreset: "lineup" });
+        dismissLoading(true);
+        lastTs = performance.now();
+        requestAnimationFrame(frame);
+        return;
       }
 
       setLoading(14, "Generating city blueprint...");
@@ -1519,6 +1839,7 @@
         isTitleBackdrop: true,
         onProgress: setLoading
       });
+      cityPrepared = true;
 
       dismissLoading(Boolean(_jumpParam || _isAutorun));
       lastTs = performance.now();
