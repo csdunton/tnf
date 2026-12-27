@@ -474,6 +474,8 @@
       seedInput: document.getElementById("seedInput"),
       citySizeSelect: document.getElementById("citySizeSelect"),
       cityShapeSelect: document.getElementById("cityShapeSelect"),
+      timeOfDaySelect: document.getElementById("timeOfDaySelect"),
+      weatherSelect: document.getElementById("weatherSelect"),
       titleBank: document.getElementById("titleBank"),
       titleRuns: document.getElementById("titleRuns"),
       titleBest: document.getElementById("titleBest"),
@@ -497,9 +499,12 @@
       shedStatusSub: document.getElementById("shedStatusSub"),
       shedUpgradeGrid: document.getElementById("shedUpgradeGrid"),
       btnRepositionShedFromTab: document.getElementById("btnRepositionShedFromTab"),
-      hideoutSeedInput: document.getElementById("hideoutSeedInput"),
-      hideoutCitySizeSelect: document.getElementById("hideoutCitySizeSelect"),
-      hideoutCityShapeSelect: document.getElementById("hideoutCityShapeSelect"),
+      heistSetupOverlay: document.getElementById("heistSetupOverlay"),
+      departSeedInput: document.getElementById("departSeedInput"),
+      departCitySizeSelect: document.getElementById("departCitySizeSelect"),
+      departCityShapeSelect: document.getElementById("departCityShapeSelect"),
+      departTimeOfDaySelect: document.getElementById("departTimeOfDaySelect"),
+      departWeatherSelect: document.getElementById("departWeatherSelect"),
 
       safeOverlay: document.getElementById("safeOverlay"),
       safeCapacityBadge: document.getElementById("safeCapacityBadge"),
@@ -538,61 +543,112 @@
       const cfg = window.TF.config;
       const rawSize = els.citySizeSelect ? els.citySizeSelect.value : "medium";
       const rawShape = els.cityShapeSelect ? els.cityShapeSelect.value : "grid";
+      const rawTod = els.timeOfDaySelect ? els.timeOfDaySelect.value : "random";
+      const rawWeather = els.weatherSelect ? els.weatherSelect.value : "random";
       return {
         size: cfg.sanitizeCitySize(rawSize),
-        shape: cfg.sanitizeCityShape(rawShape)
+        shape: cfg.sanitizeCityShape(rawShape),
+        tod: cfg.sanitizeTimeOfDayChoice ? cfg.sanitizeTimeOfDayChoice(rawTod) : "random",
+        weather: cfg.sanitizeWeatherChoice ? cfg.sanitizeWeatherChoice(rawWeather) : "random"
       };
     };
 
-    const syncCityOptionSelects = (size, shape) => {
+    const getDepartCityOpts = () => {
+      const cfg = window.TF.config;
+      const rawSize = els.departCitySizeSelect ? els.departCitySizeSelect.value : "medium";
+      const rawShape = els.departCityShapeSelect ? els.departCityShapeSelect.value : "grid";
+      const rawTod = els.departTimeOfDaySelect ? els.departTimeOfDaySelect.value : "random";
+      const rawWeather = els.departWeatherSelect ? els.departWeatherSelect.value : "random";
+      return {
+        size: cfg.sanitizeCitySize(rawSize),
+        shape: cfg.sanitizeCityShape(rawShape),
+        tod: cfg.sanitizeTimeOfDayChoice ? cfg.sanitizeTimeOfDayChoice(rawTod) : "random",
+        weather: cfg.sanitizeWeatherChoice ? cfg.sanitizeWeatherChoice(rawWeather) : "random"
+      };
+    };
+
+    const syncCityOptionSelects = (size, shape, tod, weather) => {
       const cfg = window.TF.config;
       const cleanSize = cfg.sanitizeCitySize(size);
       const cleanShape = cfg.sanitizeCityShape(shape);
+      const cleanTod = cfg.sanitizeTimeOfDayChoice ? cfg.sanitizeTimeOfDayChoice(tod) : "random";
+      const cleanWeather = cfg.sanitizeWeatherChoice ? cfg.sanitizeWeatherChoice(weather) : "random";
       if (els.citySizeSelect) els.citySizeSelect.value = cleanSize;
-      if (els.hideoutCitySizeSelect) els.hideoutCitySizeSelect.value = cleanSize;
+      if (els.departCitySizeSelect) els.departCitySizeSelect.value = cleanSize;
       if (els.cityShapeSelect) els.cityShapeSelect.value = cleanShape;
-      if (els.hideoutCityShapeSelect) els.hideoutCityShapeSelect.value = cleanShape;
-      return { size: cleanSize, shape: cleanShape };
+      if (els.departCityShapeSelect) els.departCityShapeSelect.value = cleanShape;
+      if (els.timeOfDaySelect) els.timeOfDaySelect.value = cleanTod;
+      if (els.departTimeOfDaySelect) els.departTimeOfDaySelect.value = cleanTod;
+      if (els.weatherSelect) els.weatherSelect.value = cleanWeather;
+      if (els.departWeatherSelect) els.departWeatherSelect.value = cleanWeather;
+      return { size: cleanSize, shape: cleanShape, tod: cleanTod, weather: cleanWeather };
     };
 
     // Wire buttons
     document.getElementById("btnRerollTitle").addEventListener("click", () => {
       const s = window.TF.rng.randomSeedString();
       els.seedInput.value = s;
-      els.hideoutSeedInput.value = s;
+      if (els.departSeedInput) els.departSeedInput.value = s;
       callbacks.onPreviewSeed(s, getSelectedCityOpts());
     });
-    document.getElementById("btnRerollHideout").addEventListener("click", () => {
-      const s = window.TF.rng.randomSeedString();
-      els.seedInput.value = s;
-      els.hideoutSeedInput.value = s;
-      if (callbacks.onSelectSeed) callbacks.onSelectSeed(s, getSelectedCityOpts());
-    });
-    els.hideoutSeedInput.addEventListener("input", () => {
-      const s = els.hideoutSeedInput.value.trim();
-      els.seedInput.value = s;
-      if (callbacks.onSelectSeed && s) callbacks.onSelectSeed(s, getSelectedCityOpts());
-    });
+    const btnRerollDepart = document.getElementById("btnRerollDepart");
+    if (btnRerollDepart) {
+      btnRerollDepart.addEventListener("click", () => {
+        const s = window.TF.rng.randomSeedString();
+        els.seedInput.value = s;
+        if (els.departSeedInput) els.departSeedInput.value = s;
+        if (callbacks.onSelectSeed) callbacks.onSelectSeed(s, getDepartCityOpts());
+      });
+    }
+    if (els.departSeedInput) {
+      els.departSeedInput.addEventListener("input", () => {
+        const s = els.departSeedInput.value.trim();
+        els.seedInput.value = s;
+        if (callbacks.onSelectSeed && s) callbacks.onSelectSeed(s, getDepartCityOpts());
+      });
+    }
     const onTitleOptionChange = () => {
       const opts = syncCityOptionSelects(
         els.citySizeSelect ? els.citySizeSelect.value : "medium",
-        els.cityShapeSelect ? els.cityShapeSelect.value : "grid"
+        els.cityShapeSelect ? els.cityShapeSelect.value : "grid",
+        els.timeOfDaySelect ? els.timeOfDaySelect.value : "random",
+        els.weatherSelect ? els.weatherSelect.value : "random"
       );
       const s = els.seedInput.value.trim() || "48219";
       callbacks.onPreviewSeed(s, opts);
     };
-    const onHideoutOptionChange = () => {
+    const onDepartOptionChange = () => {
       const opts = syncCityOptionSelects(
-        els.hideoutCitySizeSelect ? els.hideoutCitySizeSelect.value : "medium",
-        els.hideoutCityShapeSelect ? els.hideoutCityShapeSelect.value : "grid"
+        els.departCitySizeSelect ? els.departCitySizeSelect.value : "medium",
+        els.departCityShapeSelect ? els.departCityShapeSelect.value : "grid",
+        els.departTimeOfDaySelect ? els.departTimeOfDaySelect.value : "random",
+        els.departWeatherSelect ? els.departWeatherSelect.value : "random"
       );
-      const s = els.hideoutSeedInput.value.trim() || els.seedInput.value.trim() || "48219";
+      const s = (els.departSeedInput ? els.departSeedInput.value.trim() : "") || els.seedInput.value.trim() || "48219";
       if (callbacks.onSelectSeed) callbacks.onSelectSeed(s, opts);
     };
     if (els.citySizeSelect) els.citySizeSelect.addEventListener("change", onTitleOptionChange);
     if (els.cityShapeSelect) els.cityShapeSelect.addEventListener("change", onTitleOptionChange);
-    if (els.hideoutCitySizeSelect) els.hideoutCitySizeSelect.addEventListener("change", onHideoutOptionChange);
-    if (els.hideoutCityShapeSelect) els.hideoutCityShapeSelect.addEventListener("change", onHideoutOptionChange);
+    if (els.timeOfDaySelect) els.timeOfDaySelect.addEventListener("change", onTitleOptionChange);
+    if (els.weatherSelect) els.weatherSelect.addEventListener("change", onTitleOptionChange);
+    if (els.departCitySizeSelect) els.departCitySizeSelect.addEventListener("change", onDepartOptionChange);
+    if (els.departCityShapeSelect) els.departCityShapeSelect.addEventListener("change", onDepartOptionChange);
+    if (els.departTimeOfDaySelect) els.departTimeOfDaySelect.addEventListener("change", onDepartOptionChange);
+    if (els.departWeatherSelect) els.departWeatherSelect.addEventListener("change", onDepartOptionChange);
+
+    const btnLaunchHeistFromHideout = document.getElementById("btnLaunchHeistFromHideout");
+    if (btnLaunchHeistFromHideout) {
+      btnLaunchHeistFromHideout.addEventListener("click", () => {
+        const s = (els.departSeedInput ? els.departSeedInput.value.trim() : "") || window.TF.rng.randomSeedString();
+        if (callbacks.onLaunchFromHideout) callbacks.onLaunchFromHideout(s, getDepartCityOpts());
+      });
+    }
+    const btnCancelHeistSetup = document.getElementById("btnCancelHeistSetup");
+    if (btnCancelHeistSetup) {
+      btnCancelHeistSetup.addEventListener("click", () => {
+        if (callbacks.onCancelHeistSetup) callbacks.onCancelHeistSetup();
+      });
+    }
 
     document.getElementById("btnStartRun").addEventListener("click", () => {
       callbacks.onStartRun(els.seedInput.value.trim() || window.TF.rng.randomSeedString(), getSelectedCityOpts());
@@ -696,6 +752,7 @@
       els.hud.classList.toggle("hud-hideout", screen === "hideout");
       els.titleOverlay.classList.toggle("hidden", screen !== "title");
       els.hideoutOverlay.classList.add("hidden");
+      if (els.heistSetupOverlay) els.heistSetupOverlay.classList.add("hidden");
       els.safeOverlay.classList.add("hidden");
       if (els.closetOverlay) els.closetOverlay.classList.add("hidden");
       els.resultOverlay.classList.toggle("hidden", screen !== "result");
@@ -716,6 +773,16 @@
       if (visible && save) {
         setTerminalTab(activeTerminalTab);
         refreshHideout(save);
+      }
+    }
+
+    function setHeistSetupModal(visible, save) {
+      if (!els.heistSetupOverlay) return;
+      els.heistSetupOverlay.classList.toggle("hidden", !visible);
+      if (visible && save) {
+        const s = save.lastSeed || "48219";
+        if (els.departSeedInput) els.departSeedInput.value = s;
+        syncCityOptionSelects(save.lastCitySize, save.lastCityShape, save.lastTimeOfDay, save.lastWeather);
       }
     }
 
@@ -1083,8 +1150,8 @@
 
     function refreshTitle(save) {
       els.seedInput.value = save.lastSeed || "48219";
-      els.hideoutSeedInput.value = save.lastSeed || "48219";
-      syncCityOptionSelects(save.lastCitySize, save.lastCityShape);
+      if (els.departSeedInput) els.departSeedInput.value = save.lastSeed || "48219";
+      syncCityOptionSelects(save.lastCitySize, save.lastCityShape, save.lastTimeOfDay, save.lastWeather);
       els.titleBank.textContent = money(save.bank);
       els.titleRuns.textContent = String(save.runs);
       els.titleBest.textContent = money(save.bestRun);
@@ -1120,8 +1187,6 @@
             : "CAMP LAPTOP · SAFEHOUSE";
       }
       els.hideoutBank.textContent = money(save.bank);
-      els.hideoutSeedInput.value = save.lastSeed || "48219";
-      syncCityOptionSelects(save.lastCitySize, save.lastCityShape);
       els.upgradeGrid.innerHTML = "";
 
       for (const def of UPGRADES) {
@@ -1615,6 +1680,11 @@
       renderToolBeltGrid(p);
       renderBagGrid(p, bp);
 
+      const atmo = state.atmosphere;
+      const todTag = atmo && atmo.tod ? atmo.tod.current.toUpperCase() : "";
+      const weatherTag = atmo && atmo.weather ? atmo.weather.current.toUpperCase() : "";
+      const atmoSuffix = todTag && weatherTag ? ` · ${todTag} · ${weatherTag}` : "";
+
       if (bp.isHideout) {
         if (els.hudHideoutSub) {
           els.hudHideoutSub.textContent =
@@ -1626,7 +1696,7 @@
         }
         const nextSeed = activeSeed || bp.seed;
         const nextOpts = getSelectedCityOpts();
-        els.hudSeedTag.textContent = `HIDEOUT · NEXT #${nextSeed} · ${nextOpts.size.toUpperCase()} · ${nextOpts.shape.toUpperCase()}`;
+        els.hudSeedTag.textContent = `HIDEOUT · NEXT #${nextSeed} · ${nextOpts.size.toUpperCase()} · ${nextOpts.shape.toUpperCase()}${atmoSuffix}`;
         if (state.prompt) {
           els.hudPrompt.classList.remove("hidden");
           const text =
@@ -1670,7 +1740,7 @@
 
       const sizeTag = ((bp.world && bp.world.citySize) || "medium").toUpperCase();
       const shapeTag = ((bp.world && bp.world.cityShape) || "grid").toUpperCase();
-      els.hudSeedTag.textContent = bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed} · ${sizeTag} · ${shapeTag}`;
+      els.hudSeedTag.textContent = (bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed} · ${sizeTag} · ${shapeTag}`) + atmoSuffix;
       els.hudSmokeCount.textContent = String(p.smokes);
       els.hudStealthPill.classList.toggle("active", p.sneaking);
       els.hudHotDemand.textContent = `Hot: ${bp.hotCategoryName} +40%`;
@@ -1703,6 +1773,7 @@
       updateHUD,
       setBlueprintModal,
       setComputerModal,
+      setHeistSetupModal,
       setSafeModal,
       setClosetModal,
       refreshCloset

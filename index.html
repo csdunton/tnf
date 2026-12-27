@@ -108,6 +108,27 @@
                 <option value="freeform">Freeform</option>
               </select>
             </div>
+            <div class="seed-option-field">
+              <label for="timeOfDaySelect">Time of Day</label>
+              <select id="timeOfDaySelect">
+                <option value="random" selected>Random</option>
+                <option value="dawn">Dawn</option>
+                <option value="day">Day</option>
+                <option value="dusk">Dusk</option>
+                <option value="night">Night</option>
+              </select>
+            </div>
+            <div class="seed-option-field">
+              <label for="weatherSelect">Weather</label>
+              <select id="weatherSelect">
+                <option value="random" selected>Random</option>
+                <option value="sunny">Sunny</option>
+                <option value="clouds">Cloudy</option>
+                <option value="rain">Rain</option>
+                <option value="thunderstorm">Thunderstorm</option>
+                <option value="snow">Snow</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -188,24 +209,69 @@
         </div>
 
         <div class="hideout-footer">
-          <div class="seed-row compact">
-            <label for="hideoutSeedInput">Next Seed</label>
-            <input id="hideoutSeedInput" type="text" maxlength="12" />
-            <select id="hideoutCitySizeSelect" aria-label="Next City Size">
-              <option value="small">Small 3×3</option>
-              <option value="medium" selected>Medium 4×4</option>
-              <option value="large">Large 5×5</option>
-            </select>
-            <select id="hideoutCityShapeSelect" aria-label="Next City Shape">
-              <option value="grid" selected>Grid</option>
-              <option value="freeform">Freeform</option>
-            </select>
-            <button id="btnRerollHideout" class="btn secondary">🎲</button>
-          </div>
           <div class="action-row">
             <button id="btnResetSave" class="btn ghost small">Reset Save</button>
             <button id="btnCloseComputer" class="btn primary large">Close Terminal (Esc)</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Post-Departure Heist Setup Modal -->
+    <div id="heistSetupOverlay" class="overlay hidden">
+      <div class="panel heist-setup-panel">
+        <div class="eyebrow">GETAWAY PREP · DEPARTING HIDEOUT</div>
+        <h2>Choose Heist Options</h2>
+
+        <div class="seed-box">
+          <label for="departSeedInput">City Seed</label>
+          <div class="seed-row">
+            <input id="departSeedInput" type="text" maxlength="12" placeholder="48219" />
+            <button id="btnRerollDepart" class="btn secondary">🎲 Roll</button>
+          </div>
+          <div class="seed-options-row">
+            <div class="seed-option-field">
+              <label for="departCitySizeSelect">City Size</label>
+              <select id="departCitySizeSelect">
+                <option value="small">Small (3×3)</option>
+                <option value="medium" selected>Medium (4×4)</option>
+                <option value="large">Large (5×5)</option>
+              </select>
+            </div>
+            <div class="seed-option-field">
+              <label for="departCityShapeSelect">City Shape</label>
+              <select id="departCityShapeSelect">
+                <option value="grid" selected>Grid</option>
+                <option value="freeform">Freeform</option>
+              </select>
+            </div>
+            <div class="seed-option-field">
+              <label for="departTimeOfDaySelect">Time of Day</label>
+              <select id="departTimeOfDaySelect">
+                <option value="random" selected>Random</option>
+                <option value="dawn">Dawn</option>
+                <option value="day">Day</option>
+                <option value="dusk">Dusk</option>
+                <option value="night">Night</option>
+              </select>
+            </div>
+            <div class="seed-option-field">
+              <label for="departWeatherSelect">Weather</label>
+              <select id="departWeatherSelect">
+                <option value="random" selected>Random</option>
+                <option value="sunny">Sunny</option>
+                <option value="clouds">Cloudy</option>
+                <option value="rain">Rain</option>
+                <option value="thunderstorm">Thunderstorm</option>
+                <option value="snow">Snow</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button id="btnLaunchHeistFromHideout" class="btn primary large">Start Heist Run</button>
+          <button id="btnCancelHeistSetup" class="btn secondary large">Back to Hideout (Esc)</button>
         </div>
       </div>
     </div>

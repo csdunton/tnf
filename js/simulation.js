@@ -553,10 +553,302 @@
     };
   }
 
+  // --- Deterministic Atmosphere (Time-of-Day + Weather) State Machine ---
+  function smoothstep01(t) {
+    const x = clamp(t, 0, 1);
+    return x * x * (3 - 2 * x);
+  }
+
+  function recomputeAtmosphereDerived(atmo) {
+    const { TUNING, TIME_OF_DAY_STATES, WEATHER_STATES } = window.TF.config;
+    const todPresets = TUNING.timeOfDayPresets;
+    const weatherPresets = TUNING.weatherPresets;
+
+    const todWeights = atmo.weights.tod;
+    for (let i = 0; i < TIME_OF_DAY_STATES.length; i++) {
+      todWeights[TIME_OF_DAY_STATES[i]] = 0;
+    }
+    const ts = smoothstep01(atmo.tod.blend);
+    if (atmo.tod.current === atmo.tod.next || ts <= 0) {
+      todWeights[atmo.tod.current] = 1;
+    } else if (ts >= 1) {
+      todWeights[atmo.tod.next] = 1;
+    } else {
+      todWeights[atmo.tod.current] = 1 - ts;
+      todWeights[atmo.tod.next] = ts;
+    }
+
+    const weatherWeights = atmo.weights.weather;
+    for (let i = 0; i < WEATHER_STATES.length; i++) {
+      weatherWeights[WEATHER_STATES[i]] = 0;
+    }
+    const ws = smoothstep01(atmo.weather.blend);
+    if (atmo.weather.current === atmo.weather.next || ws <= 0) {
+      weatherWeights[atmo.weather.current] = 1;
+    } else if (ws >= 1) {
+      weatherWeights[atmo.weather.next] = 1;
+    } else {
+      weatherWeights[atmo.weather.current] = 1 - ws;
+      weatherWeights[atmo.weather.next] = ws;
+    }
+
+    let nightFactor = 0;
+    for (let i = 0; i < TIME_OF_DAY_STATES.length; i++) {
+      const k = TIME_OF_DAY_STATES[i];
+      nightFactor += todWeights[k] * todPresets[k].nightFactor;
+    }
+    let rainDensity = 0;
+    let snowDensity = 0;
+    let wetness = 0;
+    let snowCover = 0;
+    let windSpeed = 0;
+    for (let i = 0; i < WEATHER_STATES.length; i++) {
+      const k = WEATHER_STATES[i];
+      const w = weatherWeights[k];
+      const p = weatherPresets[k];
+      rainDensity += w * p.rainDensity;
+      snowDensity += w * p.snowDensity;
+      wetness += w * p.wetness;
+      snowCover += w * p.snowCover;
+      windSpeed += w * p.windSpeed;
+    }
+    atmo.nightFactor = nightFactor;
+    atmo.rainDensity = rainDensity;
+    atmo.snowDensity = snowDensity;
+    atmo.wetness = wetness;
+    atmo.snowCover = snowCover;
+    atmo.windSpeed = windSpeed;
+    return atmo;
+  }
+
+  function nextWeatherCandidate(current, atmoRng) {
+    const { WEATHER_STATES } = window.TF.config;
+    if (WEATHER_STATES.length <= 1) return current;
+    let pick = atmoRng.pick(WEATHER_STATES);
+    if (pick === current) {
+      const idx = WEATHER_STATES.indexOf(current);
+      pick = WEATHER_STATES[(idx + 1) % WEATHER_STATES.length];
+    }
+    return pick;
+  }
+
+  function isPointInsideBuilding(bp, x, y, pad = 2) {
+    if (!bp || !Array.isArray(bp.lots)) return false;
+    for (let i = 0; i < bp.lots.length; i++) {
+      const lot = bp.lots[i];
+      if (!lot) continue;
+      const isShelter = lot.type === "hideout_rv" || lot.type === "hideout_tent" || lot.type === "hideout_shed";
+      if (!lot.isIndoor && !isShelter) continue;
+      const parts = (Array.isArray(lot.buildingParts) && lot.buildingParts.length)
+        ? lot.buildingParts
+        : null;
+      if (parts) {
+        for (let j = 0; j < parts.length; j++) {
+          const r = parts[j];
+          if (r && x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
+            return true;
+          }
+        }
+      } else {
+        const br = lot.buildingRect;
+        if (br && x >= br.x - pad && x <= br.x + br.w + pad && y >= br.y - pad && y <= br.y + br.h + pad) {
+          return true;
+        }
+        const er = lot.extraRect;
+        if (er && x >= er.x - pad && x <= er.x + er.w + pad && y >= er.y - pad && y <= er.y + er.h + pad) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function createAtmosphereState(seed, atmoRng) {
+    const { TIME_OF_DAY_STATES, WEATHER_STATES, TUNING } = window.TF.config;
+    const cfg = TUNING.atmosphere;
+    const initTod = atmoRng.pick(TIME_OF_DAY_STATES);
+    const initWeather = atmoRng.pick(WEATHER_STATES);
+    const thunderBase = TUNING.weatherPresets.thunderstorm.lightningCadence || 6.5;
+
+    const atmo = {
+      seed: String(seed || "48219"),
+      tod: { current: initTod, next: initTod, blend: 0, timer: 0, locked: true },
+      weather: { current: initWeather, next: initWeather, blend: 0, timer: 0, locked: true },
+      weights: {
+        tod: { dawn: 0, day: 0, dusk: 0, night: 0 },
+        weather: { sunny: 0, clouds: 0, rain: 0, thunderstorm: 0, snow: 0 }
+      },
+      nightFactor: 0,
+      rainDensity: 0,
+      snowDensity: 0,
+      wetness: 0,
+      snowCover: 0,
+      windSpeed: 1,
+      windGust: 0,
+      gustPhase: atmoRng.range(0, Math.PI * 2),
+      lightningFlash: 0,
+      lightningCooldown: thunderBase * atmoRng.range(0.55, 1.25),
+      pendingThunder: [],
+      _rngState: atmoRng.int(1, 0x7fffffff),
+      _cfg: cfg
+    };
+    return recomputeAtmosphereDerived(atmo);
+  }
+
+  function atmoNextRand(atmo) {
+    let s = (atmo._rngState >>> 0) || 13579;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    atmo._rngState = s;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  function triggerLightning(state, intensity = 1) {
+    const atmo = state && state.atmosphere;
+    if (!atmo) return false;
+    const cfg = window.TF.config.TUNING.atmosphere;
+    const clamped = clamp(intensity, 0.25, 1.25);
+    atmo.lightningFlash = Math.max(atmo.lightningFlash || 0, clamped);
+    const delay = cfg.thunderDelayMin + atmoNextRand(atmo) * (cfg.thunderDelayMax - cfg.thunderDelayMin);
+    atmo.pendingThunder.push({ delay, intensity: clamped });
+    return true;
+  }
+
+  function updateAtmosphere(state, dt) {
+    const atmo = state && state.atmosphere;
+    if (!atmo) return;
+    const { TUNING } = window.TF.config;
+    const cfg = TUNING.atmosphere;
+
+    // Session atmosphere is static: no automatic mid-session TOD or weather cycling.
+    atmo.tod.blend = 0;
+    atmo.tod.next = atmo.tod.current;
+    atmo.tod.locked = true;
+    atmo.weather.blend = 0;
+    atmo.weather.next = atmo.weather.current;
+    atmo.weather.locked = true;
+
+    recomputeAtmosphereDerived(atmo);
+
+    // Storm wind gusts (only active during thunderstorms; calm rain has gust = 0)
+    const stormWeight = atmo.weights.weather.thunderstorm || 0;
+    if (stormWeight > 0.15) {
+      atmo.gustPhase = (atmo.gustPhase || 0) + dt * 1.15;
+      atmo.windGust = clamp(
+        0.35 + 0.45 * Math.sin(atmo.gustPhase) + 0.25 * Math.sin(atmo.gustPhase * 2.3 + 1.1),
+        0,
+        1
+      );
+    } else {
+      atmo.windGust = 0;
+    }
+
+    // Decay lightning flash impulse
+    if (atmo.lightningFlash > 0) {
+      atmo.lightningFlash = Math.max(0, atmo.lightningFlash - dt / Math.max(0.05, cfg.lightningFlashDuration));
+    }
+
+    // Schedule lightning impulses when storm weight > 0.25
+    if (stormWeight > 0.25) {
+      atmo.lightningCooldown -= dt;
+      if (atmo.lightningCooldown <= 0) {
+        const intensity = (0.72 + atmoNextRand(atmo) * 0.35) * Math.min(1, stormWeight * 1.15);
+        triggerLightning(state, intensity);
+        const cadence = TUNING.weatherPresets.thunderstorm.lightningCadence || 6.5;
+        atmo.lightningCooldown = cadence * (0.55 + atmoNextRand(atmo) * 0.95);
+      }
+    }
+
+    // Dispatch delayed thunder audio events
+    for (let i = atmo.pendingThunder.length - 1; i >= 0; i--) {
+      const pt = atmo.pendingThunder[i];
+      pt.delay -= dt;
+      if (pt.delay <= 0) {
+        atmo.pendingThunder.splice(i, 1);
+        if (state.events) {
+          state.events.push({ type: "thunder", intensity: pt.intensity });
+        }
+      }
+    }
+  }
+
+  function setAtmosphereOverride(state, opts = {}) {
+    const atmo = state && state.atmosphere;
+    if (!atmo) return null;
+    const { sanitizeTimeOfDay, sanitizeWeather } = window.TF.config;
+    const hasTod = Object.prototype.hasOwnProperty.call(opts, "tod");
+    const hasWeather = Object.prototype.hasOwnProperty.call(opts, "weather");
+
+    if (hasTod && opts.tod !== null) {
+      const tod = sanitizeTimeOfDay(opts.tod);
+      if (tod) {
+        atmo.tod.current = tod;
+        atmo.tod.next = tod;
+        atmo.tod.blend = 0;
+        atmo.tod.timer = 0;
+        atmo.tod.locked = true;
+      }
+    }
+
+    if (hasWeather && opts.weather !== null) {
+      const weather = sanitizeWeather(opts.weather);
+      if (weather) {
+        atmo.weather.current = weather;
+        atmo.weather.next = weather;
+        atmo.weather.blend = 0;
+        atmo.weather.timer = 0;
+        atmo.weather.locked = true;
+        if (weather === "thunderstorm") {
+          const cadence = window.TF.config.TUNING.weatherPresets.thunderstorm.lightningCadence || 6.5;
+          atmo.lightningCooldown = Math.min(atmo.lightningCooldown, cadence * 0.45);
+        } else {
+          atmo.lightningFlash = 0;
+          atmo.windGust = 0;
+          atmo.pendingThunder.length = 0;
+        }
+      }
+    }
+
+    // Keep atmosphere locked static for the session even if an override is cleared
+    atmo.tod.locked = true;
+    atmo.tod.next = atmo.tod.current;
+    atmo.tod.blend = 0;
+    atmo.weather.locked = true;
+    atmo.weather.next = atmo.weather.current;
+    atmo.weather.blend = 0;
+
+    recomputeAtmosphereDerived(atmo);
+    return getAtmosphereSnapshot(state);
+  }
+
+  function getAtmosphereSnapshot(state) {
+    const atmo = state && state.atmosphere;
+    if (!atmo) return null;
+    return {
+      seed: atmo.seed,
+      tod: { ...atmo.tod },
+      weather: { ...atmo.weather },
+      weights: {
+        tod: { ...atmo.weights.tod },
+        weather: { ...atmo.weights.weather }
+      },
+      nightFactor: Number(atmo.nightFactor.toFixed(4)),
+      rainDensity: Number(atmo.rainDensity.toFixed(4)),
+      snowDensity: Number(atmo.snowDensity.toFixed(4)),
+      wetness: Number(atmo.wetness.toFixed(4)),
+      snowCover: Number(atmo.snowCover.toFixed(4)),
+      windSpeed: Number(atmo.windSpeed.toFixed(4)),
+      windGust: Number((atmo.windGust || 0).toFixed(4)),
+      lightningFlash: Number((atmo.lightningFlash || 0).toFixed(4))
+    };
+  }
+
   function createRunState(blueprint, save) {
     const { ITEMS, TUNING } = window.TF.config;
     const { createRng } = window.TF.rng;
     const rng = createRng(`${blueprint.seed}_run`);
+    const atmoRng = createRng(`${blueprint.seed}_atmosphere`);
     const stats = computePlayerStats(save.upgrades);
 
     // Co-op-ready: array of player entities even though M1 controls players[0]
@@ -845,7 +1137,8 @@
       popups: [],
       events: [], // consumed by main/audio each frame
       prompt: null,
-      result: null
+      result: null,
+      atmosphere: createAtmosphereState(blueprint.seed, atmoRng)
     };
     updateRoomVisibility(state, players[0], 1);
     return state;
@@ -2544,10 +2837,10 @@
       } else if (useComputer) {
         const compLabel =
           bp.shelterType === "tent"
-            ? "Use Laptop (Upgrades & Seed)"
+            ? "Use Laptop (Upgrades & Shop)"
             : bp.shelterType === "luxury_rv"
-            ? "Use Command Terminal (Upgrades & Seed)"
-            : "Use Hideout Computer (Upgrades & Seed)";
+            ? "Use Command Terminal (Upgrades & Shop)"
+            : "Use Hideout Computer (Upgrades & Shop)";
         state.prompt = { key: "E", text: compLabel };
         p.activeAction = null;
         if (input.interactPressed) {
@@ -3685,6 +3978,7 @@
     const stepDt = Math.min(dt, 0.05);
     state.time += stepDt;
     state.spottedThisTick = false;
+    updateAtmosphere(state, stepDt);
 
     const p = state.players[0];
     updatePlayer(state, p, input, stepDt);
@@ -3790,6 +4084,10 @@
     startHideoutPlacement,
     isValidShedPlacement,
     startShedPlacement,
-    cancelHideoutPlacement
+    cancelHideoutPlacement,
+    setAtmosphereOverride,
+    getAtmosphereSnapshot,
+    triggerLightning,
+    isPointInsideBuilding
   };
 })();

@@ -1185,6 +1185,8 @@
       lastSeed: "48219",
       lastCitySize: "medium",
       lastCityShape: "grid",
+      lastTimeOfDay: "random",
+      lastWeather: "random",
       upgrades: {
         bag: 0,
         lockpick: 0,
@@ -1266,6 +1268,8 @@
         ...parsed,
         lastCitySize: sanitizeCitySize(parsed.lastCitySize),
         lastCityShape: sanitizeCityShape(parsed.lastCityShape),
+        lastTimeOfDay: sanitizeTimeOfDayChoice(parsed.lastTimeOfDay),
+        lastWeather: sanitizeWeatherChoice(parsed.lastWeather),
         upgrades: mergedUpgrades,
         toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades)),
         bag: sanitizeBag(parsed.bag, maxBagSlots(mergedUpgrades)),
@@ -1366,8 +1370,263 @@
     copScanSpeed: 1.75,
     copScanAmp: 0.58,
     copScanJunctionAmp: 0.88,
-    copScanJunctionSpeedMult: 1.35
+    copScanJunctionSpeedMult: 1.35,
+    atmosphere: {
+      todHoldSec: 75,
+      todBlendSec: 18,
+      weatherHoldSec: 65,
+      weatherBlendSec: 14,
+      lightningFlashDuration: 0.24,
+      thunderDelayMin: 0.45,
+      thunderDelayMax: 1.85
+    },
+    timeOfDayPresets: {
+      dawn: {
+        fogColor: 0x38344c,
+        fogDensity: 0.00105,
+        hemiSkyColor: 0xe8a898,
+        hemiGroundColor: 0x2a2434,
+        hemiIntensity: 0.48,
+        dirColor: 0xffb88c,
+        dirIntensity: 0.55,
+        rimColor: 0x7c8db8,
+        rimIntensity: 0.18,
+        skyTop: "#1f2448",
+        skyMid: "#7c5874",
+        skyHorizon: "#e69c7e",
+        skyBottom: "#2b2336",
+        sunElev: 0.22,
+        moonElev: 0.12,
+        sunAzim: -1.1,
+        starOpacity: 0.12,
+        moonOpacity: 0.15,
+        sunOpacity: 0.75,
+        nightFactor: 0.35,
+        cloudTint: 0xdca090,
+        cloudBaseOpacity: 0.16
+      },
+      day: {
+        fogColor: 0x8fb4d8,
+        fogDensity: 0.00058,
+        hemiSkyColor: 0xdbeafe,
+        hemiGroundColor: 0x4a5568,
+        hemiIntensity: 0.85,
+        dirColor: 0xfff5e0,
+        dirIntensity: 1.05,
+        rimColor: 0x9ec5e8,
+        rimIntensity: 0.28,
+        skyTop: "#2b6cb0",
+        skyMid: "#63a4d8",
+        skyHorizon: "#b8d4ec",
+        skyBottom: "#6e88a0",
+        sunElev: 0.92,
+        moonElev: -0.5,
+        sunAzim: 0.45,
+        starOpacity: 0.0,
+        moonOpacity: 0.0,
+        sunOpacity: 0.95,
+        nightFactor: 0.0,
+        cloudTint: 0xf1f5f9,
+        cloudBaseOpacity: 0.22
+      },
+      dusk: {
+        fogColor: 0x2c243a,
+        fogDensity: 0.00112,
+        hemiSkyColor: 0xd98a6c,
+        hemiGroundColor: 0x1e1b2c,
+        hemiIntensity: 0.38,
+        dirColor: 0xff8c5a,
+        dirIntensity: 0.48,
+        rimColor: 0x5c6b9c,
+        rimIntensity: 0.16,
+        skyTop: "#121836",
+        skyMid: "#4b3860",
+        skyHorizon: "#d67454",
+        skyBottom: "#1d1828",
+        sunElev: 0.18,
+        moonElev: 0.25,
+        sunAzim: 2.15,
+        starOpacity: 0.20,
+        moonOpacity: 0.25,
+        sunOpacity: 0.70,
+        nightFactor: 0.55,
+        cloudTint: 0xc87a68,
+        cloudBaseOpacity: 0.18
+      },
+      night: {
+        fogColor: 0x090f1c,
+        fogDensity: 0.00135,
+        hemiSkyColor: 0x324a73,
+        hemiGroundColor: 0x0c111b,
+        hemiIntensity: 0.15,
+        dirColor: 0x6b88b8,
+        dirIntensity: 0.09,
+        rimColor: 0x1e2d4a,
+        rimIntensity: 0.045,
+        skyTop: "#02040a",
+        skyMid: "#080e1a",
+        skyHorizon: "#090f1c",
+        skyBottom: "#03060c",
+        sunElev: -0.35,
+        moonElev: 0.72,
+        sunAzim: 0.9,
+        starOpacity: 0.48,
+        moonOpacity: 0.52,
+        sunOpacity: 0.0,
+        nightFactor: 1.0,
+        cloudTint: 0x485c7e,
+        cloudBaseOpacity: 0.10
+      }
+    },
+    weatherPresets: {
+      sunny: {
+        fogDensityMult: 1.0,
+        fogTint: null,
+        fogTintStrength: 0,
+        dirMult: 1.0,
+        hemiMult: 1.0,
+        cloudOpacityMult: 0.65,
+        cloudDarken: 0.0,
+        rainDensity: 0,
+        snowDensity: 0,
+        wetness: 0,
+        snowCover: 0,
+        windSpeed: 1.0,
+        lightningCadence: 0
+      },
+      clouds: {
+        fogDensityMult: 1.22,
+        fogTint: 0x64748b,
+        fogTintStrength: 0.28,
+        dirMult: 0.55,
+        hemiMult: 0.88,
+        cloudOpacityMult: 1.9,
+        cloudDarken: 0.25,
+        rainDensity: 0,
+        snowDensity: 0,
+        wetness: 0.1,
+        snowCover: 0,
+        windSpeed: 1.45,
+        lightningCadence: 0
+      },
+      rain: {
+        fogDensityMult: 1.45,
+        fogTint: 0x3b4d63,
+        fogTintStrength: 0.42,
+        dirMult: 0.32,
+        hemiMult: 0.74,
+        cloudOpacityMult: 2.3,
+        cloudDarken: 0.45,
+        rainDensity: 0.72,
+        snowDensity: 0,
+        wetness: 0.85,
+        snowCover: 0,
+        windSpeed: 2.1,
+        lightningCadence: 0
+      },
+      thunderstorm: {
+        fogDensityMult: 1.72,
+        fogTint: 0x1e293b,
+        fogTintStrength: 0.58,
+        dirMult: 0.20,
+        hemiMult: 0.60,
+        cloudOpacityMult: 2.8,
+        cloudDarken: 0.65,
+        rainDensity: 1.0,
+        snowDensity: 0,
+        wetness: 1.0,
+        snowCover: 0,
+        windSpeed: 3.0,
+        lightningCadence: 6.5
+      },
+      snow: {
+        fogDensityMult: 1.55,
+        fogTint: 0xb8cce0,
+        fogTintStrength: 0.46,
+        dirMult: 0.50,
+        hemiMult: 0.96,
+        cloudOpacityMult: 2.1,
+        cloudDarken: 0.10,
+        rainDensity: 0,
+        snowDensity: 0.92,
+        wetness: 0.15,
+        snowCover: 0.88,
+        windSpeed: 1.35,
+        lightningCadence: 0
+      }
+    },
+    roadSurfacePresets: {
+      dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
+      wet: { roughness: 0.56, metalness: 0.03, color: 0xaab4c2 },
+      snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+    },
+    groundSurfacePresets: {
+      sidewalk: {
+        dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.62, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      perimWalk: {
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.64, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      alley: {
+        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.58, metalness: 0.02, color: 0xa4b0be },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      walkway: {
+        dry: { roughness: 0.92, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.60, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+      },
+      parkingPad: {
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.58, metalness: 0.02, color: 0xa4b0be },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      serviceYard: {
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.62, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      blankConcrete: {
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.64, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      }
+    }
   };
+
+  const TIME_OF_DAY_STATES = ["dawn", "day", "dusk", "night"];
+  const WEATHER_STATES = ["sunny", "clouds", "rain", "thunderstorm", "snow"];
+
+  function sanitizeTimeOfDay(val) {
+    if (val == null) return null;
+    const s = String(val).trim().toLowerCase();
+    return TIME_OF_DAY_STATES.includes(s) ? s : null;
+  }
+
+  function sanitizeTimeOfDayChoice(val) {
+    if (val == null) return "random";
+    const s = String(val).trim().toLowerCase();
+    if (s === "random") return "random";
+    return TIME_OF_DAY_STATES.includes(s) ? s : "random";
+  }
+
+  function sanitizeWeather(val) {
+    if (val == null) return null;
+    const s = String(val).trim().toLowerCase();
+    return WEATHER_STATES.includes(s) ? s : null;
+  }
+
+  function sanitizeWeatherChoice(val) {
+    if (val == null) return "random";
+    const s = String(val).trim().toLowerCase();
+    if (s === "random") return "random";
+    return WEATHER_STATES.includes(s) ? s : "random";
+  }
 
   window.TF.config = {
     ITEMS,
@@ -1393,10 +1652,16 @@
     SHED_UPGRADES,
     CITY_PRESETS,
     CITY_SHAPES,
+    TIME_OF_DAY_STATES,
+    WEATHER_STATES,
     TUNING,
     sanitizeCitySize,
     sanitizeCityShape,
     sanitizeCornerStyleMode,
+    sanitizeTimeOfDay,
+    sanitizeTimeOfDayChoice,
+    sanitizeWeather,
+    sanitizeWeatherChoice,
     upgradeCost,
     maxToolBeltSlots,
     safeGridSize,

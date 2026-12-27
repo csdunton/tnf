@@ -3,6 +3,7 @@
 
   let ctx = null;
   let muted = false;
+  let weatherNodes = null;
 
   function ensureContext() {
     if (muted) return null;
@@ -60,6 +61,53 @@
     src.start();
   }
 
+  function ensureWeatherNodes() {
+    if (weatherNodes) return weatherNodes;
+    if (!ctx || ctx.state !== "running" || muted) return null;
+    const sampleRate = ctx.sampleRate || 44100;
+    const len = sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0;
+    masterGain.connect(ctx.destination);
+
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = buf;
+    rainSrc.loop = true;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = "bandpass";
+    rainFilter.frequency.value = 1450;
+    rainFilter.Q.value = 0.7;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    rainSrc.connect(rainFilter);
+    rainFilter.connect(rainGain);
+    rainGain.connect(masterGain);
+    rainSrc.start();
+
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = buf;
+    windSrc.loop = true;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = "lowpass";
+    windFilter.frequency.value = 380;
+    windFilter.Q.value = 0.8;
+    const windGain = ctx.createGain();
+    windGain.gain.value = 0;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(masterGain);
+    windSrc.start();
+
+    weatherNodes = { masterGain, rainGain, windGain, rainFilter };
+    return weatherNodes;
+  }
+
   const sfx = {
     unlock() {
       ensureContext();
@@ -69,7 +117,80 @@
     },
     toggleMute() {
       muted = !muted;
+      if (muted && weatherNodes && ctx) {
+        try {
+          weatherNodes.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+        } catch (_) {}
+      }
       return muted;
+    },
+    updateWeather(atmo, dt, active = true, isIndoors = false) {
+      if (!ctx || ctx.state !== "running") return;
+      const nodes = ensureWeatherNodes();
+      if (!nodes) return;
+      const now = ctx.currentTime;
+      const tc = Math.max(0.08, Math.min(0.45, (dt || 0.016) * 10));
+      if (muted || !active || !atmo) {
+        nodes.masterGain.gain.setTargetAtTime(0, now, 0.12);
+        return;
+      }
+      let rainTarget = Math.max(0, Math.min(1, atmo.rainDensity || 0)) * 0.045;
+      const snowVal = Math.max(0, Math.min(1, atmo.snowDensity || 0));
+      const windExcess = Math.max(0, Math.min(2.0, (atmo.windSpeed || 1) - 1.0)) * 0.5;
+      let windTarget = Math.min(1, snowVal * 0.65 + windExcess * 0.55) * 0.035;
+      if (isIndoors) {
+        // Silence exterior wind completely & muffle rain softly inside buildings/hideout
+        windTarget = 0;
+        rainTarget *= 0.25;
+        nodes.rainFilter.frequency.setTargetAtTime(520, now, 0.18);
+      } else {
+        nodes.rainFilter.frequency.setTargetAtTime(1450, now, 0.18);
+      }
+      nodes.masterGain.gain.setTargetAtTime(1.0, now, 0.18);
+      nodes.rainGain.gain.setTargetAtTime(rainTarget, now, tc);
+      nodes.windGain.gain.setTargetAtTime(windTarget, now, tc);
+    },
+    thunder(intensity = 0.85) {
+      const c = ensureContext();
+      if (!c) return;
+      const amp = Math.max(0.25, Math.min(1.25, intensity));
+      const now = c.currentTime;
+      const dur = 1.45;
+      const bufSize = Math.floor(c.sampleRate * dur);
+      const buffer = c.createBuffer(1, bufSize, c.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        const env = Math.pow(1 - i / bufSize, 1.35);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const src = c.createBufferSource();
+      src.buffer = buffer;
+      const lp = c.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime(220, now);
+      lp.frequency.exponentialRampToValueAtTime(95, now + dur);
+      const nGain = c.createGain();
+      nGain.gain.setValueAtTime(0.001, now);
+      nGain.gain.linearRampToValueAtTime(0.22 * amp, now + 0.08);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(lp);
+      lp.connect(nGain);
+      nGain.connect(c.destination);
+      src.start(now);
+
+      // Deep sub-bass rumble sweep
+      const osc = c.createOscillator();
+      const oGain = c.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(64, now);
+      osc.frequency.exponentialRampToValueAtTime(26, now + 1.15);
+      oGain.gain.setValueAtTime(0.0001, now);
+      oGain.gain.linearRampToValueAtTime(0.11 * amp, now + 0.06);
+      oGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+      osc.connect(oGain);
+      oGain.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + 1.22);
     },
     loot() {
       tone(660, 990, 0.11, "triangle", 0.11);

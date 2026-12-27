@@ -236,6 +236,190 @@
     }
     skyGroup.add(skyClouds);
 
+    // 5. Sun disc with warm atmospheric glow (for dawn, day, dusk)
+    const sunCanvas = document.createElement("canvas");
+    sunCanvas.width = 256;
+    sunCanvas.height = 256;
+    const sunCtx = sunCanvas.getContext("2d");
+    const sunGrad = sunCtx.createRadialGradient(128, 128, 14, 128, 128, 126);
+    sunGrad.addColorStop(0.0, "rgba(255, 250, 224, 1.0)");
+    sunGrad.addColorStop(0.18, "rgba(255, 230, 168, 0.86)");
+    sunGrad.addColorStop(0.45, "rgba(255, 198, 118, 0.25)");
+    sunGrad.addColorStop(1.0, "rgba(255, 175, 90, 0.0)");
+    sunCtx.fillStyle = sunGrad;
+    sunCtx.fillRect(0, 0, 256, 256);
+    const sunTex = new THREE.CanvasTexture(sunCanvas);
+    sunTex.encoding = THREE.sRGBEncoding;
+    const sunMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(340, 340),
+      new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, opacity: 0.0, fog: false, depthWrite: false })
+    );
+    sunMesh.renderOrder = -10;
+    skyGroup.add(sunMesh);
+
+    // Atmosphere runtime caches & pre-allocated scratch colors (zero per-frame allocations)
+    const atmoScratch = {
+      fog: new THREE.Color(),
+      fogTint: new THREE.Color(),
+      hemiSky: new THREE.Color(),
+      hemiGround: new THREE.Color(),
+      dir: new THREE.Color(),
+      rim: new THREE.Color(),
+      cloud: new THREE.Color(),
+      lightning: new THREE.Color(0xdbeafe),
+      frost: new THREE.Color(0xdbeafe),
+      white: new THREE.Color(0xffffff),
+      tmp: new THREE.Color()
+    };
+    let lastSkyGradKey = "";
+    let lastWetness = -1;
+    let lastSnowCover = -1;
+    let currentNightEmissive = 1.0;
+    let currentRainDensity = 0.0;
+    let currentSnowDensity = 0.0;
+    let currentWindSpeed = 1.0;
+    let currentLightningFlash = 0.0;
+    let worldAsphaltMat = null;
+    let worldRoadSurfaceMaps = null;
+    let lastRoadSurfaceState = "";
+    let worldGroundSurfaces = []; // { key, mat, maps: { dry, wet, snowy } }
+    let worldIndoorRects = []; // { x0, x1, z0, z1 } pre-cached building footprints for O(N) indoor FX culling
+    let emissiveSigns = []; // { mode, mat, haloMat, baseHaloOpacity }
+    let uplightWashes = []; // { washMat, baseOpacity }
+
+    function isInsideBuildingFootprint(x, z) {
+      for (let i = 0; i < worldIndoorRects.length; i++) {
+        const r = worldIndoorRects[i];
+        if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return true;
+      }
+      return false;
+    }
+
+    const weatherFxStats = {
+      activeRain: 0,
+      visibleRain: 0,
+      indoorCulledRain: 0,
+      minVy: 0,
+      maxVy: 0,
+      slantX: 0,
+      slantZ: 0,
+      activeSnow: 0,
+      visibleSnow: 0,
+      indoorCulledSnow: 0,
+      playerIndoors: false,
+      isHideout: false
+    };
+    window.TF._weatherFxStats = weatherFxStats;
+
+    function blendHexChannels(weights, keys, presets, prop) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = 0; i < keys.length; i++) {
+        const w = weights[keys[i]] || 0;
+        if (w <= 0) continue;
+        const hex = presets[keys[i]][prop];
+        if (typeof hex === "string") {
+          atmoScratch.tmp.set(hex);
+        } else {
+          atmoScratch.tmp.setHex(hex);
+        }
+        r += atmoScratch.tmp.r * w;
+        g += atmoScratch.tmp.g * w;
+        b += atmoScratch.tmp.b * w;
+      }
+      return { r, g, b };
+    }
+
+    function rgbToHexStr(r, g, b) {
+      const to2 = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
+      return `#${to2(r)}${to2(g)}${to2(b)}`;
+    }
+
+    function redrawSkyGradient(topHex, midHex, horizonHex, bottomHex) {
+      const key = `${topHex}|${midHex}|${horizonHex}|${bottomHex}`;
+      if (key === lastSkyGradKey) return;
+      lastSkyGradKey = key;
+      const g = sgCtx.createLinearGradient(0, 0, 0, 256);
+      g.addColorStop(0.0, topHex);
+      g.addColorStop(0.28, midHex);
+      g.addColorStop(0.50, horizonHex);
+      g.addColorStop(0.62, bottomHex);
+      g.addColorStop(1.0, bottomHex);
+      sgCtx.fillStyle = g;
+      sgCtx.fillRect(0, 0, 64, 256);
+      skyGradTex.needsUpdate = true;
+    }
+
+    // Pre-allocated pooled weather FX inside fxGroup (zero per-frame allocations)
+    const RAIN_COUNT = 260;
+    const RAIN_VOL_X = 420;
+    const RAIN_VOL_Y = 220;
+    const RAIN_VOL_Z = 420;
+    const rainPositions = new Float32Array(RAIN_COUNT * 2 * 3);
+    const rainSeeds = new Float32Array(RAIN_COUNT * 4); // xOff, yOff, zOff, speedMult
+    let wSeed = 918273;
+    const wRand = () => {
+      wSeed = (wSeed * 1664525 + 1013904223) >>> 0;
+      return wSeed / 4294967296;
+    };
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      rainSeeds[i * 4 + 0] = (wRand() - 0.5) * RAIN_VOL_X;
+      rainSeeds[i * 4 + 1] = wRand() * RAIN_VOL_Y;
+      rainSeeds[i * 4 + 2] = (wRand() - 0.5) * RAIN_VOL_Z;
+      rainSeeds[i * 4 + 3] = 0.85 + wRand() * 0.45;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xc8dff6,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false
+    });
+    const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    rainLines.frustumCulled = false;
+    rainLines.renderOrder = 3;
+
+    const SNOW_COUNT = 280;
+    const SNOW_VOL_X = 420;
+    const SNOW_VOL_Y = 200;
+    const SNOW_VOL_Z = 420;
+    const snowPositions = new Float32Array(SNOW_COUNT * 3);
+    const snowSeeds = new Float32Array(SNOW_COUNT * 4); // xOff, yOff, zOff, phase/speed
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      snowSeeds[i * 4 + 0] = (wRand() - 0.5) * SNOW_VOL_X;
+      snowSeeds[i * 4 + 1] = wRand() * SNOW_VOL_Y;
+      snowSeeds[i * 4 + 2] = (wRand() - 0.5) * SNOW_VOL_Z;
+      snowSeeds[i * 4 + 3] = wRand() * Math.PI * 2;
+    }
+    const snowCanvas = document.createElement("canvas");
+    snowCanvas.width = 32;
+    snowCanvas.height = 32;
+    const snCtx = snowCanvas.getContext("2d");
+    const snGrad = snCtx.createRadialGradient(16, 16, 2, 16, 16, 15);
+    snGrad.addColorStop(0.0, "rgba(255,255,255,1.0)");
+    snGrad.addColorStop(0.55, "rgba(241,245,249,0.75)");
+    snGrad.addColorStop(1.0, "rgba(241,245,249,0.0)");
+    snCtx.fillStyle = snGrad;
+    snCtx.fillRect(0, 0, 32, 32);
+    const snowTex = new THREE.CanvasTexture(snowCanvas);
+    snowTex.encoding = THREE.sRGBEncoding;
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPositions, 3));
+    const snowMat = new THREE.PointsMaterial({
+      map: snowTex,
+      color: 0xf1f5f9,
+      size: 5.5,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false
+    });
+    const snowPoints = new THREE.Points(snowGeo, snowMat);
+    snowPoints.frustumCulled = false;
+    snowPoints.renderOrder = 3;
+
     // Fixed pool of dynamic point lights (kept visible=true; controlled purely by intensity to avoid shader churn)
     const DYNAMIC_LIGHT_COUNT = 8;
     const dynamicLights = [];
@@ -3013,6 +3197,15 @@
       signalHeads = [];
       flickeringStreetlights = [];
       flickeringSigns = [];
+      emissiveSigns = [];
+      uplightWashes = [];
+      worldAsphaltMat = null;
+      worldRoadSurfaceMaps = null;
+      lastRoadSurfaceState = "";
+      worldGroundSurfaces = [];
+      worldIndoorRects = [];
+      lastWetness = -1;
+      lastSnowCover = -1;
       fountainAnims = [];
       glassCaseSpecs = [];
       minimapCache = { bp: null, canvas: null, scale: 1 };
@@ -3241,7 +3434,23 @@
       const worldW = bp.world.width;
       const worldH = bp.world.height;
       const lotsById = new Map();
-      for (const l of bp.lots || []) lotsById.set(l.id, l);
+      for (const l of bp.lots || []) {
+        lotsById.set(l.id, l);
+        const isShelter = l.type === "hideout_rv" || l.type === "hideout_tent" || l.type === "hideout_shed";
+        if (l.isIndoor || isShelter) {
+          const rects = getLotBuildingRects(l);
+          for (let ri = 0; ri < rects.length; ri++) {
+            const rr = rects[ri];
+            if (!rr) continue;
+            worldIndoorRects.push({
+              x0: rr.x - 4,
+              x1: rr.x + rr.w + 4,
+              z0: rr.y - 4,
+              z1: rr.y + rr.h + 4
+            });
+          }
+        }
+      }
 
       // Background base slab
       const baseColor = bp.isHideout ? 0x09110c : 0x06080d;
@@ -3253,114 +3462,264 @@
       const roadRepeatW = roadZone ? roadZone.w : 1024;
       const roadRepeatH = roadZone ? roadZone.h : 1024;
 
-      // Asphalt albedo (256x256 mid-dark grain, tire tracks, oil stains, cracks)
-      const asphaltAlbedoBase = makeCanvasTex("asphalt_albedo_256", 256, (ctx, s) => {
-        let rs = 91827;
-        const ar = () => {
-          rs = (rs * 1664525 + 1013904223) >>> 0;
-          return rs / 4294967296;
-        };
-        ctx.fillStyle = "#1e232d";
-        ctx.fillRect(0, 0, s, s);
-        // Subtle darker damp/oil patches
-        for (let i = 0; i < 14; i++) {
-          const px = ar() * s;
-          const py = ar() * s;
-          const pr = 18 + ar() * 34;
-          const pg = ctx.createRadialGradient(px, py, 2, px, py, pr);
-          pg.addColorStop(0, "rgba(8, 10, 14, 0.42)");
-          pg.addColorStop(1, "rgba(8, 10, 14, 0.0)");
-          ctx.fillStyle = pg;
-          ctx.beginPath();
-          ctx.arc(px, py, pr, 0, Math.PI * 2);
-          ctx.fill();
+      const isFreeformCity = Boolean(bp.world && bp.world.cityShape === "freeform");
+      function cloneRoadTex(baseTex) {
+        const tex = trackDisposable(baseTex.clone());
+        tex.needsUpdate = true;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        if (isFreeformCity) {
+          tex.repeat.set(1, 1);
+        } else {
+          tex.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
         }
-        // Subtle tire-lane darkening
-        ctx.fillStyle = "rgba(10, 12, 16, 0.16)";
-        ctx.fillRect(s * 0.18, 0, s * 0.18, s);
-        ctx.fillRect(s * 0.64, 0, s * 0.18, s);
-        // Aggregate grain speckle
-        ctx.fillStyle = "rgba(210, 220, 235, 0.055)";
+        return tex;
+      }
+
+      // 1. Dry asphalt: clean matte aggregate with subtle longitudinal wear (zero dark puddle spots)
+      const dryAlbedoBase = makeCanvasTex("asphalt_dry_albedo_256", 256, (ctx, s) => {
+        const ar = makeLcg(91827);
+        ctx.fillStyle = "#262b35";
+        ctx.fillRect(0, 0, s, s);
+        // Faint longitudinal tire-lane wear bands
+        ctx.fillStyle = "rgba(15, 18, 24, 0.10)";
+        ctx.fillRect(s * 0.16, 0, s * 0.19, s);
+        ctx.fillRect(s * 0.65, 0, s * 0.19, s);
+        // Subtle centerline/seam tone variation
+        ctx.fillStyle = "rgba(48, 54, 66, 0.08)";
+        ctx.fillRect(s * 0.46, 0, s * 0.08, s);
+        // Fine aggregate grain speckle
+        ctx.fillStyle = "rgba(210, 220, 235, 0.045)";
         for (let i = 0; i < 950; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
-        ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
-        for (let i = 0; i < 800; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
-        // Fine hairline cracks
-        ctx.strokeStyle = "rgba(6, 8, 12, 0.48)";
-        ctx.lineWidth = 1.2;
-        for (let i = 0; i < 5; i++) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.20)";
+        for (let i = 0; i < 750; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
+        // Subtle hairline cracks
+        ctx.strokeStyle = "rgba(10, 12, 16, 0.34)";
+        ctx.lineWidth = 1.0;
+        for (let i = 0; i < 4; i++) {
           let cx = ar() * s;
           let cy = ar() * s;
           ctx.beginPath();
           ctx.moveTo(cx, cy);
           for (let k = 0; k < 5; k++) {
-            cx += (ar() - 0.5) * 32;
-            cy += (ar() - 0.5) * 32;
+            cx += (ar() - 0.5) * 28;
+            cy += (ar() - 0.5) * 28;
             ctx.lineTo(cx, cy);
           }
           ctx.stroke();
         }
       });
-      const isFreeformCity = Boolean(bp.world && bp.world.cityShape === "freeform");
-      const asphaltAlbedo = trackDisposable(asphaltAlbedoBase.clone());
-      asphaltAlbedo.needsUpdate = true;
-      asphaltAlbedo.wrapS = THREE.RepeatWrapping;
-      asphaltAlbedo.wrapT = THREE.RepeatWrapping;
-      if (isFreeformCity) {
-        asphaltAlbedo.repeat.set(1, 1);
-      } else {
-        asphaltAlbedo.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
-      }
-
-      // Companion roughness map: bright = dry matte asphalt, dark patches = damp reflective sheen
-      const asphaltRoughBase = makeCanvasTex("asphalt_rough_256", 256, (ctx, s) => {
-        let qs = 55109;
-        const qr = () => {
-          qs = (qs * 1664525 + 1013904223) >>> 0;
-          return qs / 4294967296;
-        };
-        ctx.fillStyle = "rgb(225,225,225)";
+      const dryRoughBase = makeCanvasTex("asphalt_dry_rough_256", 256, (ctx, s) => {
+        const qr = makeLcg(55109);
+        ctx.fillStyle = "rgb(236,236,236)";
         ctx.fillRect(0, 0, s, s);
-        // Dry grain variation
-        for (let i = 0; i < 500; i++) {
-          const v = 205 + Math.floor(qr() * 36);
+        // Matte uniform micro-grain only (zero dark glossy spots)
+        for (let i = 0; i < 850; i++) {
+          const v = 226 + Math.floor(qr() * 25);
           ctx.fillStyle = `rgb(${v},${v},${v})`;
           ctx.fillRect(qr() * s, qr() * s, 3, 3);
         }
-        // Irregular damp/wet patches (darker -> glossier specular reflection of sodium lamps)
-        for (let i = 0; i < 12; i++) {
-          const px = qr() * s;
-          const py = qr() * s;
-          const pr = 18 + qr() * 38;
-          const dv = 42 + Math.floor(qr() * 52);
-          const rg = ctx.createRadialGradient(px, py, 2, px, py, pr);
-          rg.addColorStop(0, `rgba(${dv},${dv},${dv},0.92)`);
-          rg.addColorStop(0.6, `rgba(${dv + 30},${dv + 30},${dv + 30},0.48)`);
-          rg.addColorStop(1, "rgba(225,225,225,0.0)");
-          ctx.fillStyle = rg;
+      });
+
+      // 2. Wet asphalt: darkened rain-slicked surface with soft elongated sheen bands (zero circular polka-dots)
+      const wetAlbedoBase = makeCanvasTex("asphalt_wet_albedo_256", 256, (ctx, s) => {
+        const ar = makeLcg(31415);
+        ctx.fillStyle = "#151a24";
+        ctx.fillRect(0, 0, s, s);
+        // Broad soft longitudinal drainage & tire-lane sheen variation
+        for (let i = 0; i < 6; i++) {
+          const bx = ar() * s;
+          const bw = 34 + ar() * 52;
+          const g = ctx.createLinearGradient(bx - bw, 0, bx + bw, 0);
+          g.addColorStop(0, "rgba(6, 9, 14, 0.0)");
+          g.addColorStop(0.5, i % 2 === 0 ? "rgba(6, 9, 14, 0.16)" : "rgba(38, 52, 74, 0.12)");
+          g.addColorStop(1, "rgba(6, 9, 14, 0.0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(bx - bw, 0, bw * 2, s);
+        }
+        // Subtle elongated tire lanes
+        ctx.fillStyle = "rgba(8, 12, 18, 0.18)";
+        ctx.fillRect(s * 0.17, 0, s * 0.17, s);
+        ctx.fillRect(s * 0.66, 0, s * 0.17, s);
+        // Micro-aggregate speckle
+        ctx.fillStyle = "rgba(180, 200, 224, 0.04)";
+        for (let i = 0; i < 700; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.18)";
+        for (let i = 0; i < 600; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
+        // Hairline cracks
+        ctx.strokeStyle = "rgba(4, 6, 10, 0.36)";
+        ctx.lineWidth = 1.0;
+        for (let i = 0; i < 4; i++) {
+          let cx = ar() * s;
+          let cy = ar() * s;
           ctx.beginPath();
-          ctx.arc(px, py, pr, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(cx, cy);
+          for (let k = 0; k < 5; k++) {
+            cx += (ar() - 0.5) * 28;
+            cy += (ar() - 0.5) * 28;
+            ctx.lineTo(cx, cy);
+          }
+          ctx.stroke();
         }
       });
-      const asphaltRough = trackDisposable(asphaltRoughBase.clone());
-      asphaltRough.needsUpdate = true;
-      asphaltRough.wrapS = THREE.RepeatWrapping;
-      asphaltRough.wrapT = THREE.RepeatWrapping;
-      if (isFreeformCity) {
-        asphaltRough.repeat.set(1, 1);
-      } else {
-        asphaltRough.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
-      }
+      const wetRoughBase = makeCanvasTex("asphalt_wet_rough_256", 256, (ctx, s) => {
+        const qr = makeLcg(27182);
+        ctx.fillStyle = "rgb(192,192,192)";
+        ctx.fillRect(0, 0, s, s);
+        // Soft broad elongated sheen bands (rgb 158..218, low alpha — damp without mirror hotspots)
+        for (let i = 0; i < 8; i++) {
+          const x = qr() * s;
+          const bw = 38 + qr() * 64;
+          const v = 158 + Math.floor(qr() * 61);
+          const a = 0.16 + qr() * 0.10;
+          const lg = ctx.createLinearGradient(x - bw, 0, x + bw, 0);
+          lg.addColorStop(0, `rgba(${v},${v},${v},0.0)`);
+          lg.addColorStop(0.5, `rgba(${v},${v},${v},${a.toFixed(3)})`);
+          lg.addColorStop(1, `rgba(${v},${v},${v},0.0)`);
+          ctx.fillStyle = lg;
+          ctx.fillRect(x - bw, 0, bw * 2, s);
+        }
+        // Subtle stretched elliptical organic sheen modulation
+        ctx.save();
+        for (let i = 0; i < 6; i++) {
+          const px = qr() * s;
+          const py = qr() * s;
+          const rx = 28 + qr() * 42;
+          const ry = 70 + qr() * 85;
+          const v = 164 + Math.floor(qr() * 52);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(1, ry / rx);
+          const rg = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+          rg.addColorStop(0, `rgba(${v},${v},${v},0.22)`);
+          rg.addColorStop(1, `rgba(${v},${v},${v},0.0)`);
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+      });
 
-      // Use MeshStandardMaterial ONLY on the road so streetlights stretch into subtle damp reflections cheaply
+      // 3. Snowy asphalt: dark weathered asphalt with patchy organic snow drifts (~30-45% coverage)
+      const snowAlbedoBase = makeCanvasTex("asphalt_snow_albedo_256", 256, (ctx, s) => {
+        const sr = makeLcg(44881);
+        ctx.fillStyle = "#262c36";
+        ctx.fillRect(0, 0, s, s);
+        // Subtle travel-lane wear
+        ctx.fillStyle = "rgba(18, 22, 28, 0.24)";
+        ctx.fillRect(s * 0.18, 0, s * 0.16, s);
+        ctx.fillRect(s * 0.66, 0, s * 0.16, s);
+        // Subtle centerline seam variation
+        ctx.fillStyle = "rgba(48, 54, 66, 0.10)";
+        ctx.fillRect(s * 0.46, 0, s * 0.08, s);
+        // Fine aggregate grain speckle
+        ctx.fillStyle = "rgba(210, 220, 235, 0.05)";
+        for (let i = 0; i < 850; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.20)";
+        for (let i = 0; i < 650; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+        // Hairline cracks
+        ctx.strokeStyle = "rgba(10, 12, 16, 0.36)";
+        ctx.lineWidth = 1.0;
+        for (let i = 0; i < 4; i++) {
+          let cx = sr() * s;
+          let cy = sr() * s;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          for (let k = 0; k < 5; k++) {
+            cx += (sr() - 0.5) * 28;
+            cy += (sr() - 0.5) * 28;
+            ctx.lineTo(cx, cy);
+          }
+          ctx.stroke();
+        }
+        // Soft snow drifts along left/right edges
+        const drawEdgeDrift = (x0, x1, aPeak) => {
+          const g = ctx.createLinearGradient(x0, 0, x1, 0);
+          g.addColorStop(0, `rgba(222, 232, 242, ${aPeak.toFixed(2)})`);
+          g.addColorStop(0.55, `rgba(218, 228, 240, ${(aPeak * 0.46).toFixed(2)})`);
+          g.addColorStop(1, "rgba(218, 228, 240, 0.0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), s);
+        };
+        drawEdgeDrift(0, s * 0.21, 0.72);
+        drawEdgeDrift(s, s * 0.79, 0.68);
+        // Faint centerline snow drift
+        const cg = ctx.createLinearGradient(s * 0.41, 0, s * 0.59, 0);
+        cg.addColorStop(0, "rgba(222, 232, 242, 0.0)");
+        cg.addColorStop(0.5, "rgba(222, 232, 242, 0.58)");
+        cg.addColorStop(1, "rgba(222, 232, 242, 0.0)");
+        ctx.fillStyle = cg;
+        ctx.fillRect(s * 0.41, 0, s * 0.18, s);
+        // 12 irregular multi-lobe snow clumps (heavier near edges/center, lighter in tire lanes)
+        const drawPatch = (cx, cy, r, a) => {
+          const rg = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+          rg.addColorStop(0, `rgba(228, 236, 245, ${a.toFixed(2)})`);
+          rg.addColorStop(0.58, `rgba(222, 232, 242, ${(a * 0.62).toFixed(2)})`);
+          rg.addColorStop(1, "rgba(222, 232, 242, 0.0)");
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        for (let i = 0; i < 12; i++) {
+          let px;
+          const bucket = i % 3;
+          if (bucket === 0) px = sr() * s * 0.24;
+          else if (bucket === 1) px = s * (0.76 + sr() * 0.24);
+          else px = s * (0.36 + sr() * 0.28);
+          const py = sr() * s;
+          const baseR = bucket === 2 ? (18 + sr() * 20) : (22 + sr() * 24);
+          const peakA = 0.52 + sr() * 0.24;
+          const lobes = 2 + Math.floor(sr() * 2);
+          for (let l = 0; l < lobes; l++) {
+            const ox = (sr() - 0.5) * baseR * 0.9;
+            const oy = (sr() - 0.5) * baseR * 1.1;
+            const lr = baseR * (0.55 + sr() * 0.52);
+            drawPatch(px + ox, py + oy, lr, peakA * (l === 0 ? 1.0 : 0.78));
+          }
+        }
+        // Fine light snow dusting speckle over exposed asphalt
+        ctx.fillStyle = "rgba(235, 242, 250, 0.20)";
+        for (let i = 0; i < 420; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+      });
+      const snowRoughBase = makeCanvasTex("asphalt_snow_rough_256", 256, (ctx, s) => {
+        const qr = makeLcg(77319);
+        ctx.fillStyle = "rgb(228,228,228)";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 850; i++) {
+          const v = 214 + Math.floor(qr() * 33);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(qr() * s, qr() * s, 3, 3);
+        }
+      });
+
+      const dryAlbedo = cloneRoadTex(dryAlbedoBase);
+      const dryRough = cloneRoadTex(dryRoughBase);
+      const wetAlbedo = cloneRoadTex(wetAlbedoBase);
+      const wetRough = cloneRoadTex(wetRoughBase);
+      const snowAlbedo = cloneRoadTex(snowAlbedoBase);
+      const snowRough = cloneRoadTex(snowRoughBase);
+
+      worldRoadSurfaceMaps = {
+        dry: { map: dryAlbedo, roughnessMap: dryRough },
+        wet: { map: wetAlbedo, roughnessMap: wetRough },
+        snowy: { map: snowAlbedo, roughnessMap: snowRough }
+      };
+
       const asphaltTexMat = trackDisposable(
         new THREE.MeshStandardMaterial({
-          map: asphaltAlbedo,
-          roughnessMap: asphaltRough,
-          roughness: NIGHT_THEME.roadRoughness,
-          metalness: NIGHT_THEME.roadMetalness
+          map: dryAlbedo,
+          roughnessMap: dryRough,
+          roughness: 0.94,
+          metalness: 0.0
         })
       );
+      worldAsphaltMat = asphaltTexMat;
+      lastRoadSurfaceState = "dry";
+      window.TF._roadSurfaceState = "dry";
+      window.TF._roadSurfaceProps = { state: "dry", roughness: 0.94, metalness: 0.0 };
 
       // Procedural concrete slab sidewalks with expansion joints, grain, grime & curb wear
       function drawConcreteSlabs(ctx, s, isPerim) {
@@ -3397,40 +3756,96 @@
         ctx.fillStyle = "rgba(0,0,0,0.18)";
         for (let i = 0; i < 240; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
       }
-      const sidewalkMat = trackDisposable(
-        getTiledMaterial("sidewalk_slab", "#323947", (ctx, s) => drawConcreteSlabs(ctx, s, false), 96, 96, 96)
-      );
-      const perimWalkMat = trackDisposable(
-        getTiledMaterial("perim_slab", "#282e3a", (ctx, s) => drawConcreteSlabs(ctx, s, true), 128, 128, 128)
-      );
-      const deadGrassMat = trackDisposable(
-        getTiledMaterial("corner_dead_grass", "#3e402b", (ctx, s) => {
-          const gr = makeLcg(77213);
-          // Dry olive-brown patches & exposed dirt
-          for (let i = 0; i < 8; i++) {
-            const px = gr() * s;
-            const py = gr() * s;
-            const pr = 12 + gr() * 22;
-            const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
-            g.addColorStop(0, "rgba(74, 58, 38, 0.45)");
-            g.addColorStop(1, "rgba(74, 58, 38, 0.0)");
-            ctx.fillStyle = g;
+      function drawWetGroundOverlay(ctx, s, seed) {
+        const wr = makeLcg(seed);
+        ctx.fillStyle = "rgba(8, 12, 20, 0.28)";
+        ctx.fillRect(0, 0, s, s);
+        // Soft low-contrast damp drainage streaks (zero circular spots)
+        for (let i = 0; i < 5; i++) {
+          const x = wr() * s;
+          const bw = 18 + wr() * 28;
+          const g = ctx.createLinearGradient(x - bw, 0, x + bw, 0);
+          g.addColorStop(0, "rgba(16, 24, 38, 0.0)");
+          g.addColorStop(0.5, i % 2 === 0 ? "rgba(6, 10, 16, 0.14)" : "rgba(70, 92, 120, 0.09)");
+          g.addColorStop(1, "rgba(16, 24, 38, 0.0)");
+          ctx.fillStyle = g;
+          ctx.fillRect(x - bw, 0, bw * 2, s);
+        }
+      }
+      function drawSnowGroundOverlay(ctx, s, seed, seamType) {
+        const sr = makeLcg(seed);
+        if (seamType === "slab") {
+          ctx.fillStyle = "rgba(224, 234, 244, 0.50)";
+          ctx.fillRect(0, 0, s, 4);
+          ctx.fillRect(0, s - 4, s, 4);
+          ctx.fillRect(0, 0, 4, s);
+          ctx.fillRect(s - 4, 0, 4, s);
+          ctx.fillRect(s * 0.5 - 2.5, 0, 5, s);
+          ctx.fillRect(0, s * 0.5 - 2.5, s, 5);
+        } else if (seamType === "paver") {
+          const rows = 4;
+          const cols = 2;
+          const rowH = s / rows;
+          const colW = s / cols;
+          ctx.fillStyle = "rgba(226, 236, 246, 0.52)";
+          for (let r = 0; r < rows; r++) {
+            const y0 = r * rowH;
+            ctx.fillRect(0, y0 - 1, s, 4);
+            const offset = (r % 2) * (colW / 2);
+            for (let c = 0; c <= cols; c++) {
+              const x0 = (c * colW + offset) % s;
+              ctx.fillRect(x0 - 1, y0, 4, rowH);
+            }
+          }
+        }
+        // 10 soft irregular multi-lobe snow patches (~35-50% coverage)
+        const patchCount = 10;
+        for (let i = 0; i < patchCount; i++) {
+          const px = sr() * s;
+          const py = sr() * s;
+          const baseR = 14 + sr() * 18;
+          const peakA = 0.56 + sr() * 0.22;
+          const lobes = 2 + Math.floor(sr() * 2);
+          for (let l = 0; l < lobes; l++) {
+            const ox = (sr() - 0.5) * baseR * 0.85;
+            const oy = (sr() - 0.5) * baseR * 0.85;
+            const lr = baseR * (0.55 + sr() * 0.5);
+            const rg = ctx.createRadialGradient(px + ox, py + oy, lr * 0.14, px + ox, py + oy, lr);
+            const a = peakA * (l === 0 ? 1.0 : 0.76);
+            rg.addColorStop(0, `rgba(224, 234, 244, ${a.toFixed(2)})`);
+            rg.addColorStop(0.6, `rgba(220, 230, 242, ${(a * 0.58).toFixed(2)})`);
+            rg.addColorStop(1, "rgba(220, 230, 242, 0.0)");
+            ctx.fillStyle = rg;
             ctx.beginPath();
-            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.arc(px + ox, py + oy, lr, 0, Math.PI * 2);
             ctx.fill();
           }
-          // Sparse dry grass blades & dust grit
-          for (let i = 0; i < 240; i++) {
-            ctx.fillStyle = i % 3 === 0 ? "rgba(122, 118, 66, 0.28)" : "rgba(28, 24, 16, 0.22)";
-            ctx.fillRect(gr() * s, gr() * s, 2, 3);
-          }
-        }, 96, 96, 96)
-      );
-      const blankConcreteMat = trackDisposable(
-        getTiledMaterial("corner_blank_concrete", "#2c3340", (ctx, s) => drawConcreteSlabs(ctx, s, true), 96, 96, 96)
-      );
-      const parkMat = getSimpleMat("park_grass_mat", 0xffffff, { map: parkGrassTex });
-      const alleyGrungeTex = makeCanvasTex("alley_grunge_tex", 128, (ctx, s) => {
+        }
+        // Light frost/snow dusting speckle
+        ctx.fillStyle = "rgba(236, 243, 250, 0.22)";
+        for (let i = 0; i < 240; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+      }
+      function makeGroundSurface(key, maps) {
+        const cfgTuning = (window.TF.config && window.TF.config.TUNING) || {};
+        const preset = (cfgTuning.groundSurfacePresets && cfgTuning.groundSurfacePresets[key]) || {};
+        const dp = preset.dry || { roughness: 0.94, metalness: 0.0, color: 0xffffff };
+        const mat = trackDisposable(
+          new THREE.MeshStandardMaterial({
+            map: maps.dry,
+            roughness: dp.roughness,
+            metalness: dp.metalness,
+            color: dp.color
+          })
+        );
+        worldGroundSurfaces.push({ key, mat, maps });
+        return mat;
+      }
+      function drawConcreteBase(ctx, s, baseHex, isPerim) {
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(0, 0, s, s);
+        drawConcreteSlabs(ctx, s, isPerim);
+      }
+      function drawAlleyGrunge(ctx, s) {
         const ar = makeLcg(66713);
         ctx.fillStyle = "#1c212b";
         ctx.fillRect(0, 0, s, s);
@@ -3467,34 +3882,149 @@
         for (let i = 0; i < 220; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
         ctx.fillStyle = "rgba(0,0,0,0.22)";
         for (let i = 0; i < 280; i++) ctx.fillRect(ar() * s, ar() * s, 2, 2);
-      });
-      const alleyMat = getSimpleMat("alley_grunge_mat", 0xffffff, { map: alleyGrungeTex, roughness: 0.96 });
-      const parkingPadMat = trackDisposable(
-        getTiledMaterial("parking_pad_mat", "#1f2633", (ctx, s) => {
-          const pr = makeLcg(49123);
-          ctx.fillStyle = "rgba(0,0,0,0.16)";
-          for (let i = 0; i < 320; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
-          ctx.fillStyle = "rgba(255,255,255,0.03)";
-          for (let i = 0; i < 180; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
-        }, 96, 96, 96)
-      );
-      const serviceYardMat = trackDisposable(
-        getTiledMaterial("service_yard_mat", "#272d38", (ctx, s) => {
-          const sr = makeLcg(58391);
-          drawConcreteSlabs(ctx, s, true);
-          ctx.fillStyle = "rgba(10,12,16,0.22)";
-          for (let i = 0; i < 5; i++) {
-            const px = sr() * s;
-            const py = sr() * s;
-            const pr = 10 + sr() * 18;
+      }
+      function drawParkingPadBase(ctx, s) {
+        const pr = makeLcg(49123);
+        ctx.fillStyle = "#1f2633";
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = "rgba(0,0,0,0.16)";
+        for (let i = 0; i < 320; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
+        ctx.fillStyle = "rgba(255,255,255,0.03)";
+        for (let i = 0; i < 180; i++) ctx.fillRect(pr() * s, pr() * s, 2, 2);
+      }
+      function drawServiceYardBase(ctx, s) {
+        const sr = makeLcg(58391);
+        ctx.fillStyle = "#272d38";
+        ctx.fillRect(0, 0, s, s);
+        drawConcreteSlabs(ctx, s, true);
+        ctx.fillStyle = "rgba(10,12,16,0.22)";
+        for (let i = 0; i < 5; i++) {
+          const px = sr() * s;
+          const py = sr() * s;
+          const pr = 10 + sr() * 18;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      function drawWalkwayPavers(ctx, s) {
+        const wr = makeLcg(55109);
+        ctx.fillStyle = "#363f4e";
+        ctx.fillRect(0, 0, s, s);
+        const rows = 4;
+        const cols = 2;
+        const rowH = s / rows;
+        const colW = s / cols;
+        for (let r = 0; r < rows; r++) {
+          const y0 = r * rowH;
+          const offset = (r % 2) * (colW / 2);
+          for (let c = -1; c <= cols; c++) {
+            const x0 = c * colW + offset;
+            const shade = (wr() - 0.5) * 14;
+            const rv = Math.round(54 + shade);
+            const gv = Math.round(63 + shade);
+            const bv = Math.round(78 + shade);
+            ctx.fillStyle = `rgb(${rv},${gv},${bv})`;
+            ctx.fillRect(x0 + 1, y0 + 1, colW - 2, rowH - 2);
+            ctx.fillStyle = "rgba(255,255,255,0.045)";
+            ctx.fillRect(x0 + 1, y0 + 1, colW - 2, 1.5);
+            ctx.fillRect(x0 + 1, y0 + 1, 1.5, rowH - 2);
+          }
+          ctx.fillStyle = "rgba(8, 10, 14, 0.44)";
+          ctx.fillRect(0, y0, s, 2);
+        }
+        ctx.fillStyle = "rgba(8, 10, 14, 0.42)";
+        for (let r = 0; r < rows; r++) {
+          const y0 = r * rowH;
+          const offset = (r % 2) * (colW / 2);
+          for (let c = 0; c <= cols; c++) {
+            const x0 = (c * colW + offset) % s;
+            ctx.fillRect(x0, y0, 2, rowH);
+          }
+        }
+        for (let i = 0; i < 6; i++) {
+          const px = wr() * s, py = wr() * s, pr = 12 + wr() * 18;
+          const gg = ctx.createRadialGradient(px, py, 2, px, py, pr);
+          gg.addColorStop(0, "rgba(10, 12, 18, 0.28)");
+          gg.addColorStop(1, "rgba(10, 12, 18, 0.0)");
+          ctx.fillStyle = gg;
+          ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "rgba(255,255,255,0.045)";
+        for (let i = 0; i < 220; i++) ctx.fillRect(wr() * s, wr() * s, 2, 2);
+        ctx.fillStyle = "rgba(0,0,0,0.2)";
+        for (let i = 0; i < 220; i++) ctx.fillRect(wr() * s, wr() * s, 2, 2);
+      }
+
+      const sidewalkMaps = {
+        dry: makeCanvasTex("ground_sidewalk_dry", 128, (ctx, s) => drawConcreteBase(ctx, s, "#323947", false)),
+        wet: makeCanvasTex("ground_sidewalk_wet", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#323947", false); drawWetGroundOverlay(ctx, s, 91011); }),
+        snowy: makeCanvasTex("ground_sidewalk_snowy", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#323947", false); drawSnowGroundOverlay(ctx, s, 91012, "slab"); })
+      };
+      const perimWalkMaps = {
+        dry: makeCanvasTex("ground_perimWalk_dry", 128, (ctx, s) => drawConcreteBase(ctx, s, "#282e3a", true)),
+        wet: makeCanvasTex("ground_perimWalk_wet", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#282e3a", true); drawWetGroundOverlay(ctx, s, 91021); }),
+        snowy: makeCanvasTex("ground_perimWalk_snowy", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#282e3a", true); drawSnowGroundOverlay(ctx, s, 91022, "slab"); })
+      };
+      const sidewalkMat = makeGroundSurface("sidewalk", sidewalkMaps);
+      const perimWalkMat = makeGroundSurface("perimWalk", perimWalkMaps);
+      const deadGrassMat = trackDisposable(
+        getTiledMaterial("corner_dead_grass", "#3e402b", (ctx, s) => {
+          const gr = makeLcg(77213);
+          // Dry olive-brown patches & exposed dirt
+          for (let i = 0; i < 8; i++) {
+            const px = gr() * s;
+            const py = gr() * s;
+            const pr = 12 + gr() * 22;
+            const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
+            g.addColorStop(0, "rgba(74, 58, 38, 0.45)");
+            g.addColorStop(1, "rgba(74, 58, 38, 0.0)");
+            ctx.fillStyle = g;
             ctx.beginPath();
             ctx.arc(px, py, pr, 0, Math.PI * 2);
             ctx.fill();
           }
+          // Sparse dry grass blades & dust grit
+          for (let i = 0; i < 240; i++) {
+            ctx.fillStyle = i % 3 === 0 ? "rgba(122, 118, 66, 0.28)" : "rgba(28, 24, 16, 0.22)";
+            ctx.fillRect(gr() * s, gr() * s, 2, 3);
+          }
         }, 96, 96, 96)
       );
+      const blankConcreteMaps = {
+        dry: makeCanvasTex("ground_blankConcrete_dry", 128, (ctx, s) => drawConcreteBase(ctx, s, "#2c3340", true)),
+        wet: makeCanvasTex("ground_blankConcrete_wet", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#2c3340", true); drawWetGroundOverlay(ctx, s, 91031); }),
+        snowy: makeCanvasTex("ground_blankConcrete_snowy", 128, (ctx, s) => { drawConcreteBase(ctx, s, "#2c3340", true); drawSnowGroundOverlay(ctx, s, 91032, "slab"); })
+      };
+      const blankConcreteMat = makeGroundSurface("blankConcrete", blankConcreteMaps);
+      const parkMat = getSimpleMat("park_grass_mat", 0xffffff, { map: parkGrassTex });
+      const alleyMaps = {
+        dry: makeCanvasTex("ground_alley_dry", 128, (ctx, s) => drawAlleyGrunge(ctx, s)),
+        wet: makeCanvasTex("ground_alley_wet", 128, (ctx, s) => { drawAlleyGrunge(ctx, s); drawWetGroundOverlay(ctx, s, 91041); }),
+        snowy: makeCanvasTex("ground_alley_snowy", 128, (ctx, s) => { drawAlleyGrunge(ctx, s); drawSnowGroundOverlay(ctx, s, 91042, "none"); })
+      };
+      const alleyMat = makeGroundSurface("alley", alleyMaps);
+      const parkingPadMaps = {
+        dry: makeCanvasTex("ground_parkingPad_dry", 128, (ctx, s) => drawParkingPadBase(ctx, s)),
+        wet: makeCanvasTex("ground_parkingPad_wet", 128, (ctx, s) => { drawParkingPadBase(ctx, s); drawWetGroundOverlay(ctx, s, 91051); }),
+        snowy: makeCanvasTex("ground_parkingPad_snowy", 128, (ctx, s) => { drawParkingPadBase(ctx, s); drawSnowGroundOverlay(ctx, s, 91052, "none"); })
+      };
+      const parkingPadMat = makeGroundSurface("parkingPad", parkingPadMaps);
+      const serviceYardMaps = {
+        dry: makeCanvasTex("ground_serviceYard_dry", 128, (ctx, s) => drawServiceYardBase(ctx, s)),
+        wet: makeCanvasTex("ground_serviceYard_wet", 128, (ctx, s) => { drawServiceYardBase(ctx, s); drawWetGroundOverlay(ctx, s, 91061); }),
+        snowy: makeCanvasTex("ground_serviceYard_snowy", 128, (ctx, s) => { drawServiceYardBase(ctx, s); drawSnowGroundOverlay(ctx, s, 91062, "slab"); })
+      };
+      const serviceYardMat = makeGroundSurface("serviceYard", serviceYardMaps);
       const stallLineMat = getBasicMat("parkingStallLine", 0xcbd5e1, { transparent: true, opacity: 0.52 });
-      const walkwayMat = getSimpleMat("walkway_paver_mat", 0xffffff, { map: walkwayPaverTex, roughness: 0.9 });
+      const walkwayMaps = {
+        dry: walkwayPaverTex,
+        wet: makeCanvasTex("ground_walkway_wet", 128, (ctx, s) => { drawWalkwayPavers(ctx, s); drawWetGroundOverlay(ctx, s, 91071); }),
+        snowy: makeCanvasTex("ground_walkway_snowy", 128, (ctx, s) => { drawWalkwayPavers(ctx, s); drawSnowGroundOverlay(ctx, s, 91072, "paver"); })
+      };
+      const walkwayMat = makeGroundSurface("walkway", walkwayMaps);
+      window.TF._groundSurfaceState = "dry";
+      window.TF._groundSurfaceCount = worldGroundSurfaces.length;
       const waterMat = trackDisposable(new THREE.MeshStandardMaterial({
         map: pondWaterTex,
         roughness: 0.20,
@@ -4311,6 +4841,7 @@
               depthWrite: false,
               side: THREE.DoubleSide
             }));
+            uplightWashes.push({ washMat, baseOpacity: 0.11 });
             const wash = new THREE.Mesh(unitPlaneGeo, washMat);
             wash.scale.set(w * 0.92, h * 0.62, 1);
 
@@ -4396,6 +4927,7 @@
                   }));
                   rHalo = new THREE.Mesh(unitPlaneGeo, rHaloMat);
                   rHalo.scale.set(rsW * 1.16, rsH * 1.7, 1);
+                  emissiveSigns.push({ mode: signMode, mat: rMat, haloMat: rHaloMat, baseHaloOpacity: NIGHT_THEME.haloSignOpacity });
                 }
                 if (signMode === "flicker") {
                   flickeringSigns.push({
@@ -4476,6 +5008,7 @@
                   }));
                   signHalo = new THREE.Mesh(unitPlaneGeo, haloMat);
                   signHalo.scale.set(signW * 1.18, dispH * 1.7, 1);
+                  emissiveSigns.push({ mode: signMode, mat: smat, haloMat, baseHaloOpacity: NIGHT_THEME.haloSignOpacity });
                 }
                 if (signMode === "flicker") {
                   flickeringSigns.push({
@@ -4666,6 +5199,7 @@
                     }));
                     vHalo = new THREE.Mesh(unitPlaneGeo, vHaloMat);
                     vHalo.scale.set(vertW * 1.9, vertH * 1.18, 1);
+                    emissiveSigns.push({ mode: signMode, mat: vMat, haloMat: vHaloMat, baseHaloOpacity: NIGHT_THEME.haloSignOpacity * 0.9 });
                   }
                   if (signMode === "flicker") {
                     flickeringSigns.push({
@@ -7988,11 +8522,13 @@
         }
         if (sh.haloMat) {
           sh.haloMat.color.setHex(isWalk ? 0xdbeafe : 0xfb923c);
-          sh.haloMat.opacity = isFlash && !flashOn ? 0.08 : NIGHT_THEME.haloSignalOpacity;
+          const sigScale = 0.55 + 0.60 * currentNightEmissive;
+          sh.haloMat.opacity = (isFlash && !flashOn ? 0.08 : NIGHT_THEME.haloSignalOpacity) * sigScale;
         }
       }
 
       // Occasional flicker on damaged streetlights
+      const streetLightFactor = 0.15 + 0.85 * currentNightEmissive;
       for (let i = 0; i < flickeringStreetlights.length; i++) {
         const fs = flickeringStreetlights[i];
         const t = sigTime + fs.seed;
@@ -8004,13 +8540,15 @@
           const p1 = Math.sin(t * 37.0) * Math.sin(t * 61.0 + 1.3);
           f = p1 > 0.12 ? 0.06 : p1 < -0.25 ? 0.35 : 0.78;
         }
-        fs.lightEntry.intensity = fs.baseIntensity * f;
-        fs.glowMat.opacity = fs.baseGlowOpacity * f;
-        if (fs.haloMat) fs.haloMat.opacity = NIGHT_THEME.haloBulbOpacity * 0.5 * f;
-        fs.bulbMat.color.setRGB(0.10 + 0.62 * f, 0.09 + 0.48 * f, 0.10 + 0.24 * f);
+        const fe = f * streetLightFactor;
+        fs.lightEntry.intensity = fs.baseIntensity * fe;
+        fs.glowMat.opacity = fs.baseGlowOpacity * fe;
+        if (fs.haloMat) fs.haloMat.opacity = NIGHT_THEME.haloBulbOpacity * 0.5 * fe;
+        fs.bulbMat.color.setRGB(0.10 + 0.62 * fe, 0.09 + 0.48 * fe, 0.10 + 0.24 * fe);
       }
 
       // Gentle rare flicker on buzzing storefront signs (stays readable during dips)
+      const signHaloFactor = 0.28 + 0.72 * currentNightEmissive;
       for (let i = 0; i < flickeringSigns.length; i++) {
         const fsg = flickeringSigns[i];
         const t = sigTime + fsg.seed;
@@ -8024,7 +8562,7 @@
         }
         fsg.mat.color.setRGB(f, f, f);
         if (fsg.haloMat) {
-          fsg.haloMat.opacity = fsg.baseHaloOpacity * Math.max(0.08, (f - 0.18) / 0.82);
+          fsg.haloMat.opacity = fsg.baseHaloOpacity * signHaloFactor * Math.max(0.08, (f - 0.18) / 0.82);
         }
       }
 
@@ -8279,6 +8817,7 @@
 
       // Shared LED on/off lens materials (physical lens stays visible at all times)
       const ledOnMat = getBasicMat("ledOnRed", 0xff3838);
+      ledOnMat.color.setRGB(0.93 + 0.07 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive);
       const ledOffMat = getSimpleMat("ledOffLens", 0x2a0f14, { roughness: 0.2, metalness: 0.15 });
       const ledBezelMat = getSimpleMat("ledBezel", 0x111827, { roughness: 0.4, metalness: 0.6 });
 
@@ -8725,6 +9264,132 @@
         }
       }
 
+      // Pooled Rain & Snow FX inside fxGroup (zero per-frame allocations, indoor culled)
+      const _isHideout = Boolean(bp && bp.isHideout);
+      const _playerIndoors = _isHideout || isInsideBuildingFootprint(camera.position.x, camera.position.z);
+      weatherFxStats.activeRain = 0;
+      weatherFxStats.visibleRain = 0;
+      weatherFxStats.indoorCulledRain = 0;
+      weatherFxStats.minVy = 0;
+      weatherFxStats.maxVy = 0;
+      weatherFxStats.slantX = 0;
+      weatherFxStats.slantZ = 0;
+      weatherFxStats.activeSnow = 0;
+      weatherFxStats.visibleSnow = 0;
+      weatherFxStats.indoorCulledSnow = 0;
+      weatherFxStats.playerIndoors = _playerIndoors;
+      weatherFxStats.isHideout = _isHideout;
+
+      if (!_isHideout && currentRainDensity > 0.01) {
+        const activeRain = Math.min(RAIN_COUNT, Math.max(12, Math.floor(RAIN_COUNT * currentRainDensity)));
+        const t = state.time || 0;
+        const stormW = (state.atmosphere && state.atmosphere.weights && state.atmosphere.weights.weather && state.atmosphere.weights.weather.thunderstorm) || 0;
+        const gust = (state.atmosphere && state.atmosphere.windGust) || 0;
+        // Calm rain falls straight down; horizontal wind tilt only during active thunderstorm gusts outdoors
+        let slantX = 0;
+        let slantZ = 0;
+        if (stormW >= 0.15 && !_playerIndoors) {
+          const tilt = stormW * (0.25 + 0.75 * gust);
+          slantX = tilt * 9.5;
+          slantZ = tilt * 3.5;
+        }
+        const streakLen = 7.5 + currentRainDensity * 3.5;
+        const camX = camera.position.x;
+        const camZ = camera.position.z;
+        let minVy = 0;
+        let maxVy = -Infinity;
+        let visibleRain = 0;
+        let culledRain = 0;
+        for (let i = 0; i < activeRain; i++) {
+          const baseIdx = i * 4;
+          const s = rainSeeds[baseIdx + 3];
+          // Strict downward vertical velocity clamp (vy < 0 always — rain can never blow upward)
+          const vy = -Math.max(240, 290 + currentWindSpeed * 32) * s;
+          if (vy < minVy) minVy = vy;
+          if (vy > maxVy) maxVy = vy;
+          const driftX = slantX * 1.4;
+          const driftZ = slantZ * 1.4;
+          const rx = camX + ((((rainSeeds[baseIdx + 0] - camX + t * driftX * s) % RAIN_VOL_X) + RAIN_VOL_X) % RAIN_VOL_X) - RAIN_VOL_X * 0.5;
+          const ry = (((rainSeeds[baseIdx + 1] + t * vy) % RAIN_VOL_Y) + RAIN_VOL_Y) % RAIN_VOL_Y;
+          const rz = camZ + ((((rainSeeds[baseIdx + 2] - camZ + t * driftZ * s) % RAIN_VOL_Z) + RAIN_VOL_Z) % RAIN_VOL_Z) - RAIN_VOL_Z * 0.5;
+          const bx = rx + slantX * 0.22;
+          const bz = rz + slantZ * 0.22;
+          const pIdx = i * 6;
+          if (isInsideBuildingFootprint(rx, rz) || isInsideBuildingFootprint(bx, bz)) {
+            rainPositions[pIdx + 0] = 0;
+            rainPositions[pIdx + 1] = -9999;
+            rainPositions[pIdx + 2] = 0;
+            rainPositions[pIdx + 3] = 0;
+            rainPositions[pIdx + 4] = -9999;
+            rainPositions[pIdx + 5] = 0;
+            culledRain++;
+          } else {
+            rainPositions[pIdx + 0] = rx;
+            rainPositions[pIdx + 1] = ry + streakLen;
+            rainPositions[pIdx + 2] = rz;
+            rainPositions[pIdx + 3] = bx;
+            rainPositions[pIdx + 4] = ry;
+            rainPositions[pIdx + 5] = bz;
+            visibleRain++;
+          }
+        }
+        weatherFxStats.activeRain = activeRain;
+        weatherFxStats.visibleRain = visibleRain;
+        weatherFxStats.indoorCulledRain = culledRain;
+        weatherFxStats.minVy = minVy;
+        weatherFxStats.maxVy = maxVy === -Infinity ? 0 : maxVy;
+        weatherFxStats.slantX = slantX;
+        weatherFxStats.slantZ = slantZ;
+        if (visibleRain > 0) {
+          rainGeo.setDrawRange(0, activeRain * 2);
+          rainGeo.attributes.position.needsUpdate = true;
+          rainMat.color.setHex(0xc8dff6);
+          rainMat.opacity = Math.min(0.30, 0.14 + 0.12 * currentRainDensity + currentLightningFlash * 0.10);
+          fxGroup.add(rainLines);
+        }
+      }
+
+      if (!_isHideout && currentSnowDensity > 0.01) {
+        const activeSnow = Math.min(SNOW_COUNT, Math.max(16, Math.floor(SNOW_COUNT * currentSnowDensity)));
+        const t = state.time || 0;
+        const fallRate = 24 + currentWindSpeed * 6;
+        const windMult = _playerIndoors ? 0.15 : 1.0;
+        const camX = camera.position.x;
+        const camZ = camera.position.z;
+        let visibleSnow = 0;
+        let culledSnow = 0;
+        for (let i = 0; i < activeSnow; i++) {
+          const baseIdx = i * 4;
+          const ph = snowSeeds[baseIdx + 3];
+          const driftX = (Math.sin(t * 0.9 + ph) * 14 + t * currentWindSpeed * 8) * windMult;
+          const driftZ = (Math.cos(t * 0.7 + ph * 1.3) * 11 + t * currentWindSpeed * 3.5) * windMult;
+          const sx = camX + ((((snowSeeds[baseIdx + 0] - camX + driftX) % SNOW_VOL_X) + SNOW_VOL_X) % SNOW_VOL_X) - SNOW_VOL_X * 0.5;
+          const sy = (((snowSeeds[baseIdx + 1] - t * fallRate * (0.75 + (ph % 0.5))) % SNOW_VOL_Y) + SNOW_VOL_Y) % SNOW_VOL_Y;
+          const sz = camZ + ((((snowSeeds[baseIdx + 2] - camZ + driftZ) % SNOW_VOL_Z) + SNOW_VOL_Z) % SNOW_VOL_Z) - SNOW_VOL_Z * 0.5;
+          const pIdx = i * 3;
+          if (isInsideBuildingFootprint(sx, sz)) {
+            snowPositions[pIdx + 0] = 0;
+            snowPositions[pIdx + 1] = -9999;
+            snowPositions[pIdx + 2] = 0;
+            culledSnow++;
+          } else {
+            snowPositions[pIdx + 0] = sx;
+            snowPositions[pIdx + 1] = sy;
+            snowPositions[pIdx + 2] = sz;
+            visibleSnow++;
+          }
+        }
+        weatherFxStats.activeSnow = activeSnow;
+        weatherFxStats.visibleSnow = visibleSnow;
+        weatherFxStats.indoorCulledSnow = culledSnow;
+        if (visibleSnow > 0) {
+          snowGeo.setDrawRange(0, activeSnow);
+          snowGeo.attributes.position.needsUpdate = true;
+          snowMat.opacity = Math.min(0.92, 0.35 + 0.48 * currentSnowDensity);
+          fxGroup.add(snowPoints);
+        }
+      }
+
       // Dynamic point light assignment (with smooth distance falloff & intensity lerping)
       const _tLights0 = _perf ? performance.now() : 0;
       updateDynamicLights(state, p, isTitleBackdrop, dt);
@@ -8806,13 +9471,14 @@
         if (d > 560) continue;
         const fade = Math.max(0, Math.min(1, 1 - (d - 180) / 380));
         if (fade <= 0.02) continue;
+        const streetScale = al.kind === "street" ? (0.15 + 0.85 * currentNightEmissive) : 1.0;
         candidates.push({
           key: al.key || `al_${i}`,
           x: al.x,
           y: al.y,
           z: al.z,
           color: al.color,
-          intensity: al.intensity * fade,
+          intensity: al.intensity * fade * streetScale,
           distance: al.distance,
           flicker: !!al.flicker,
           prio: 400 - d * 0.5
@@ -8905,14 +9571,16 @@
         hctx.fillRect(0, 0, w, h);
       }
 
-      // Crosshair
+      // Crosshair (subtle dark drop shadow keeps readability on bright day+sunny / day+snow surfaces)
       const cx = w / 2;
       const cy = h / 2;
       const spread = p.aiming ? 5 : 10;
       const arm = p.aiming ? 7 : 8;
       hctx.save();
-      hctx.strokeStyle = p.aiming ? "rgba(245, 185, 66, 0.88)" : "rgba(226, 232, 240, 0.62)";
-      hctx.lineWidth = 1.6;
+      hctx.shadowColor = "rgba(2, 6, 23, 0.78)";
+      hctx.shadowBlur = 2.5;
+      hctx.strokeStyle = p.aiming ? "rgba(245, 185, 66, 0.92)" : "rgba(241, 245, 249, 0.78)";
+      hctx.lineWidth = 1.7;
       hctx.beginPath();
       hctx.moveTo(cx - spread - arm, cy);
       hctx.lineTo(cx - spread, cy);
@@ -8923,9 +9591,9 @@
       hctx.moveTo(cx, cy + spread);
       hctx.lineTo(cx, cy + spread + arm);
       hctx.stroke();
-      hctx.fillStyle = p.aiming ? "#f5b942" : "rgba(226, 232, 240, 0.72)";
+      hctx.fillStyle = p.aiming ? "#f5b942" : "rgba(241, 245, 249, 0.88)";
       hctx.beginPath();
-      hctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
+      hctx.arc(cx, cy, 1.7, 0, Math.PI * 2);
       hctx.fill();
       hctx.restore();
 
@@ -9704,6 +10372,235 @@
     // --- Main render ---
     let prevRenderTime = performance.now();
 
+    function updateAtmosphereVisuals(state, dt) {
+      const cfg = window.TF.config;
+      const TUNING = cfg.TUNING;
+      const todKeys = cfg.TIME_OF_DAY_STATES;
+      const weatherKeys = cfg.WEATHER_STATES;
+      const todPresets = TUNING.timeOfDayPresets;
+      const weatherPresets = TUNING.weatherPresets;
+      const atmo = state && state.atmosphere;
+
+      const tw = (atmo && atmo.weights && atmo.weights.tod) || { dawn: 0, day: 0, dusk: 0, night: 1 };
+      const ww = (atmo && atmo.weights && atmo.weights.weather) || { sunny: 1, clouds: 0, rain: 0, thunderstorm: 0, snow: 0 };
+
+      let fogDensity = 0;
+      let hemiIntensity = 0;
+      let dirIntensity = 0;
+      let rimIntensity = 0;
+      let sunElev = 0;
+      let moonElev = 0;
+      let sunAzim = 0;
+      let starOpacity = 0;
+      let moonOpacity = 0;
+      let sunOpacity = 0;
+      let nightFactor = 0;
+      let cloudBaseOpacity = 0;
+      for (let i = 0; i < todKeys.length; i++) {
+        const k = todKeys[i];
+        const w = tw[k] || 0;
+        if (w <= 0) continue;
+        const p = todPresets[k];
+        fogDensity += w * p.fogDensity;
+        hemiIntensity += w * p.hemiIntensity;
+        dirIntensity += w * p.dirIntensity;
+        rimIntensity += w * p.rimIntensity;
+        sunElev += w * p.sunElev;
+        moonElev += w * p.moonElev;
+        sunAzim += w * p.sunAzim;
+        starOpacity += w * p.starOpacity;
+        moonOpacity += w * p.moonOpacity;
+        sunOpacity += w * p.sunOpacity;
+        nightFactor += w * p.nightFactor;
+        cloudBaseOpacity += w * p.cloudBaseOpacity;
+      }
+
+      const fogRgb = blendHexChannels(tw, todKeys, todPresets, "fogColor");
+      const hemiSkyRgb = blendHexChannels(tw, todKeys, todPresets, "hemiSkyColor");
+      const hemiGroundRgb = blendHexChannels(tw, todKeys, todPresets, "hemiGroundColor");
+      const dirRgb = blendHexChannels(tw, todKeys, todPresets, "dirColor");
+      const rimRgb = blendHexChannels(tw, todKeys, todPresets, "rimColor");
+      const cloudRgb = blendHexChannels(tw, todKeys, todPresets, "cloudTint");
+      const skyTopRgb = blendHexChannels(tw, todKeys, todPresets, "skyTop");
+      const skyMidRgb = blendHexChannels(tw, todKeys, todPresets, "skyMid");
+      const skyHorRgb = blendHexChannels(tw, todKeys, todPresets, "skyHorizon");
+      const skyBotRgb = blendHexChannels(tw, todKeys, todPresets, "skyBottom");
+
+      let fogDensityMult = 0;
+      let dirMult = 0;
+      let hemiMult = 0;
+      let cloudOpacityMult = 0;
+      let cloudDarken = 0;
+      let fogTintStrength = 0;
+      let fogTintR = 0;
+      let fogTintG = 0;
+      let fogTintB = 0;
+      let rainDensity = 0;
+      let snowDensity = 0;
+      let wetness = 0;
+      let snowCover = 0;
+      let windSpeed = 0;
+      for (let i = 0; i < weatherKeys.length; i++) {
+        const k = weatherKeys[i];
+        const w = ww[k] || 0;
+        if (w <= 0) continue;
+        const p = weatherPresets[k];
+        fogDensityMult += w * p.fogDensityMult;
+        dirMult += w * p.dirMult;
+        hemiMult += w * p.hemiMult;
+        cloudOpacityMult += w * p.cloudOpacityMult;
+        cloudDarken += w * p.cloudDarken;
+        rainDensity += w * p.rainDensity;
+        snowDensity += w * p.snowDensity;
+        wetness += w * p.wetness;
+        snowCover += w * p.snowCover;
+        windSpeed += w * p.windSpeed;
+        if (p.fogTint != null && p.fogTintStrength > 0) {
+          atmoScratch.fogTint.setHex(p.fogTint);
+          const s = w * p.fogTintStrength;
+          fogTintStrength += s;
+          fogTintR += atmoScratch.fogTint.r * s;
+          fogTintG += atmoScratch.fogTint.g * s;
+          fogTintB += atmoScratch.fogTint.b * s;
+        }
+      }
+
+      const flash = Math.max(0, Math.min(1.25, (atmo && atmo.lightningFlash) || 0));
+      currentRainDensity = rainDensity;
+      currentSnowDensity = snowDensity;
+      currentWindSpeed = windSpeed;
+      currentLightningFlash = flash;
+
+      atmoScratch.fog.setRGB(fogRgb.r, fogRgb.g, fogRgb.b);
+      if (fogTintStrength > 0.001) {
+        atmoScratch.fogTint.setRGB(fogTintR / fogTintStrength, fogTintG / fogTintStrength, fogTintB / fogTintStrength);
+        atmoScratch.fog.lerp(atmoScratch.fogTint, Math.min(0.75, fogTintStrength));
+      }
+      if (flash > 0.01) {
+        atmoScratch.fog.lerp(atmoScratch.lightning, Math.min(0.72, flash * 0.65));
+      }
+
+      scene.background.copy(atmoScratch.fog);
+      scene.fog.color.copy(atmoScratch.fog);
+      scene.fog.density = fogDensity * fogDensityMult;
+
+      hemiLight.color.setRGB(hemiSkyRgb.r, hemiSkyRgb.g, hemiSkyRgb.b);
+      hemiLight.groundColor.setRGB(hemiGroundRgb.r, hemiGroundRgb.g, hemiGroundRgb.b);
+      hemiLight.intensity = hemiIntensity * hemiMult + flash * 0.85;
+
+      moonLight.color.setRGB(dirRgb.r, dirRgb.g, dirRgb.b);
+      if (flash > 0.01) moonLight.color.lerp(atmoScratch.lightning, Math.min(0.85, flash * 0.8));
+      moonLight.intensity = dirIntensity * dirMult + flash * 1.1;
+
+      rimLight.color.setRGB(rimRgb.r, rimRgb.g, rimRgb.b);
+      rimLight.intensity = rimIntensity * (0.65 + 0.35 * hemiMult) + flash * 0.35;
+
+      const activeElev = sunOpacity >= moonOpacity ? sunElev : moonElev;
+      const distSky = 1620;
+      const clampedElev = Math.max(-0.2, activeElev);
+      const horiz = Math.cos(clampedElev) * distSky;
+      moonLight.position.set(Math.cos(sunAzim) * horiz * 0.85, Math.max(220, Math.sin(Math.max(0.18, clampedElev)) * 1350), Math.sin(sunAzim) * horiz * 0.85);
+
+      const sunVis = Math.max(0, sunOpacity * (1 - Math.min(0.88, cloudDarken * 1.15)));
+      sunMesh.material.opacity = sunVis;
+      sunMesh.visible = sunVis > 0.01;
+      if (sunMesh.visible) {
+        const sh = Math.cos(Math.max(0.05, sunElev)) * 1580;
+        sunMesh.position.set(Math.cos(sunAzim) * sh, Math.sin(Math.max(0.05, sunElev)) * 1580, Math.sin(sunAzim) * sh);
+        sunMesh.lookAt(0, 0, 0);
+      }
+
+      const moonVis = Math.max(0, moonOpacity * (1 - Math.min(0.75, cloudDarken * 0.9)));
+      moonMesh.material.opacity = moonVis;
+      moonMesh.visible = moonVis > 0.01;
+      if (moonMesh.visible) {
+        const mh = Math.cos(Math.max(0.08, moonElev)) * 1620;
+        moonMesh.position.set(-Math.cos(sunAzim + 0.35) * mh, Math.sin(Math.max(0.08, moonElev)) * 1620, -Math.sin(sunAzim + 0.35) * mh);
+        moonMesh.lookAt(0, 0, 0);
+      }
+
+      const starVis = Math.max(0, starOpacity * (1 - Math.min(0.95, cloudDarken * 1.45)));
+      starMat.opacity = starVis;
+      stars.visible = starVis > 0.01;
+
+      const darken = Math.max(0.28, 1 - cloudDarken * 0.72);
+      atmoScratch.cloud.setRGB(cloudRgb.r * darken, cloudRgb.g * darken, cloudRgb.b * darken);
+      if (flash > 0.01) atmoScratch.cloud.lerp(atmoScratch.lightning, Math.min(0.6, flash * 0.5));
+      cloudMat.color.copy(atmoScratch.cloud);
+      cloudMat.opacity = Math.min(0.62, cloudBaseOpacity * cloudOpacityMult);
+      skyClouds.rotation.y += dt * 0.004 * windSpeed;
+
+      const skyMix = Math.min(0.55, fogTintStrength * 0.65);
+      const tR = skyTopRgb.r + (atmoScratch.fogTint.r * 0.65 - skyTopRgb.r) * skyMix + flash * 0.45;
+      const tG = skyTopRgb.g + (atmoScratch.fogTint.g * 0.65 - skyTopRgb.g) * skyMix + flash * 0.48;
+      const tB = skyTopRgb.b + (atmoScratch.fogTint.b * 0.65 - skyTopRgb.b) * skyMix + flash * 0.56;
+      const mR = skyMidRgb.r + (atmoScratch.fog.r - skyMidRgb.r) * skyMix * 0.6 + flash * 0.38;
+      const mG = skyMidRgb.g + (atmoScratch.fog.g - skyMidRgb.g) * skyMix * 0.6 + flash * 0.42;
+      const mB = skyMidRgb.b + (atmoScratch.fog.b - skyMidRgb.b) * skyMix * 0.6 + flash * 0.50;
+      const hR = atmoScratch.fog.r;
+      const hG = atmoScratch.fog.g;
+      const hB = atmoScratch.fog.b;
+      redrawSkyGradient(
+        rgbToHexStr(tR, tG, tB),
+        rgbToHexStr(mR, mG, mB),
+        rgbToHexStr(hR, hG, hB),
+        rgbToHexStr(skyBotRgb.r, skyBotRgb.g, skyBotRgb.b)
+      );
+
+      // Emissive signage, uplights & street glow tie-in
+      const stormW = ww.thunderstorm || 0;
+      currentNightEmissive = Math.min(1, nightFactor + rainDensity * 0.18 + stormW * 0.25);
+      const signScale = 0.28 + 0.72 * currentNightEmissive;
+      for (let i = 0; i < emissiveSigns.length; i++) {
+        const es = emissiveSigns[i];
+        if (es.mode === "neon" && es.haloMat) {
+          es.haloMat.opacity = es.baseHaloOpacity * signScale;
+        }
+      }
+      const washScale = 0.18 + 0.82 * currentNightEmissive;
+      for (let i = 0; i < uplightWashes.length; i++) {
+        const uw = uplightWashes[i];
+        uw.washMat.opacity = uw.baseOpacity * washScale;
+      }
+      streetGlowPoolMat.opacity = NIGHT_THEME.streetGlowOpacity * (0.12 + 0.88 * currentNightEmissive);
+      bulbHaloMat.opacity = NIGHT_THEME.haloBulbOpacity * (0.15 + 0.85 * currentNightEmissive);
+
+      // Weather-driven road surface state (dry / wet / snowy)
+      const curW = atmo && atmo.weather ? atmo.weather.current : "sunny";
+      const roadState = (curW === "snow" || snowCover >= 0.4)
+        ? "snowy"
+        : (curW === "rain" || curW === "thunderstorm" || wetness >= 0.4)
+        ? "wet"
+        : "dry";
+      if (worldAsphaltMat && worldRoadSurfaceMaps && roadState !== lastRoadSurfaceState) {
+        lastRoadSurfaceState = roadState;
+        const pair = worldRoadSurfaceMaps[roadState] || worldRoadSurfaceMaps.dry;
+        const rp = (TUNING.roadSurfacePresets && TUNING.roadSurfacePresets[roadState]) || { roughness: 0.94, metalness: 0.0, color: 0xffffff };
+        worldAsphaltMat.map = pair.map;
+        worldAsphaltMat.roughnessMap = pair.roughnessMap;
+        worldAsphaltMat.roughness = rp.roughness;
+        worldAsphaltMat.metalness = rp.metalness;
+        worldAsphaltMat.color.setHex(rp.color);
+        worldAsphaltMat.needsUpdate = true;
+        window.TF._roadSurfaceState = roadState;
+        window.TF._roadSurfaceProps = { state: roadState, roughness: rp.roughness, metalness: rp.metalness };
+        for (let i = 0; i < worldGroundSurfaces.length; i++) {
+          const entry = worldGroundSurfaces[i];
+          const gPreset = (TUNING.groundSurfacePresets && TUNING.groundSurfacePresets[entry.key]) || {};
+          const gp = gPreset[roadState] || gPreset.dry || { roughness: 0.94, metalness: 0.0, color: 0xffffff };
+          entry.mat.map = entry.maps[roadState] || entry.maps.dry;
+          entry.mat.roughness = gp.roughness;
+          entry.mat.metalness = gp.metalness;
+          entry.mat.color.setHex(gp.color);
+          entry.mat.needsUpdate = true;
+        }
+        window.TF._groundSurfaceState = roadState;
+        window.TF._groundSurfaceCount = worldGroundSurfaces.length;
+      }
+      lastWetness = wetness;
+      lastSnowCover = snowCover;
+    }
+
     function render(state, isTitleBackdrop) {
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - prevRenderTime) / 1000));
@@ -9760,9 +10657,9 @@
         }
       }
 
-      // Keep skybox centered on camera & gently drift clouds
+      // Keep skybox centered on camera & update weather/day-night atmosphere
       skyGroup.position.copy(camera.position);
-      skyClouds.rotation.y += dt * 0.004;
+      updateAtmosphereVisuals(state, dt);
 
       syncDynamicEntities(state, isTitleBackdrop, dt);
       if (window.TF && window.TF._perfEnabled) {
@@ -9848,8 +10745,32 @@
       if (onProgress) onProgress(86, "Pre-warming shaders & textures...");
       await yieldPaint();
       try {
-        if (webgl.initTexture) webgl.initTexture(decalAtlasTex);
+        // Pre-warm pooled rain & snow FX shaders/textures cleanly
+        rainGeo.setDrawRange(0, 2);
+        snowGeo.setDrawRange(0, 1);
+        fxGroup.add(rainLines);
+        fxGroup.add(snowPoints);
+        if (webgl.initTexture) {
+          webgl.initTexture(decalAtlasTex);
+          webgl.initTexture(snowTex);
+          if (worldRoadSurfaceMaps) {
+            webgl.initTexture(worldRoadSurfaceMaps.dry.map);
+            webgl.initTexture(worldRoadSurfaceMaps.dry.roughnessMap);
+            webgl.initTexture(worldRoadSurfaceMaps.wet.map);
+            webgl.initTexture(worldRoadSurfaceMaps.wet.roughnessMap);
+            webgl.initTexture(worldRoadSurfaceMaps.snowy.map);
+            webgl.initTexture(worldRoadSurfaceMaps.snowy.roughnessMap);
+          }
+          for (let i = 0; i < worldGroundSurfaces.length; i++) {
+            const m = worldGroundSurfaces[i].maps;
+            webgl.initTexture(m.dry);
+            webgl.initTexture(m.wet);
+            webgl.initTexture(m.snowy);
+          }
+        }
         webgl.compile(scene, camera);
+        fxGroup.remove(rainLines);
+        fxGroup.remove(snowPoints);
       } catch (_) {}
 
       if (onProgress) onProgress(95, "Rendering first frame...");

@@ -8,11 +8,14 @@
   let screen = "title"; // "title" | "hideout" | "playing" | "result"
   let blueprintModalOpen = false;
   let computerModalOpen = false;
+  let heistSetupModalOpen = false;
   let safeModalOpen = false;
   let closetModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
   let activeCitySize = config.sanitizeCitySize(save.lastCitySize);
   let activeCityShape = config.sanitizeCityShape(save.lastCityShape);
+  let activeTimeOfDayChoice = config.sanitizeTimeOfDayChoice(save.lastTimeOfDay);
+  let activeWeatherChoice = config.sanitizeWeatherChoice(save.lastWeather);
   let activeCornerStyleMode = null;
   let activeDebug = false;
 
@@ -21,6 +24,12 @@
     if (opts.size != null) activeCitySize = config.sanitizeCitySize(opts.size);
     if (opts.shape != null || opts.type != null) {
       activeCityShape = config.sanitizeCityShape(opts.shape != null ? opts.shape : opts.type);
+    }
+    if (opts.tod != null) {
+      activeTimeOfDayChoice = config.sanitizeTimeOfDayChoice(opts.tod);
+    }
+    if (opts.weather != null) {
+      activeWeatherChoice = config.sanitizeWeatherChoice(opts.weather);
     }
     if (opts.cornerStyleMode != null) {
       activeCornerStyleMode = config.sanitizeCornerStyleMode(opts.cornerStyleMode);
@@ -81,6 +90,31 @@
     canvas.addEventListener("webglcontextlost", () => {
       avRuntimeTelemetry.webglContextLost += 1;
     });
+  }
+
+  // Atmosphere override state (URL params ?tod=&weather= or window.TF.setAtmosphere)
+  const atmosphereOverrides = {
+    tod: null,
+    weather: null
+  };
+
+  function applyAtmosphereOverrides(state) {
+    if (!state || !sim.setAtmosphereOverride) return;
+    const opts = {};
+    // Explicit URL/debug override takes precedence over heist selector choice
+    if (atmosphereOverrides.tod !== null) {
+      opts.tod = atmosphereOverrides.tod;
+    } else if (activeTimeOfDayChoice && activeTimeOfDayChoice !== "random") {
+      opts.tod = activeTimeOfDayChoice;
+    }
+    if (atmosphereOverrides.weather !== null) {
+      opts.weather = atmosphereOverrides.weather;
+    } else if (activeWeatherChoice && activeWeatherChoice !== "random") {
+      opts.weather = activeWeatherChoice;
+    }
+    if (Object.keys(opts).length > 0) {
+      sim.setAtmosphereOverride(state, opts);
+    }
   }
 
   // Input state
@@ -172,10 +206,12 @@
     audio.unlock();
     blueprintModalOpen = false;
     computerModalOpen = false;
+    heistSetupModalOpen = false;
     safeModalOpen = false;
     closetModalOpen = false;
     ui.setBlueprintModal(false);
     ui.setComputerModal(false);
+    ui.setHeistSetupModal(false);
     ui.setSafeModal(false);
     ui.setClosetModal(false);
     activeDebug = false;
@@ -184,8 +220,11 @@
     save.lastSeed = activeSeed;
     save.lastCitySize = activeCitySize;
     save.lastCityShape = activeCityShape;
+    save.lastTimeOfDay = activeTimeOfDayChoice;
+    save.lastWeather = activeWeatherChoice;
     config.persistSave(save);
     runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
+    applyAtmosphereOverrides(runState);
     renderer.resetCamera();
     syncFpsAnglesFromPlayer();
     smokePressed = false;
@@ -205,10 +244,12 @@
     audio.unlock();
     blueprintModalOpen = false;
     computerModalOpen = false;
+    heistSetupModalOpen = false;
     safeModalOpen = false;
     closetModalOpen = false;
     ui.setBlueprintModal(false);
     ui.setComputerModal(false);
+    ui.setHeistSetupModal(false);
     ui.setSafeModal(false);
     ui.setClosetModal(false);
     activeDebug = false;
@@ -222,6 +263,7 @@
     cancelPlacementPressed = false;
     rightMouseDown = false;
     runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
+    applyAtmosphereOverrides(runState);
     renderer.resetCamera();
     syncFpsAnglesFromPlayer();
     screen = "hideout";
@@ -249,6 +291,7 @@
 
     let nextBp = blueprint.buildHideoutBlueprint(activeSeed, buildUpgrades);
     const nextState = sim.createRunState(nextBp, save);
+    applyAtmosphereOverrides(nextState);
     nextState.time = prevTime;
     nextState.hideoutItems = prevItems;
 
@@ -348,6 +391,32 @@
     ui.setComputerModal(false);
   }
 
+  function openHeistSetupModal() {
+    heistSetupModalOpen = true;
+    exitPointerLockSafe();
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    audio.unlock();
+    ui.setHeistSetupModal(true, save);
+  }
+
+  function closeHeistSetupModal() {
+    heistSetupModalOpen = false;
+    keys.clear();
+    interactPressed = false;
+    rightMouseDown = false;
+    ui.setHeistSetupModal(false);
+    if (screen === "hideout" && runState && runState.blueprint && runState.blueprint.leaveZone && runState.players && runState.players[0]) {
+      const p = runState.players[0];
+      const lz = runState.blueprint.leaveZone;
+      if (p.x >= lz.x && p.x <= lz.x + lz.w && p.y >= lz.y && p.y <= lz.y + lz.h) {
+        p.y = lz.y + lz.h + 24;
+      }
+      p.activeAction = null;
+    }
+  }
+
   function openSafeModal() {
     safeModalOpen = true;
     exitPointerLockSafe();
@@ -392,8 +461,11 @@
       save.lastSeed = seed;
       save.lastCitySize = activeCitySize;
       save.lastCityShape = activeCityShape;
+      save.lastTimeOfDay = activeTimeOfDayChoice;
+      save.lastWeather = activeWeatherChoice;
       config.persistSave(save);
       runState = sim.createRunState(blueprint.buildCityBlueprint(seed, getCityOptions()), save);
+      applyAtmosphereOverrides(runState);
       renderer.resetCamera();
     },
     onSelectSeed(seed, opts) {
@@ -403,6 +475,8 @@
       save.lastSeed = activeSeed;
       save.lastCitySize = activeCitySize;
       save.lastCityShape = activeCityShape;
+      save.lastTimeOfDay = activeTimeOfDayChoice;
+      save.lastWeather = activeWeatherChoice;
       config.persistSave(save);
       if (screen === "hideout") {
         ui.updateHUD(runState, save, activeSeed);
@@ -411,19 +485,28 @@
     onStartRun(seed, opts) {
       startHeistRun(seed, opts);
     },
+    onLaunchFromHideout(seed, opts) {
+      startHeistRun(seed, opts);
+    },
+    onCancelHeistSetup() {
+      closeHeistSetupModal();
+    },
     onStartDebugCity(seed) {
       audio.unlock();
       blueprintModalOpen = false;
       computerModalOpen = false;
+      heistSetupModalOpen = false;
       safeModalOpen = false;
       closetModalOpen = false;
       ui.setBlueprintModal(false);
       ui.setComputerModal(false);
+      ui.setHeistSetupModal(false);
       ui.setSafeModal(false);
       ui.setClosetModal(false);
       activeDebug = true;
       activeSeed = seed;
       runState = sim.createRunState(blueprint.buildDebugCityBlueprint(seed), save);
+      applyAtmosphereOverrides(runState);
       renderer.resetCamera();
       syncFpsAnglesFromPlayer();
       smokePressed = false;
@@ -471,15 +554,18 @@
       if (screen === "hideout") {
         blueprintModalOpen = false;
         computerModalOpen = false;
+        heistSetupModalOpen = false;
         safeModalOpen = false;
         closetModalOpen = false;
         ui.setBlueprintModal(false);
         ui.setComputerModal(false);
+        ui.setHeistSetupModal(false);
         ui.setSafeModal(false);
         ui.setClosetModal(false);
         keys.clear();
         exitPointerLockSafe();
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
+        applyAtmosphereOverrides(runState);
         renderer.resetCamera();
         syncFpsAnglesFromPlayer();
         screen = "title";
@@ -733,6 +819,7 @@
           : blueprint.buildCityBlueprint(activeSeed, getCityOptions()),
         save
       );
+      applyAtmosphereOverrides(runState);
       renderer.resetCamera();
       syncFpsAnglesFromPlayer();
       screen = "playing";
@@ -748,13 +835,17 @@
       activeSeed = save.lastSeed;
       activeCitySize = config.sanitizeCitySize(save.lastCitySize);
       activeCityShape = config.sanitizeCityShape(save.lastCityShape);
+      activeTimeOfDayChoice = config.sanitizeTimeOfDayChoice(save.lastTimeOfDay);
+      activeWeatherChoice = config.sanitizeWeatherChoice(save.lastWeather);
       activeCornerStyleMode = null;
       config.persistSave(save);
       if (screen === "hideout") {
         runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
+        applyAtmosphereOverrides(runState);
         ui.updateHUD(runState, save, activeSeed);
       } else {
         runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
+        applyAtmosphereOverrides(runState);
       }
       renderer.resetCamera();
       syncFpsAnglesFromPlayer();
@@ -875,7 +966,7 @@
       exitPointerLockSafe();
       assetViewerOpen = true;
       avHiddenEls = [];
-      for (const id of ["titleOverlay", "hud", "hideoutOverlay", "safeOverlay", "closetOverlay", "resultOverlay", "blueprintOverlay"]) {
+      for (const id of ["titleOverlay", "hud", "hideoutOverlay", "heistSetupOverlay", "safeOverlay", "closetOverlay", "resultOverlay", "blueprintOverlay"]) {
         const el = document.getElementById(id);
         if (el && !el.classList.contains("hidden")) {
           el.classList.add("hidden");
@@ -892,6 +983,7 @@
   async function ensureCityPrepared() {
     if (cityPrepared && runState) return;
     runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
+    applyAtmosphereOverrides(runState);
     fpsYaw = runState.players[0].angle;
     await renderer.prepareScene(runState, { isTitleBackdrop: true });
     cityPrepared = true;
@@ -979,6 +1071,8 @@
           ui.setBlueprintModal(false);
         } else if (computerModalOpen) {
           closeComputerModal();
+        } else if (heistSetupModalOpen) {
+          closeHeistSetupModal();
         } else if (safeModalOpen) {
           closeSafeModal();
         } else if (closetModalOpen) {
@@ -1021,6 +1115,7 @@
       (screen === "playing" || screen === "hideout") &&
       !blueprintModalOpen &&
       !computerModalOpen &&
+      !heistSetupModalOpen &&
       !safeModalOpen &&
       !closetModalOpen
     ) {
@@ -1064,6 +1159,7 @@
       (screen !== "playing" && screen !== "hideout") ||
       blueprintModalOpen ||
       computerModalOpen ||
+      heistSetupModalOpen ||
       safeModalOpen ||
       closetModalOpen
     ) {
@@ -1122,6 +1218,7 @@
       else if (ev.type === "target_bell") audio.targetBell();
       else if (ev.type === "place_item") audio.placeItem();
       else if (ev.type === "pickup_item") audio.pickupItem();
+      else if (ev.type === "thunder" && audio.thunder) audio.thunder(ev.intensity || 0.85);
       else if (ev.type === "open_computer") {
         openComputerModal();
       } else if (ev.type === "open_safe") {
@@ -1129,7 +1226,7 @@
       } else if (ev.type === "open_closet") {
         openClosetModal();
       } else if (ev.type === "leave_hideout") {
-        startHeistRun(activeSeed);
+        openHeistSetupModal();
         break;
       }
     }
@@ -1440,7 +1537,7 @@
 
     if (!runState) return;
 
-    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !safeModalOpen && !closetModalOpen) {
+    if ((screen === "playing" || screen === "hideout") && !blueprintModalOpen && !computerModalOpen && !heistSetupModalOpen && !safeModalOpen && !closetModalOpen) {
       if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
       if (renderer.setPointerLocked) renderer.setPointerLocked(isPointerLocked);
 
@@ -1511,6 +1608,16 @@
         }
       }
       consumeAudioEvents();
+      if (audio && audio.updateWeather) {
+        const _p0 = runState && runState.players && runState.players[0];
+        const _isIndoors = Boolean(
+          _p0 && runState && runState.blueprint && (
+            runState.blueprint.isHideout ||
+            (sim.isPointInsideBuilding && sim.isPointInsideBuilding(runState.blueprint, _p0.x, _p0.y, 2))
+          )
+        );
+        audio.updateWeather(runState && runState.atmosphere, dt, true, _isIndoors);
+      }
       const _tUi0 = _perf ? performance.now() : 0;
       ui.updateHUD(runState, save, activeSeed);
       const _uiMs = _perf ? (performance.now() - _tUi0) : 0;
@@ -1556,23 +1663,66 @@
     } else if (screen === "hideout") {
       // Keep camera centered on player inside RV when terminal/blueprint modal is open
       runState.time += dt;
+      if (audio && audio.updateWeather) {
+        audio.updateWeather(runState && runState.atmosphere, dt, true, true);
+      }
       renderer.render(runState, false);
     } else {
       // Gentle living city preview behind overlays
       runState.time += dt;
+      if (audio && audio.updateWeather) {
+        audio.updateWeather(runState && runState.atmosphere, dt, false);
+      }
       renderer.render(runState, screen !== "result");
     }
   }
 
   // Dev/inspection teleport helper: snaps player & camera yaw/pitch directly in front of target
+  // Deterministic Atmosphere Debug Hooks
+  window.TF.getAtmosphere = function () {
+    return sim.getAtmosphereSnapshot ? sim.getAtmosphereSnapshot(runState) : null;
+  };
+  window.TF.setAtmosphere = function (opts = {}) {
+    if (!opts || typeof opts !== "object") return window.TF.getAtmosphere();
+    if (Object.prototype.hasOwnProperty.call(opts, "tod")) {
+      atmosphereOverrides.tod = opts.tod === null ? null : config.sanitizeTimeOfDay(opts.tod);
+    }
+    if (Object.prototype.hasOwnProperty.call(opts, "weather")) {
+      atmosphereOverrides.weather = opts.weather === null ? null : config.sanitizeWeather(opts.weather);
+    }
+    return sim.setAtmosphereOverride ? sim.setAtmosphereOverride(runState, opts) : null;
+  };
+  window.TF.setTimeOfDay = function (tod) {
+    return window.TF.setAtmosphere({ tod });
+  };
+  window.TF.setWeather = function (weather) {
+    return window.TF.setAtmosphere({ weather });
+  };
+  window.TF.triggerLightning = function (intensity = 1) {
+    return sim.triggerLightning ? sim.triggerLightning(runState, intensity) : false;
+  };
+
   window.TF.debugJump = function (label) {
+    const key = String(label || "").toLowerCase();
+    if (key === "hideout_exit") {
+      if (screen !== "hideout") enterHideout();
+      const bpH = runState && runState.blueprint;
+      const pH = runState && runState.players && runState.players[0];
+      if (!bpH || !bpH.leaveZone || !pH) return { ok: false, reason: "no_leave_zone" };
+      pH.x = bpH.leaveZone.x + bpH.leaveZone.w / 2;
+      pH.y = bpH.leaveZone.y + bpH.leaveZone.h / 2;
+      pH.angle = -Math.PI / 2;
+      pH.vx = 0;
+      pH.vy = 0;
+      syncFpsAnglesFromPlayer();
+      return { ok: true, label: "hideout_exit", x: Math.round(pH.x), y: Math.round(pH.y) };
+    }
     if (screen !== "playing") {
       startHeistRun(activeSeed || "48219");
     }
     const bp = runState && runState.blueprint;
     const p = runState && runState.players && runState.players[0];
     if (!bp || !p) return { ok: false, reason: "no_state" };
-    const key = String(label || "").toLowerCase();
     const geom = window.TF.geom;
     const solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
     const blockWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter" || w.kind === "interior" || w.kind === "vault");
@@ -1901,6 +2051,10 @@
       const _sizeParam = _params.get("size") || _params.get("citySize");
       const _shapeParam = _params.get("shape") || _params.get("type") || _params.get("cityShape");
       const _cornerStyleParam = _params.get("cornerStyle");
+      const _todParam = config.sanitizeTimeOfDay(_params.get("tod"));
+      const _weatherParam = config.sanitizeWeather(_params.get("weather"));
+      if (_todParam) atmosphereOverrides.tod = _todParam;
+      if (_weatherParam) atmosphereOverrides.weather = _weatherParam;
       if (_seedParam && _seedParam.trim()) {
         activeSeed = _seedParam.trim();
       }
@@ -1931,6 +2085,7 @@
       setLoading(14, "Generating city blueprint...");
       await yieldPaint();
       runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
+      applyAtmosphereOverrides(runState);
       fpsYaw = runState.players[0].angle;
 
       setLoading(34, "Building procedural textures & decals...");

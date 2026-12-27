@@ -489,11 +489,13 @@ html, body {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--muted);
-  background: rgba(11, 15, 23, 0.68);
+  color: #cbd5e1;
+  background: rgba(11, 15, 23, 0.84);
   padding: 3px 8px;
   border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  max-width: 100%;
+  text-align: center;
 }
 
 @media (max-width: 960px) {
@@ -777,6 +779,10 @@ h3 {
 
 .seed-option-field {
   min-width: 0;
+}
+
+.seed-option-field.full {
+  grid-column: 1 / -1;
 }
 
 .seed-box select,
@@ -1436,6 +1442,27 @@ h3 {
   flex-wrap: wrap;
   padding-top: 14px;
   border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.hideout-footer .action-row {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.heist-setup-panel {
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  text-align: center;
+}
+
+.heist-setup-panel .eyebrow {
+  margin-bottom: -10px;
+}
+
+.heist-setup-panel .action-row {
+  justify-content: center;
 }
 
 /* RV Safe Modal */
