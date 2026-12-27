@@ -449,12 +449,34 @@
 
     // 1. Perimeter sidewalk, road network background, corner transitions, and outer city wall
     if (cityShape !== "freeform" || isDebug) {
+      // 4 non-overlapping outer border sidewalk strips (so raised curbs never overlap road planes)
       zones.push({
         kind: "perimeter_sidewalk",
         x: borderWall,
         y: borderWall,
         w: worldW - borderWall * 2,
-        h: worldH - borderWall * 2
+        h: pad
+      });
+      zones.push({
+        kind: "perimeter_sidewalk",
+        x: borderWall,
+        y: borderOffset + roadGridH,
+        w: worldW - borderWall * 2,
+        h: pad
+      });
+      zones.push({
+        kind: "perimeter_sidewalk",
+        x: borderWall,
+        y: borderOffset,
+        w: pad,
+        h: roadGridH
+      });
+      zones.push({
+        kind: "perimeter_sidewalk",
+        x: borderOffset + roadGridW,
+        y: borderOffset,
+        w: pad,
+        h: roadGridH
       });
       zones.push({
         kind: "road",
@@ -542,17 +564,55 @@
       }
       const isIn = (i, j) => i >= 0 && i < nxCells && j >= 0 && j < nyCells && inside[j][i];
 
-      // Continuous perimeter sidewalk beneath roads (y = 0.0 < road 0.08)
+      // Non-overlapping perimeter sidewalk apron (subtract road zones so raised curbs never overlap roads)
+      const roadCutters = zones.filter((z) => z.kind === "road");
+      const subtractRectList = (base, cutters) => {
+        let parts = [{ x: base.x, y: base.y, w: base.w, h: base.h }];
+        for (let ci = 0; ci < cutters.length; ci++) {
+          const c = cutters[ci];
+          const next = [];
+          for (let pi = 0; pi < parts.length; pi++) {
+            const r = parts[pi];
+            const ix0 = Math.max(r.x, c.x);
+            const iy0 = Math.max(r.y, c.y);
+            const ix1 = Math.min(r.x + r.w, c.x + c.w);
+            const iy1 = Math.min(r.y + r.h, c.y + c.h);
+            if (ix1 <= ix0 || iy1 <= iy0) {
+              next.push(r);
+              continue;
+            }
+            if (iy0 > r.y) next.push({ x: r.x, y: r.y, w: r.w, h: iy0 - r.y });
+            if (iy1 < r.y + r.h) next.push({ x: r.x, y: iy1, w: r.w, h: r.y + r.h - iy1 });
+            if (ix0 > r.x) next.push({ x: r.x, y: iy0, w: ix0 - r.x, h: iy1 - iy0 });
+            if (ix1 < r.x + r.w) next.push({ x: ix1, y: iy0, w: r.x + r.w - ix1, h: iy1 - iy0 });
+          }
+          parts = next;
+          if (!parts.length) break;
+        }
+        return parts;
+      };
       for (let j = 0; j < nyCells; j++) {
         for (let i = 0; i < nxCells; i++) {
           if (!inside[j][i]) continue;
-          zones.push({
-            kind: "perimeter_sidewalk",
+          const cellRect = {
             x: xs[i],
             y: ys[j],
             w: xs[i + 1] - xs[i],
             h: ys[j + 1] - ys[j]
-          });
+          };
+          const trimmed = subtractRectList(cellRect, roadCutters);
+          for (let ti = 0; ti < trimmed.length; ti++) {
+            const tr = trimmed[ti];
+            if (tr.w > 0.5 && tr.h > 0.5) {
+              zones.push({
+                kind: "perimeter_sidewalk",
+                x: tr.x,
+                y: tr.y,
+                w: tr.w,
+                h: tr.h
+              });
+            }
+          }
         }
       }
 
@@ -1127,22 +1187,160 @@
         return rng.pick(candidates);
       }
 
+      // Unified cell-edge classifier for modular cell-tile clusters
+      function classifyClusterCells(cells, roleMap = null) {
+        const keySet = new Set(cells.map((c) => `${c.gx},${c.gy}`));
+        return cells.map((c) => {
+          const k = `${c.gx},${c.gy}`;
+          const out = {
+            col: c.gx,
+            row: c.gy,
+            gx: c.gx,
+            gy: c.gy,
+            edges: {
+              N: keySet.has(`${c.gx},${c.gy - 1}`) ? "internal" : "exterior",
+              S: keySet.has(`${c.gx},${c.gy + 1}`) ? "internal" : "exterior",
+              W: keySet.has(`${c.gx - 1},${c.gy}`) ? "internal" : "exterior",
+              E: keySet.has(`${c.gx + 1},${c.gy}`) ? "internal" : "exterior"
+            }
+          };
+          if (roleMap && roleMap[k]) out.role = roleMap[k];
+          else if (c.role) out.role = c.role;
+          return out;
+        });
+      }
+
+      // Tier 3 3-tile L-cluster picker checking both interior road gaps & road graph connectivity
+      function pickLCluster(rngSource) {
+        const candidates = [];
+        for (let gy0 = 0; gy0 + 1 < rows; gy0++) {
+          for (let gx0 = 0; gx0 + 1 < cols; gx0++) {
+            const defs = [
+              {
+                missingCorner: "BR",
+                clusterShape: "L_NW",
+                pivotCell: { gx: gx0, gy: gy0 },
+                horizCell: { gx: gx0 + 1, gy: gy0 },
+                vertCell: { gx: gx0, gy: gy0 + 1 },
+                eH: edgeKey(nodeIndex(gx0 + 1, gy0), nodeIndex(gx0 + 1, gy0 + 1)),
+                eV: edgeKey(nodeIndex(gx0, gy0 + 1), nodeIndex(gx0 + 1, gy0 + 1)),
+                activeOk: vEdgeStructActive(gx0 + 1, gy0) && hEdgeStructActive(gx0, gy0 + 1)
+              },
+              {
+                missingCorner: "BL",
+                clusterShape: "L_NE",
+                pivotCell: { gx: gx0 + 1, gy: gy0 },
+                horizCell: { gx: gx0, gy: gy0 },
+                vertCell: { gx: gx0 + 1, gy: gy0 + 1 },
+                eH: edgeKey(nodeIndex(gx0 + 1, gy0), nodeIndex(gx0 + 1, gy0 + 1)),
+                eV: edgeKey(nodeIndex(gx0 + 1, gy0 + 1), nodeIndex(gx0 + 2, gy0 + 1)),
+                activeOk: vEdgeStructActive(gx0 + 1, gy0) && hEdgeStructActive(gx0 + 1, gy0 + 1)
+              },
+              {
+                missingCorner: "TR",
+                clusterShape: "L_SW",
+                pivotCell: { gx: gx0, gy: gy0 + 1 },
+                horizCell: { gx: gx0 + 1, gy: gy0 + 1 },
+                vertCell: { gx: gx0, gy: gy0 },
+                eH: edgeKey(nodeIndex(gx0 + 1, gy0 + 1), nodeIndex(gx0 + 1, gy0 + 2)),
+                eV: edgeKey(nodeIndex(gx0, gy0 + 1), nodeIndex(gx0 + 1, gy0 + 1)),
+                activeOk: vEdgeStructActive(gx0 + 1, gy0 + 1) && hEdgeStructActive(gx0, gy0 + 1)
+              },
+              {
+                missingCorner: "TL",
+                clusterShape: "L_SE",
+                pivotCell: { gx: gx0 + 1, gy: gy0 + 1 },
+                horizCell: { gx: gx0, gy: gy0 + 1 },
+                vertCell: { gx: gx0 + 1, gy: gy0 },
+                eH: edgeKey(nodeIndex(gx0 + 1, gy0 + 1), nodeIndex(gx0 + 1, gy0 + 2)),
+                eV: edgeKey(nodeIndex(gx0 + 1, gy0 + 1), nodeIndex(gx0 + 2, gy0 + 1)),
+                activeOk: vEdgeStructActive(gx0 + 1, gy0 + 1) && hEdgeStructActive(gx0 + 1, gy0 + 1)
+              }
+            ];
+            for (const d of defs) {
+              if (!d.activeOk) continue;
+              const cells = [d.pivotCell, d.horizCell, d.vertCell];
+              if (cells.some((c) => occupied[c.gy][c.gx])) continue;
+              if (blockedEdges.has(d.eH) || blockedEdges.has(d.eV)) continue;
+              const nextBlocked = new Set(blockedEdges);
+              nextBlocked.add(d.eH);
+              nextBlocked.add(d.eV);
+              if (isRoadGraphConnected(nextBlocked)) {
+                candidates.push({
+                  gx: gx0,
+                  gy: gy0,
+                  missingCorner: d.missingCorner,
+                  clusterShape: d.clusterShape,
+                  pivotCell: d.pivotCell,
+                  horizCell: d.horizCell,
+                  vertCell: d.vertCell,
+                  edges: [d.eH, d.eV],
+                  cells
+                });
+              }
+            }
+          }
+        }
+        if (!candidates.length) return null;
+        return rngSource.pick(candidates);
+      }
+
+      function placeLCluster(rngSource) {
+        const chosen = pickLCluster(rngSource);
+        if (!chosen) return false;
+        for (const c of chosen.cells) occupied[c.gy][c.gx] = true;
+        for (const e of chosen.edges) blockedEdges.add(e);
+        const roleMap = {
+          [`${chosen.pivotCell.gx},${chosen.pivotCell.gy}`]: "entry",
+          [`${chosen.horizCell.gx},${chosen.horizCell.gy}`]: "main_floor",
+          [`${chosen.vertCell.gx},${chosen.vertCell.gy}`]: "vault_backroom"
+        };
+        footprints.push({
+          gx: chosen.gx,
+          gy: chosen.gy,
+          spanW: 2,
+          spanH: 2,
+          tileCount: 3,
+          clusterShape: chosen.clusterShape,
+          missingCorner: chosen.missingCorner,
+          pivotCell: chosen.pivotCell,
+          horizCell: chosen.horizCell,
+          vertCell: chosen.vertCell,
+          gapMode: "merged",
+          cells: classifyClusterCells(chosen.cells, roleMap),
+          fixedType: null,
+          type: null
+        });
+        return true;
+      }
+
       function placeMultiTile(orientation, gapMode) {
         const chosen = pickPair(orientation);
         if (!chosen) return false;
         for (const c of chosen.cells) occupied[c.gy][c.gx] = true;
         blockedEdges.add(chosen.edge);
+        const clusterShape = chosen.spanW === 2 ? "2x1" : "1x2";
         footprints.push({
           gx: chosen.gx,
           gy: chosen.gy,
           spanW: chosen.spanW,
           spanH: chosen.spanH,
+          tileCount: 2,
+          clusterShape,
+          missingCorner: null,
           gapMode,
-          cells: chosen.cells,
+          cells: classifyClusterCells(chosen.cells),
           fixedType: null,
           type: null
         });
         return true;
+      }
+
+      // Tier 3 3-tile L-clusters placed first using a dedicated deterministic RNG
+      const lClusterRng = createRng(`${seed}_lcluster_${citySize}_${cityShape}`);
+      const lClusterTarget = preset.lClusterTarget != null ? preset.lClusterTarget : 1;
+      for (let li = 0; li < lClusterTarget; li++) {
+        if (!placeLCluster(lClusterRng)) break;
       }
 
       // Size-scaled multi-tile building placement (never straddling void or corner transition lots)
@@ -1199,8 +1397,11 @@
             gy,
             spanW: 1,
             spanH: 1,
+            tileCount: 1,
+            clusterShape: "1x1",
+            missingCorner: null,
             gapMode: null,
-            cells: [{ gx, gy }],
+            cells: classifyClusterCells([{ gx, gy }]),
             fixedType: null,
             type: null
           });
@@ -1326,8 +1527,8 @@
         if (footprints[i].fixedType === null) unassigned.push(i);
       }
       unassigned.sort((a, b) => {
-        const ma = footprints[a].spanW > 1 || footprints[a].spanH > 1 ? 1 : 0;
-        const mb = footprints[b].spanW > 1 || footprints[b].spanH > 1 ? 1 : 0;
+        const ma = (footprints[a].tileCount || footprints[a].cells.length || 1);
+        const mb = (footprints[b].tileCount || footprints[b].cells.length || 1);
         if (mb !== ma) return mb - ma;
         return fpAdj[b].length - fpAdj[a].length;
       });
@@ -1336,7 +1537,7 @@
         if (idx >= unassigned.length) return true;
         const fi = unassigned[idx];
         const fp = footprints[fi];
-        const isMulti = fp.spanW > 1 || fp.spanH > 1;
+        const isMulti = (fp.tileCount || fp.cells.length || 1) > 1;
         const domain = isMulti ? multiDomain : singleDomain;
 
         const blocked = new Set();
@@ -1372,7 +1573,7 @@
         if (!fp.type) {
           const fi = footprints.indexOf(fp);
           const blocked = new Set(fpAdj[fi].map((ni) => footprints[ni].type).filter(Boolean));
-          const pool = fp.spanW > 1 || fp.spanH > 1 ? multiDomain : singleDomain;
+          const pool = (fp.tileCount || fp.cells.length || 1) > 1 ? multiDomain : singleDomain;
           fp.type = pool.find((t) => !blocked.has(t)) || "corner_store";
         }
       }
@@ -1972,16 +2173,27 @@
         windows.push(...lotWins);
         const bp1 = { x: bx1, y: by1, w: bw1, h: bh1 };
         const bp2 = { x: bx2, y: by2, w: bw2, h: bh2 };
+        const swRects = isAlley
+          ? [{ x: lx, y: ly, w: totalW, h: totalH }]
+          : [
+              { x: lx, y: ly, w: lotSize, h: lotSize },
+              { x: lx + lotSize + roadW, y: ly, w: lotSize, h: lotSize }
+            ];
         lots.push({
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: fp.spanW,
           spanH: fp.spanH,
+          tileCount: 2,
+          clusterShape: fp.clusterShape || "2x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: swRects,
           gapMode: fp.gapMode,
           type,
           variant: variantTag,
-          tier: cfg.tier,
+          tier: 2,
           rect: { x: lx, y: ly, w: totalW, h: totalH },
           walkwayRect,
           alleyRect,
@@ -2180,10 +2392,15 @@
           gy: fp.gy,
           spanW: fp.spanW,
           spanH: fp.spanH,
+          tileCount: 2,
+          clusterShape: fp.clusterShape || "2x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: totalW, h: totalH }],
           gapMode: fp.gapMode,
           type,
           variant: variantTag,
-          tier: cfg.tier,
+          tier: 2,
           rect: { x: lx, y: ly, w: totalW, h: totalH },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
@@ -2476,16 +2693,27 @@
         windows.push(...lotWins);
         const bp1 = { x: bx1, y: by1, w: bw1, h: bh1 };
         const bp2 = { x: bx2, y: by2, w: bw2, h: bh2 };
+        const swRects = isAlley
+          ? [{ x: lx, y: ly, w: totalW, h: totalH }]
+          : [
+              { x: lx, y: ly, w: lotSize, h: lotSize },
+              { x: lx, y: ly + lotSize + roadW, w: lotSize, h: lotSize }
+            ];
         lots.push({
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: fp.spanW,
           spanH: fp.spanH,
+          tileCount: 2,
+          clusterShape: fp.clusterShape || "1x2",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: swRects,
           gapMode: fp.gapMode,
           type,
           variant: variantTag,
-          tier: cfg.tier,
+          tier: 2,
           rect: { x: lx, y: ly, w: totalW, h: totalH },
           walkwayRect,
           alleyRect,
@@ -2710,10 +2938,15 @@
           gy: fp.gy,
           spanW: fp.spanW,
           spanH: fp.spanH,
+          tileCount: 2,
+          clusterShape: fp.clusterShape || "1x2",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: totalW, h: totalH }],
           gapMode: fp.gapMode,
           type,
           variant: variantTag,
-          tier: cfg.tier,
+          tier: 2,
           rect: { x: lx, y: ly, w: totalW, h: totalH },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
@@ -2722,6 +2955,309 @@
           label
         });
       }
+    }
+
+    // 4b. Tier 3 3-tile L-shaped cluster builder (all 4 corner orientations)
+    function buildLClusterBuilding(fp, lx, ly, variantIdx = 0) {
+      const lotId = `lot_${fp.gx}_${fp.gy}`;
+      const type = fp.type;
+      const cfg = MULTI_THEMES[type] || MULTI_THEMES.bank;
+      const missingCorner = fp.missingCorner || "BR";
+      const isTopBar = missingCorner === "BR" || missingCorner === "BL";
+      const isLeftWing = missingCorner === "BR" || missingCorner === "TR";
+
+      const x0 = lx;
+      const y0 = ly;
+      const x1 = x0 + lotSize + roadW;
+      const y1 = y0 + lotSize + roadW;
+      const span2 = lotSize * 2 + roadW;
+
+      const label = variantIdx === 2
+        ? cfg.extremeMergedLabel
+        : variantIdx === 1
+        ? cfg.wildMergedLabel
+        : cfg.mergedLabel;
+      const variantTag = variantIdx === 2 ? "extreme" : variantIdx === 1 ? "wild" : "classic";
+      const vaultIsDouble = type === "bank";
+      const vaultDoorW = vaultIsDouble ? dwDouble : dwSingle;
+      const vaultDoorVariant = vaultIsDouble ? "double" : "single";
+      const mainDeskLoot = cfg.deskLoot || "cash_box";
+      const altDeskLoot = mainDeskLoot === "register_cash" ? "cash_box" : "register_cash";
+
+      // Strictly non-overlapping sidewalk rects covering ONLY the 3 claimed cells + 2 suppressed road strips
+      let swA, swB;
+      if (missingCorner === "BR") {
+        swA = { x: x0, y: y0, w: span2, h: lotSize };
+        swB = { x: x0, y: y0 + lotSize, w: lotSize, h: roadW + lotSize };
+      } else if (missingCorner === "BL") {
+        swA = { x: x0, y: y0, w: span2, h: lotSize };
+        swB = { x: x1, y: y0 + lotSize, w: lotSize, h: roadW + lotSize };
+      } else if (missingCorner === "TR") {
+        swA = { x: x0, y: y1, w: span2, h: lotSize };
+        swB = { x: x0, y: y0, w: lotSize, h: lotSize + roadW };
+      } else {
+        // TL
+        swA = { x: x0, y: y1, w: span2, h: lotSize };
+        swB = { x: x1, y: y0, w: lotSize, h: lotSize + roadW };
+      }
+      const sidewalkRects = [swA, swB];
+      zones.push({ kind: "sidewalk", ...swA });
+      zones.push({ kind: "sidewalk", ...swB });
+
+      // Flush non-overlapping buildingParts: horizontal 2-cell bar (partH) + vertical wing extending across suppressed road (partV)
+      const partH = {
+        x: x0 + pad,
+        y: isTopBar ? y0 + pad : y1 + pad,
+        w: span2 - pad * 2,
+        h: buildingSize
+      };
+      const partV = {
+        x: isLeftWing ? x0 + pad : x1 + pad,
+        y: isTopBar ? partH.y + partH.h : y0 + pad,
+        w: buildingSize,
+        h: lotSize + roadW
+      };
+
+      zones.push({ kind: "floor", ...partH, theme: cfg.floorTheme });
+      zones.push({ kind: "floor", ...partV, theme: cfg.floorTheme });
+
+      // Cell centers inside partH
+      const leftCellX = x0 + pad;
+      const rightCellX = x1 + pad;
+      const pivotX = isLeftWing ? leftCellX : rightCellX;
+      const horizX = isLeftWing ? rightCellX : leftCellX;
+      const pivotCx = pivotX + buildingSize / 2;
+      const horizCx = horizX + buildingSize / 2;
+      const vCx = partV.x + partV.w / 2;
+
+      // Seam between partH and partV (owned by partH as a single wt wall with wide open interior doorway)
+      const seamSideOnH = isTopBar ? "S" : "N";
+      const outerSideOnH = isTopBar ? "N" : "S";
+      const seamYOnH = isTopBar ? partH.y + partH.h : partH.y;
+      const seamDoor = { side: seamSideOnH, x: vCx, y: seamYOnH, w: dwDouble, variant: "double" };
+
+      // Exterior doors & windows for partH (keep seamDoor out of lot.doors!)
+      const rawHExtDoors = [
+        { side: seamSideOnH, x: horizCx, y: seamYOnH, w: dwDouble, variant: "double" },
+        { side: outerSideOnH, x: horizCx, y: isTopBar ? partH.y : partH.y + partH.h, w: dwDouble, variant: "double" },
+        { side: isLeftWing ? "E" : "W", x: isLeftWing ? partH.x + partH.w : partH.x, y: partH.y + Math.round(partH.h * 0.5), w: dwSingle, variant: "single", canBeWindow: true }
+      ];
+      const hExtraWins = [
+        { side: seamSideOnH, x: horizCx - 110, y: seamYOnH, w: 72 },
+        { side: seamSideOnH, x: horizCx + 110, y: seamYOnH, w: 72 },
+        { side: outerSideOnH, x: pivotCx - 100, y: isTopBar ? partH.y : partH.y + partH.h, w: 72 },
+        { side: outerSideOnH, x: pivotCx + 100, y: isTopBar ? partH.y : partH.y + partH.h, w: 72 },
+        { side: outerSideOnH, x: horizCx - 110, y: isTopBar ? partH.y : partH.y + partH.h, w: 72 },
+        { side: outerSideOnH, x: horizCx + 110, y: isTopBar ? partH.y : partH.y + partH.h, w: 72 },
+        { side: seamSideOnH, x: x0 + lotSize + roadW / 2, y: seamYOnH, w: 84 },
+        { side: outerSideOnH, x: x0 + lotSize + roadW / 2, y: isTopBar ? partH.y : partH.y + partH.h, w: 84 }
+      ];
+      const dwH = prepareDoorsAndWindows(partH.x, partH.y, partH.w, partH.h, wt, rawHExtDoors, hExtraWins);
+      const lotWins = [];
+      const wallsBeforeH = walls.length;
+      addBuildingPerimeter(walls, partH.x, partH.y, partH.w, partH.h, wt, [...dwH.doors, seamDoor], dwH.windows, lotWins, lotId);
+      // Split any wall segment on partH's seam edge that crosses the inner L-corner so interior vs exterior faces classify accurately
+      const innerCornerX = isLeftWing ? (partV.x + partV.w) : partV.x;
+      const seamWallY = isTopBar ? (partH.y + partH.h - wt) : partH.y;
+      for (let wi = wallsBeforeH; wi < walls.length; wi++) {
+        const w = walls[wi];
+        if (w.kind === "building" && Math.abs(w.y - seamWallY) < 1 && Math.abs(w.h - wt) < 1 && w.x < innerCornerX - 1 && w.x + w.w > innerCornerX + 1) {
+          const rightW = (w.x + w.w) - innerCornerX;
+          w.w = innerCornerX - w.x;
+          walls.push({ x: innerCornerX, y: w.y, w: rightW, h: w.h, kind: "building" });
+          break;
+        }
+      }
+      interiorDoors.push({
+        orientation: "h",
+        x: vCx,
+        y: isTopBar ? partH.y + partH.h - wt : partH.y,
+        w: dwDouble,
+        variant: "double"
+      });
+
+      // Vertical wing (partV): emit ONLY 3 exterior sides (skip seam side already owned by partH)
+      const innerCornerSideOnV = isLeftWing ? "E" : "W";
+      const outerSideOnV = isLeftWing ? "W" : "E";
+      const outerEndSideOnV = isTopBar ? "S" : "N";
+      const outerEndY = isTopBar ? partV.y + partV.h : partV.y;
+      const vDoorCenterY = isTopBar ? (y1 + pad + 188) : (y0 + pad + buildingSize - 188);
+      const vExtDoors = [
+        { side: innerCornerSideOnV, x: isLeftWing ? partV.x + partV.w : partV.x, y: vDoorCenterY, w: dwDouble, variant: "double" }
+      ];
+      const vBridgeMidY = isTopBar ? (partV.y + Math.round((pad * 2 + roadW) * 0.5)) : (partV.y + partV.h - Math.round((pad * 2 + roadW) * 0.5));
+      const vWinCandidates = [
+        { side: innerCornerSideOnV, x: isLeftWing ? partV.x + partV.w : partV.x, y: vBridgeMidY, w: 84 },
+        { side: outerSideOnV, x: isLeftWing ? partV.x : partV.x + partV.w, y: vBridgeMidY, w: 84 },
+        { side: outerSideOnV, x: isLeftWing ? partV.x : partV.x + partV.w, y: vDoorCenterY, w: 72 }
+      ];
+      const bySideV = { W: [], E: [], [outerEndSideOnV]: [] };
+      for (const d of vExtDoors) bySideV[d.side].push(d);
+      for (const win of vWinCandidates) {
+        bySideV[win.side].push(win);
+        if (win.side === "W") {
+          walls.push({ x: partV.x, y: win.y - win.w / 2, w: wt, h: win.w, kind: "window", orientation: "v", side: "W", lotId });
+        } else {
+          walls.push({ x: partV.x + partV.w - wt, y: win.y - win.w / 2, w: wt, h: win.w, kind: "window", orientation: "v", side: "E", lotId });
+        }
+        lotWins.push({ side: win.side, x: win.x, y: win.y, w: win.w, lotId });
+      }
+      // Locked exterior back door at the outer end of the vault cell
+      const vaultBackDoor = { side: outerEndSideOnV, x: vCx, y: outerEndY, w: dwSingle, variant: "single" };
+      bySideV[outerEndSideOnV].push(vaultBackDoor);
+
+      // Outer end wall (S if isTopBar, N if !isTopBar)
+      const endWallY = isTopBar ? partV.y + partV.h - wt : partV.y;
+      const endGaps = bySideV[outerEndSideOnV].map((d) => [d.x - d.w / 2, d.x + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      let cur = partV.x;
+      for (const [gs, ge] of endGaps) {
+        if (gs > cur) walls.push({ x: cur, y: endWallY, w: gs - cur, h: wt, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < partV.x + partV.w) walls.push({ x: cur, y: endWallY, w: partV.x + partV.w - cur, h: wt, kind: "building" });
+
+      // West & East walls of partV flush against partH (zero overlap with partH seam wall or outer end wall)
+      const vSideStart = isTopBar ? partV.y : partV.y + wt;
+      const vSideEnd = isTopBar ? partV.y + partV.h - wt : partV.y + partV.h;
+      const wGapsV = bySideV.W.map((d) => [d.y - d.w / 2, d.y + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      cur = vSideStart;
+      for (const [gs, ge] of wGapsV) {
+        if (gs > cur) walls.push({ x: partV.x, y: cur, w: wt, h: gs - cur, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < vSideEnd) walls.push({ x: partV.x, y: cur, w: wt, h: vSideEnd - cur, kind: "building" });
+
+      const eGapsV = bySideV.E.map((d) => [d.y - d.w / 2, d.y + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      cur = vSideStart;
+      for (const [gs, ge] of eGapsV) {
+        if (gs > cur) walls.push({ x: partV.x + partV.w - wt, y: cur, w: wt, h: gs - cur, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < vSideEnd) walls.push({ x: partV.x + partV.w - wt, y: cur, w: wt, h: vSideEnd - cur, kind: "building" });
+
+      // Internal room dividers inside partH (H-bridge across suppressed vertical road)
+      const part1X = x0 + lotSize - pad - wt;
+      const part2X = x1 + pad;
+      const hExtraX = part1X + wt;
+      const hExtraW = part2X - hExtraX;
+      const hDoorY = partH.y + Math.round(partH.h * 0.5);
+      addVerticalWallWithDoor(walls, part1X, partH.y + wt, partH.y + partH.h - wt, wt, hDoorY, dwDouble);
+      addVerticalWallWithDoor(walls, part2X, partH.y + wt, partH.y + partH.h - wt, wt, hDoorY, dwDouble);
+      interiorDoors.push({ orientation: "v", x: part1X, y: hDoorY, w: dwDouble, variant: "double" });
+      interiorDoors.push({ orientation: "v", x: part2X, y: hDoorY, w: dwDouble, variant: "double" });
+
+      zones.push({ kind: "extra_room", x: hExtraX, y: partH.y + wt, w: hExtraW, h: partH.h - wt * 2, theme: cfg.floorTheme });
+      addRoom(lotId, "main", leftCellX + wt, partH.y + wt, part1X - (leftCellX + wt), partH.h - wt * 2);
+      addRoom(lotId, "extra", hExtraX, partH.y + wt, hExtraW, partH.h - wt * 2);
+      addRoom(lotId, "main", part2X + wt, partH.y + wt, partH.x + partH.w - wt - (part2X + wt), partH.h - wt * 2);
+
+      // Internal room dividers inside partV (V-bridge across suppressed horizontal road + vault at outer end)
+      const vaultH = 112;
+      let vBridgeY, vBridgeH, vDivY, vMainY, vMainH, vaultY, vaultPartY;
+      if (isTopBar) {
+        vBridgeY = partV.y;
+        vDivY = y1 + pad;
+        vBridgeH = vDivY - vBridgeY;
+        vMainY = vDivY + wt;
+        vaultPartY = partV.y + partV.h - wt - vaultH - wt;
+        vMainH = vaultPartY - vMainY;
+        vaultY = vaultPartY + wt;
+      } else {
+        vBridgeY = y0 + lotSize - pad;
+        vDivY = vBridgeY - wt;
+        vBridgeH = partV.y + partV.h - vBridgeY;
+        vaultY = partV.y + wt;
+        vaultPartY = vaultY + vaultH;
+        vMainY = vaultPartY + wt;
+        vMainH = vDivY - vMainY;
+      }
+      addHorizontalWallWithDoor(walls, vDivY, partV.x + wt, partV.x + partV.w - wt, wt, vCx, dwDouble);
+      interiorDoors.push({ orientation: "h", x: vCx, y: vDivY, w: dwDouble, variant: "double" });
+      zones.push({ kind: "extra_room", x: partV.x + wt, y: vBridgeY, w: partV.w - wt * 2, h: vBridgeH, theme: cfg.floorTheme });
+      addRoom(lotId, "extra", partV.x + wt, vBridgeY, partV.w - wt * 2, vBridgeH);
+      addRoom(lotId, "main", partV.x + wt, vMainY, partV.w - wt * 2, vMainH);
+
+      zones.push({ kind: "vault", x: partV.x + wt, y: vaultY, w: partV.w - wt * 2, h: vaultH });
+      addRoom(lotId, "vault", partV.x + wt, vaultY, partV.w - wt * 2, vaultH);
+      addLockedDoor(lotId, vCx - dwSingle / 2, endWallY, dwSingle, wt, "h", cfg.pickTime, "Back Vault Access", "single");
+      addPartitionWithLockedDoor(lotId, partV.x, partV.w, wt, vaultPartY, wt, vCx, vaultDoorW, cfg.pickTime, "Vault Door", vaultDoorVariant);
+
+      // Populate Entry (pivot) cell inside partH
+      const entryDeskY = isTopBar ? partH.y + 118 : partH.y + partH.h - 140;
+      const entryCivY = isTopBar ? entryDeskY - 24 : entryDeskY + 46;
+      const entryCivFace = isTopBar ? Math.PI / 2 : -Math.PI / 2;
+      addDesk(lotId, pivotCx - 56, entryDeskY, 112, 22, "h", cfg.deskStyle, true);
+      addCiv(lotId, pivotCx, entryCivY, cfg.civRole, entryCivFace);
+      addLoot(lotId, pivotCx, entryDeskY + 11, mainDeskLoot, { onDesk: true });
+      if (type === "atm_plaza" || type === "bank") {
+        addLoot(lotId, isLeftWing ? pivotX + wt + 24 : pivotX + buildingSize - wt - 24, entryDeskY + 56, "atm_cash");
+      }
+      addThemedLoot(lotId, pivotCx - 110, isTopBar ? partH.y + partH.h - 86 : partH.y + 86, cfg.wing1Loot[0]);
+      addThemedLoot(lotId, pivotCx + 110, isTopBar ? partH.y + partH.h - 86 : partH.y + 86, cfg.wing2Loot[0]);
+      addCam(lotId, pivotX + (isLeftWing ? 28 : buildingSize - 28), partH.y + (isTopBar ? 28 : partH.h - 28), isLeftWing ? (isTopBar ? Math.PI * 0.25 : -Math.PI * 0.25) : (isTopBar ? Math.PI * 0.75 : -Math.PI * 0.75), 0.55, 220);
+
+      // Populate Main Display (horizontal wing) cell inside partH
+      const mainDeskY = isTopBar ? partH.y + 138 : partH.y + partH.h - 160;
+      const mainCivY = isTopBar ? mainDeskY - 24 : mainDeskY + 46;
+      addDesk(lotId, horizCx - 64, mainDeskY, 128, 22, "h", cfg.deskStyle, true);
+      addCiv(lotId, horizCx, mainCivY, cfg.civRole, entryCivFace);
+      addLoot(lotId, horizCx, mainDeskY + 11, altDeskLoot, { onDesk: true });
+      addThemedLoot(lotId, horizCx - 116, isTopBar ? partH.y + partH.h - 92 : partH.y + 92, cfg.wing2Loot[0]);
+      addThemedLoot(lotId, horizCx + 116, isTopBar ? partH.y + partH.h - 92 : partH.y + 92, cfg.wing2Loot[1] || cfg.wing2Loot[0]);
+      addThemedLoot(lotId, horizCx, isTopBar ? partH.y + partH.h - 140 : partH.y + 140, cfg.wing1Loot[0]);
+      addCam(lotId, horizCx, partH.y + partH.h * 0.5, 0, 0, 180, { mode: "spin", style: "dome", speed: 1.0 });
+
+      // Populate H-bridge extra room (clear of center horizontal doorway)
+      const hExtraMidX = hExtraX + hExtraW * 0.5;
+      addThemedLoot(lotId, hExtraMidX - 80, partH.y + 84, cfg.extraRoomLoot[0]);
+      addThemedLoot(lotId, hExtraMidX + 80, partH.y + partH.h - 84, cfg.extraRoomLoot[1 % cfg.extraRoomLoot.length]);
+      addThemedLoot(lotId, hExtraMidX + 80, partH.y + 84, cfg.wing1Loot[0]);
+
+      // Populate V-bridge extra room (clear of center vertical doorway)
+      const vBridgeMid = vBridgeY + vBridgeH * 0.5;
+      addThemedLoot(lotId, partV.x + 84, vBridgeMid - 72, cfg.extraRoomLoot[1 % cfg.extraRoomLoot.length]);
+      addThemedLoot(lotId, partV.x + partV.w - 84, vBridgeMid + 72, cfg.extraRoomLoot[0]);
+      addThemedLoot(lotId, partV.x + 84, vBridgeMid + 72, cfg.wing2Loot[0]);
+
+      // Populate Vault ante-room & Vault room inside vertical wing cell
+      const anteMidY = vMainY + vMainH * 0.5;
+      addThemedLoot(lotId, partV.x + 84, anteMidY, cfg.wing1Loot[0]);
+      addThemedLoot(lotId, partV.x + partV.w - 84, anteMidY + 56, cfg.wing2Loot[0]);
+      if (type === "atm_plaza") {
+        addLoot(lotId, isLeftWing ? partV.x + wt + 24 : partV.x + partV.w - wt - 24, vMainY + 52, "atm_cash");
+      }
+      const vaultMidY = vaultY + vaultH * 0.5;
+      addThemedLoot(lotId, vCx - 130, vaultMidY, cfg.vaultLoot[0]);
+      addThemedLoot(lotId, vCx - 58, isTopBar ? vaultY + 40 : vaultY + vaultH - 40, cfg.vaultLoot[1]);
+      addThemedLoot(lotId, vCx + 130, vaultMidY, cfg.vaultLoot[2] || cfg.extraRoomLoot[0]);
+      addCam(lotId, vCx + (isLeftWing ? -180 : 180), vMainY + (isTopBar ? 28 : vMainH - 28), isTopBar ? Math.PI * 0.45 : -Math.PI * 0.45, 0.55, 225);
+
+      windows.push(...lotWins);
+      const extDoors = [...dwH.doors, ...vExtDoors];
+      lots.push({
+        id: lotId,
+        gx: fp.gx,
+        gy: fp.gy,
+        spanW: 2,
+        spanH: 2,
+        tileCount: 3,
+        clusterShape: fp.clusterShape || `L_${isTopBar ? (isLeftWing ? "NW" : "NE") : (isLeftWing ? "SW" : "SE")}`,
+        missingCorner,
+        cells: fp.cells || [],
+        sidewalkRects,
+        gapMode: "merged",
+        type,
+        variant: variantTag,
+        tier: 3,
+        rect: { x: x0, y: y0, w: span2, h: span2 },
+        buildingRect: partH,
+        extraRect: partV,
+        buildingParts: [partH, partV],
+        doors: extDoors,
+        windows: lotWins,
+        isIndoor: true,
+        label
+      });
     }
 
     // 3-way shuffled variant picker guaranteeing distinct variants when a building type repeats
@@ -2735,7 +3271,196 @@
       return variantQueues[type].shift();
     };
 
-    // 5. Construct each footprint
+    // 5. Construct each footprint (with deterministic irregular L/T/stepped commercial silhouettes)
+    const irregularRng = createRng(`${seed}_irregular`);
+    const IRREGULAR_TYPES = new Set(["atm_plaza", "corner_store", "electronics", "jewelry", "pawn_shop", "bank"]);
+    const IRREGULAR_SHAPES = ["L_SW", "T_S", "stepped", "L_SE"];
+    let irregularShapeCursor = 0;
+    let irregularBuiltCount = 0;
+
+    const computeIrregularParts = (envX, envY, envW, envH, shapeId) => {
+      const wingH = Math.round(envH * 0.28);
+      const mainH = envH - wingH;
+      if (shapeId === "L_SW") {
+        const wingW = Math.round(envW * 0.64);
+        return {
+          shapeId,
+          shapeTag: "L",
+          partA: { x: envX, y: envY, w: envW, h: mainH },
+          partB: { x: envX, y: envY + mainH, w: wingW, h: wingH }
+        };
+      }
+      if (shapeId === "L_SE") {
+        const wingW = Math.round(envW * 0.64);
+        return {
+          shapeId,
+          shapeTag: "L",
+          partA: { x: envX, y: envY, w: envW, h: mainH },
+          partB: { x: envX + envW - wingW, y: envY + mainH, w: wingW, h: wingH }
+        };
+      }
+      if (shapeId === "T_S") {
+        const wingW = Math.round(envW * 0.60);
+        return {
+          shapeId,
+          shapeTag: "T",
+          partA: { x: envX, y: envY, w: envW, h: mainH },
+          partB: { x: envX + Math.round((envW - wingW) / 2), y: envY + mainH, w: wingW, h: wingH }
+        };
+      }
+      // stepped
+      const stepW = Math.round(envW * 0.78);
+      return {
+        shapeId: "stepped",
+        shapeTag: "stepped",
+        partA: { x: envX, y: envY, w: stepW, h: mainH },
+        partB: { x: envX + (envW - stepW), y: envY + mainH, w: stepW, h: wingH }
+      };
+    };
+
+    const preparePartAForAnnex = (partA, partB, dwRes) => {
+      const seamX0 = Math.max(partA.x, partB.x);
+      const seamX1 = Math.min(partA.x + partA.w, partB.x + partB.w);
+      const seamMidX = Math.round((seamX0 + seamX1) / 2);
+      const southY = partA.y + partA.h;
+
+      const filteredWins = (dwRes.windows || []).filter((w) => {
+        if (w.side !== "S") return true;
+        return (w.x + w.w / 2 <= seamX0 - 4) || (w.x - w.w / 2 >= seamX1 + 4);
+      });
+
+      const minDoorX = seamX0 + wt + dwDouble / 2;
+      const maxDoorX = seamX1 - wt - dwDouble / 2;
+      let seamDoor = null;
+      const exteriorDoors = [];
+      const perimDoors = [];
+      for (const d of (dwRes.doors || [])) {
+        if (d.side === "S" && d.x + d.w / 2 > seamX0 - 4 && d.x - d.w / 2 < seamX1 + 4) {
+          if (!seamDoor && d.x >= minDoorX && d.x <= maxDoorX) {
+            seamDoor = { ...d };
+            perimDoors.push(seamDoor);
+          }
+          // Skip adding seam-overlapping south doors to exteriorDoors
+          continue;
+        }
+        exteriorDoors.push(d);
+        perimDoors.push(d);
+      }
+      if (!seamDoor) {
+        seamDoor = { side: "S", x: seamMidX, y: southY, w: dwDouble, variant: "double" };
+        perimDoors.push(seamDoor);
+      }
+      interiorDoors.push({
+        orientation: "h",
+        x: seamDoor.x,
+        y: southY - wt,
+        w: seamDoor.w,
+        variant: seamDoor.variant || "double"
+      });
+      return { perimDoors, exteriorDoors, windows: filteredWins };
+    };
+
+    const placeMainPerimeter = (bx, by, bw, bh, dwRes, lotWins, lotId, annexSpec) => {
+      if (!annexSpec) {
+        addBuildingPerimeter(walls, bx, by, bw, bh, wt, dwRes.doors, dwRes.windows, lotWins, lotId);
+        return dwRes.doors;
+      }
+      const pRes = preparePartAForAnnex(annexSpec.partA, annexSpec.partB, dwRes);
+      addBuildingPerimeter(walls, bx, by, bw, bh, wt, pRes.perimDoors, pRes.windows, lotWins, lotId);
+      return pRes.exteriorDoors;
+    };
+
+    const attachSouthAnnexWing = (lotObj, partA, partB, floorTheme, wingLootPool, shapeTag, lotId, lotWins) => {
+      const { x, y, w, h } = partB;
+      zones.push({ kind: "floor", x, y, w, h, theme: floorTheme });
+
+      const seamX0 = Math.max(partA.x, x);
+      const seamX1 = Math.min(partA.x + partA.w, x + w);
+
+      // Overhanging North wall segments of partB outside the shared seam with partA
+      if (x < seamX0) {
+        walls.push({ x, y, w: seamX0 - x, h: wt, kind: "building" });
+      }
+      if (x + w > seamX1) {
+        walls.push({ x: seamX1, y, w: x + w - seamX1, h: wt, kind: "building" });
+      }
+
+      const southDoor = { side: "S", x: Math.round(x + w / 2), y: y + h, w: dwDouble, variant: "double" };
+      const sideWins = [];
+      const winW = Math.min(72, Math.max(48, Math.floor((w - dwDouble - 72) * 0.42)));
+      if (winW >= 48) {
+        const leftWinX = Math.round(x + (southDoor.x - dwDouble / 2 - x) / 2);
+        const rightWinX = Math.round((southDoor.x + dwDouble / 2 + x + w) / 2);
+        sideWins.push({ side: "S", x: leftWinX, y: y + h, w: winW });
+        sideWins.push({ side: "S", x: rightWinX, y: y + h, w: winW });
+      }
+      const sideWinH = Math.min(68, Math.max(44, h - wt * 2 - 44));
+      if (sideWinH >= 44) {
+        const midY = Math.round(y + h / 2);
+        sideWins.push({ side: "W", x, y: midY, w: sideWinH });
+        sideWins.push({ side: "E", x: x + w, y: midY, w: sideWinH });
+      }
+
+      // Emit annex windows & carve S, W, E walls (skipping N seam which partA already owns)
+      const bySide = { S: [southDoor], W: [], E: [] };
+      for (const win of sideWins) {
+        bySide[win.side].push(win);
+        if (win.side === "S") {
+          walls.push({ x: win.x - win.w / 2, y: y + h - wt, w: win.w, h: wt, kind: "window", orientation: "h", side: "S", lotId });
+        } else if (win.side === "W") {
+          walls.push({ x, y: win.y - win.w / 2, w: wt, h: win.w, kind: "window", orientation: "v", side: "W", lotId });
+        } else if (win.side === "E") {
+          walls.push({ x: x + w - wt, y: win.y - win.w / 2, w: wt, h: win.w, kind: "window", orientation: "v", side: "E", lotId });
+        }
+        lotWins.push({ side: win.side, x: win.x, y: win.y, w: win.w, lotId });
+      }
+
+      // South wall
+      const sGaps = bySide.S.map((d) => [d.x - d.w / 2, d.x + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      let cur = x;
+      for (const [gs, ge] of sGaps) {
+        if (gs > cur) walls.push({ x: cur, y: y + h - wt, w: gs - cur, h: wt, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < x + w) walls.push({ x: cur, y: y + h - wt, w: x + w - cur, h: wt, kind: "building" });
+
+      // West wall (start below overhanging N wall if present)
+      const wStart = x < seamX0 ? y + wt : y;
+      const wGaps = bySide.W.map((d) => [d.y - d.w / 2, d.y + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      cur = wStart;
+      for (const [gs, ge] of wGaps) {
+        if (gs > cur) walls.push({ x, y: cur, w: wt, h: gs - cur, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < y + h - wt) walls.push({ x, y: cur, w: wt, h: y + h - wt - cur, kind: "building" });
+
+      // East wall (start below overhanging N wall if present)
+      const eStart = x + w > seamX1 ? y + wt : y;
+      const eGaps = bySide.E.map((d) => [d.y - d.w / 2, d.y + d.w / 2]).sort((a, b) => a[0] - b[0]);
+      cur = eStart;
+      for (const [gs, ge] of eGaps) {
+        if (gs > cur) walls.push({ x: x + w - wt, y: cur, w: wt, h: gs - cur, kind: "building" });
+        cur = Math.max(cur, ge);
+      }
+      if (cur < y + h - wt) walls.push({ x: x + w - wt, y: cur, w: wt, h: y + h - wt - cur, kind: "building" });
+
+      // Register annex extra room & 2 themed loot sockets clear of doorways
+      addRoom(lotId, "extra", x + wt, y + wt, w - wt * 2, h - wt * 2);
+      const lootY = y + Math.round(h * 0.52);
+      const leftLootX = x + wt + 44;
+      const rightLootX = x + w - wt - 44;
+      if (wingLootPool && wingLootPool.length) {
+        addLoot(lotId, leftLootX, lootY, pickByRarity(wingLootPool));
+        addLoot(lotId, rightLootX, lootY, pickByRarity(wingLootPool));
+      }
+
+      lotObj.doors = [...(lotObj.doors || []), southDoor];
+      lotObj.extraRect = { x, y, w, h };
+      lotObj.buildingParts = [partA, { x, y, w, h }];
+      lotObj.footprintShape = shapeTag;
+      irregularBuiltCount++;
+    };
+
     for (const fp of footprints) {
       const lx = borderOffset + roadW + fp.gx * (lotSize + roadW);
       const ly = borderOffset + roadW + fp.gy * (lotSize + roadW);
@@ -2743,17 +3468,38 @@
       const isWild = variantIdx === 1;
       const isExtreme = variantIdx === 2;
 
+      if ((fp.tileCount || (fp.cells && fp.cells.length) || 1) === 3) {
+        buildLClusterBuilding(fp, lx, ly, variantIdx);
+        continue;
+      }
       if (fp.spanW > 1 || fp.spanH > 1) {
         buildMultiTileBuilding(fp, lx, ly, variantIdx);
         continue;
       }
 
-      const cx = lx + lotSize / 2;
-      const cy = ly + lotSize / 2;
+      let cx = lx + lotSize / 2;
+      let cy = ly + lotSize / 2;
       const type = fp.type;
       const lotId = `lot_${fp.gx}_${fp.gy}`;
 
       zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
+
+      // Select irregular L/T/stepped silhouette on eligible 1x1 commercial lots
+      const hasSouthLockedDoor =
+        (type === "corner_store" && isWild) ||
+        (type === "jewelry" && isExtreme) ||
+        (type === "pawn_shop" && isExtreme);
+      let annexSpec = null;
+      if (!isDebug && buildingSize >= 420 && IRREGULAR_TYPES.has(type) && !hasSouthLockedDoor) {
+        const shouldIrregular = irregularBuiltCount === 0 || irregularRng.next() < 0.68;
+        if (shouldIrregular) {
+          const shapeId = IRREGULAR_SHAPES[irregularShapeCursor % IRREGULAR_SHAPES.length];
+          irregularShapeCursor++;
+          annexSpec = computeIrregularParts(lx + pad, ly + pad, buildingSize, buildingSize, shapeId);
+          cx = annexSpec.partA.x + annexSpec.partA.w / 2;
+          cy = annexSpec.partA.y + annexSpec.partA.h / 2;
+        }
+      }
 
       if (type === "extract_lot") {
         if (!isWild && !isExtreme) {
@@ -2885,8 +3631,6 @@
           zones.push({ kind: "fence", x: fx, y: fy, w: fw, h: fh });
           fenceZone = { x: fx, y: fy, w: fw, h: fh };
 
-          patrolNodes.push({ id: patrolNodes.length, x: cx, y: ly + 10, kind: "alley" });
-
           lots.push({
             id: lotId,
             gx: fp.gx,
@@ -2933,8 +3677,6 @@
           addBollard(cx - 58, cy + 42);
           addBollard(cx + 42, cy + 42);
 
-          patrolNodes.push({ id: patrolNodes.length, x: cx, y: ly + 10, kind: "alley" });
-
           lots.push({
             id: lotId,
             gx: fp.gx,
@@ -2953,18 +3695,23 @@
             label: "BLACK MARKET"
           });
         } else {
-          // Extreme: Z-shaped blind-corner Smuggler's Den
+          // Extreme: Z-shaped blind-corner Smuggler's Den (scaled proportionally to bw/bh)
           const bx = lx + pad;
           const by = ly + pad;
           const bw = lotSize - pad * 2;
           const bh = lotSize - pad * 2;
+          const wingAlleyW = Math.round(bw * 0.32);
+          const blkW = bw - wingAlleyW;
+          const bandH = Math.round(bh / 3);
+          const lowerY = by + bandH * 2;
+          const lowerH = bh - bandH * 2;
 
-          zones.push({ kind: "alley", x: bx, y: by, w: 116, h: 240 });
-          zones.push({ kind: "alley", x: bx, y: by + 120, w: bw, h: 120 });
-          zones.push({ kind: "alley", x: bx + 244, y: by + 120, w: 116, h: 240 });
+          zones.push({ kind: "alley", x: bx, y: by, w: wingAlleyW, h: bandH * 2 });
+          zones.push({ kind: "alley", x: bx, y: by + bandH, w: bw, h: bandH });
+          zones.push({ kind: "alley", x: bx + blkW, y: by + bandH, w: wingAlleyW, h: bh - bandH });
 
-          walls.push({ x: bx + 116, y: by, w: 244, h: 120, kind: "building" });
-          walls.push({ x: bx, y: by + 240, w: 244, h: 120, kind: "building" });
+          walls.push({ x: bx + wingAlleyW, y: by, w: blkW, h: bandH, kind: "building" });
+          walls.push({ x: bx, y: lowerY, w: blkW, h: lowerH, kind: "building" });
 
           const fx = cx - 56;
           const fy = cy - 46;
@@ -2973,10 +3720,8 @@
           zones.push({ kind: "fence", x: fx, y: fy, w: fw, h: fh });
           fenceZone = { x: fx, y: fy, w: fw, h: fh };
 
-          addBollard(bx + 120, by + 122);
-          addBollard(bx + 224, by + 222);
-
-          patrolNodes.push({ id: patrolNodes.length, x: cx, y: ly + 10, kind: "alley" });
+          addBollard(bx + wingAlleyW + 4, by + bandH + 2);
+          addBollard(bx + blkW - 20, lowerY - 18);
 
           lots.push({
             id: lotId,
@@ -2989,8 +3734,8 @@
             variant: "underground_market",
             tier: 0,
             rect: { x: lx, y: ly, w: lotSize, h: lotSize },
-            buildingRect: { x: bx + 116, y: by, w: 244, h: 120 },
-            extraRect: { x: bx, y: by + 240, w: 244, h: 120 },
+            buildingRect: { x: bx + wingAlleyW, y: by, w: blkW, h: bandH },
+            extraRect: { x: bx, y: lowerY, w: blkW, h: lowerH },
             doors: [],
             isIndoor: false,
             label: "SMUGGLER'S DEN"
@@ -3189,10 +3934,10 @@
           });
         }
       } else if (type === "atm_plaza") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "plaza" });
         const lotWins = [];
         let doors;
@@ -3210,8 +3955,7 @@
             { side: "N", x: bx + bw - 80, y: by, w: 76 },
             { side: "E", x: bx + bw, y: by + bh / 2, w: 84 }
           ]);
-          doors = dwAtm.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwAtm.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwAtm, lotWins, lotId, annexSpec);
           addRoom(lotId, "main", bx + wt, by + wt, bw - wt * 2, bh - wt * 2);
 
           // East-side attendant counter with employee directly behind facing West
@@ -3244,8 +3988,7 @@
             { side: "E", x: bx + bw, y: cy, w: 68 },
             { side: "E", x: bx + bw, y: by + bh - 90, w: 72 }
           ]);
-          doors = dwAtm.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwAtm.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwAtm, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, cageW, bh - wt * 2);
           addRoom(lotId, "main", partX + wt, by + wt, bx + bw - wt - (partX + wt), bh - wt * 2);
           addLockedDoor(lotId, bx, cy - dwSingle / 2, wt, dwSingle, "v", 2.3, "Armored Drop Door", "single");
@@ -3285,8 +4028,7 @@
             { side: "N", x: bx + 188, y: by, w: 56 },
             { side: "S", x: bx + 188, y: by + bh, w: 56 }
           ]);
-          doors = dwAtm.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwAtm.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwAtm, lotWins, lotId, annexSpec);
           addRoom(lotId, "main", bx + wt, by + wt, partX - (bx + wt), bh - wt * 2);
           addRoom(lotId, "vault", partX + wt, by + wt, cageW, bh - wt * 2);
           addLockedDoor(lotId, bx + bw - wt, cy - dwSingle / 2, wt, dwSingle, "v", 2.35, "Drop Vault Door", "single");
@@ -3309,13 +4051,17 @@
           addCam(lotId, bx + 94, cy, 0, 0, 165, { mode: "spin", style: "dome", speed: 1.1 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "cash_bunker" : isWild ? "armored_hub" : "atm_depot",
@@ -3326,12 +4072,15 @@
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "DRIVE-THRU CASH" : isWild ? "ARMORED CASH HUB" : "ATM DEPOT"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "plaza", ["phone_box", "tablet_slate", "laptop_case", "camera_rig"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       } else if (type === "corner_store") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "store" });
         const lotWins = [];
         let doors;
@@ -3349,8 +4098,7 @@
             { side: "S", x: bx + bw - 80, y: by + bh, w: 76 },
             { side: "E", x: bx + bw, y: by + 240, w: 84 }
           ]);
-          doors = dwCorner.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwCorner.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwCorner, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 100);
           addRoom(lotId, "main", bx + wt, by + 116 + wt, bw - wt * 2, bh - 116 - wt * 2);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.1, "Back Entrance", "single");
@@ -3434,8 +4182,7 @@
             { side: "S", x: bx + 168, y: by + bh, w: 56 },
             { side: "S", x: bx + 236, y: by + bh, w: 60 }
           ]);
-          doors = dwCorner.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwCorner.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwCorner, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, cageW, bh - wt * 2);
           addRoom(lotId, "main", partX + wt, by + wt, bx + bw - wt - (partX + wt), bh - wt * 2);
           addLockedDoor(lotId, bx, cy - dwSingle / 2, wt, dwSingle, "v", 2.15, "Cold Storage Door", "single");
@@ -3463,13 +4210,17 @@
           addCam(lotId, partX + wt + 10, cy, 0, 0, 205, { style: "fixed", speed: 0 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "night_market_deli" : isWild ? "all_night_bodega" : "quick_mart",
@@ -3480,12 +4231,15 @@
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "CORNER DELI" : isWild ? "24/7 BODEGA" : "QUICK MART"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "store", ["phone_box", "tablet_slate", "watch_tray", "gold_bracelet"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       } else if (type === "electronics") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "tech" });
         const lotWins = [];
         let doors;
@@ -3503,8 +4257,7 @@
             { side: "S", x: bx + 80, y: by + bh, w: 76 },
             { side: "S", x: bx + bw - 80, y: by + bh, w: 76 }
           ]);
-          doors = dwElec.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwElec.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwElec, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 102);
           addRoom(lotId, "main", bx + wt, by + 118 + wt, bw - wt * 2, bh - 118 - wt * 2);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.5, "Stockroom Door", "single");
@@ -3538,8 +4291,7 @@
             { side: "N", x: bx + 188, y: by, w: 56 },
             { side: "S", x: bx + 188, y: by + bh, w: 56 }
           ]);
-          doors = dwElec.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwElec.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwElec, lotWins, lotId, annexSpec);
           addRoom(lotId, "main", bx + wt, by + wt, partX - (bx + wt), bh - wt * 2);
           addRoom(lotId, "vault", partX + wt, by + wt, vaultW, bh - wt * 2);
           addLockedDoor(lotId, bx + bw - wt, cy - dwSingle / 2, wt, dwSingle, "v", 2.5, "Server Service Door", "single");
@@ -3580,8 +4332,7 @@
             { side: "S", x: bx + 58, y: by + bh, w: 50 },
             { side: "S", x: bx + bw - 58, y: by + bh, w: 50 }
           ]);
-          doors = dwElec.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwElec.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwElec, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, vaultW, bh - wt * 2);
           addRoom(lotId, "main", part1X + wt, by + wt, part2X - (part1X + wt), bh - wt * 2);
           addRoom(lotId, "vault", part2X + wt, by + wt, vaultW, bh - wt * 2);
@@ -3596,7 +4347,7 @@
 
           addLoot(lotId, bx + bw - 46, by + 56, pickByRarity(["diamond_case", "gpu_crate"]));
           addLoot(lotId, bx + bw - 46, by + bh - 56, pickByRarity(["vr_headset", "gpu_crate"]));
-          addCam(lotId, bx + 302, by + 30, Math.PI / 2, 0.25, 270, { style: "long", speed: 1.2 });
+          addCam(lotId, part2X - 18, by + 30, Math.PI / 2, 0.25, 270, { style: "long", speed: 1.2 });
 
           // Vertical desks against West/East vault partitions so backs are never to the open N/S doors
           addDesk(lotId, part1X + wt + 28, by + 44, 22, 76, "v", "tech", true);
@@ -3612,29 +4363,36 @@
           addCam(lotId, cx, cy, 0, 0, 165, { mode: "spin", style: "dome", speed: 1.15 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "esports_arena" : isWild ? "cyber_showroom" : "tech_haus",
-          tier: 2,
+          tier: 1,
           rect: { x: lx, y: ly, w: lotSize, h: lotSize },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "SILICON VAULT" : isWild ? "CYBER LAB" : "TECH HAUS"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "tech", ["phone_box", "tablet_slate", "laptop_case", "camera_rig", "vr_headset"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       } else if (type === "jewelry") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "jewelry" });
         if (!isExtreme) {
           zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: bw - wt * 2, h: 102 });
@@ -3653,8 +4411,7 @@
             { side: "S", x: bx + 80, y: by + bh, w: 76 },
             { side: "S", x: bx + bw - 80, y: by + bh, w: 76 }
           ]);
-          doors = dwJewel.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwJewel.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwJewel, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 102);
           addRoom(lotId, "main", bx + wt, by + 118 + wt, bw - wt * 2, bh - 118 - wt * 2);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.75, "VIP Back Door", "single");
@@ -3686,8 +4443,7 @@
             { side: "E", x: bx + bw, y: by + 204, w: 68 },
             { side: "E", x: bx + bw, y: by + 286, w: 60 }
           ]);
-          doors = dwJewel.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwJewel.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwJewel, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 102);
           addRoom(lotId, "main", bx + wt, by + 118 + wt, bw - wt * 2, bh - 118 - wt * 2);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.8, "VIP Back Door", "single");
@@ -3762,29 +4518,36 @@
           addCam(lotId, bx + 28, vaultY + 50, 0, 0, 260, { style: "fixed", speed: 0 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "crown_rotunda" : isWild ? "diamond_gallery" : "jewelers",
-          tier: 2,
+          tier: 1,
           rect: { x: lx, y: ly, w: lotSize, h: lotSize },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "CROWN ROTUNDA" : isWild ? "DIAMOND ATRIUM" : "JEWELERS"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "jewelry", ["watch_tray", "gold_bracelet", "pearl_necklace", "ruby_ring"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       } else if (type === "pawn_shop") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "pawn" });
         const lotWins = [];
         let doors;
@@ -3802,8 +4565,7 @@
             { side: "S", x: bx + 80, y: by + bh, w: 76 },
             { side: "S", x: bx + bw - 80, y: by + bh, w: 76 }
           ]);
-          doors = dwPawn.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwPawn.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwPawn, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 102);
           addRoom(lotId, "main", bx + wt, by + 118 + wt, bw - wt * 2, bh - 118 - wt * 2);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.65, "Pawn Back Door", "single");
@@ -3839,8 +4601,7 @@
             { side: "N", x: bx + 240, y: by, w: 60 },
             { side: "N", x: bx + 306, y: by, w: 60 }
           ]);
-          doors = dwPawn.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwPawn.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwPawn, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, cageW, bh - wt * 2);
           addRoom(lotId, "main", partX + wt, by + wt, bx + bw - wt - (partX + wt), bh - wt * 2);
           addLockedDoor(lotId, bx, cy - dwSingle / 2, wt, dwSingle, "v", 2.7, "Alley Cage Door", "single");
@@ -3918,29 +4679,36 @@
           addCam(lotId, bx + bw - 28, by + 230, Math.PI, 0, 240, { style: "fixed", speed: 0 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "pawn_fortress" : isWild ? "bullion_exchange" : "pawn_shop",
-          tier: 2,
+          tier: 1,
           rect: { x: lx, y: ly, w: lotSize, h: lotSize },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "PAWN FORTRESS" : isWild ? "GOLD & PAWN" : "PAWN SHOP"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "pawn", ["watch_tray", "gold_bracelet", "silver_ingot", "mint_coins"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       } else if (type === "bank") {
-        const bx = lx + pad;
-        const by = ly + pad;
-        const bw = lotSize - pad * 2;
-        const bh = lotSize - pad * 2;
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
         zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "bank" });
         if (!isExtreme) {
           zones.push({ kind: "vault", x: bx + 40, y: by + wt, w: bw - 80, h: 116 });
@@ -3961,8 +4729,7 @@
             { side: "W", x: bx, y: by + 204, w: 68 },
             { side: "E", x: bx + bw, y: by + 204, w: 68 }
           ]);
-          doors = dwBank.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwBank.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwBank, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 116);
           addRoom(lotId, "main", bx + wt, by + 132 + 18, bw - wt * 2, bh - 150 - wt);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 3.2, "Vault Service Door", "single");
@@ -3999,8 +4766,7 @@
             { side: "W", x: bx, y: by + 204, w: 68 },
             { side: "E", x: bx + bw, y: by + 204, w: 68 }
           ]);
-          doors = dwBank.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwBank.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwBank, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, 116);
           addRoom(lotId, "main", bx + wt, by + 132 + 18, bw - wt * 2, bh - 150 - wt);
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 3.3, "Armored Rear Door", "single");
@@ -4043,8 +4809,7 @@
             { side: "N", x: bx + 58, y: by, w: 46 },
             { side: "N", x: bx + bw - 58, y: by, w: 46 }
           ]);
-          doors = dwBank.doors;
-          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwBank.windows, lotWins, lotId);
+          doors = placeMainPerimeter(bx, by, bw, bh, dwBank, lotWins, lotId, annexSpec);
           addRoom(lotId, "vault", bx + wt, by + wt, vaultW, bh - wt * 2);
           addRoom(lotId, "main", part1X + wt, by + wt, part2X - (part1X + wt), bh - wt * 2);
           addRoom(lotId, "vault", part2X + wt, by + wt, vaultW, bh - wt * 2);
@@ -4082,24 +4847,31 @@
           addCam(lotId, cx, by + bh - 28, -Math.PI / 2, 0.35, 260, { style: "long", speed: 1.15 });
         }
 
-        windows.push(...lotWins);
-        lots.push({
+        const lotObj = {
           id: lotId,
           gx: fp.gx,
           gy: fp.gy,
           spanW: 1,
           spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
           gapMode: null,
           type,
           variant: isExtreme ? "twin_vault_citadel" : isWild ? "bullion_reserve" : "metro_bank",
-          tier: 3,
+          tier: 1,
           rect: { x: lx, y: ly, w: lotSize, h: lotSize },
           buildingRect: { x: bx, y: by, w: bw, h: bh },
           doors,
           windows: lotWins,
           isIndoor: true,
           label: isExtreme ? "CITADEL BANK" : isWild ? "FEDERAL RESERVE" : "METRO BANK"
-        });
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "bank", ["mint_coins", "silver_ingot", "platinum_bar", "gold_bar"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       }
     }
 
@@ -4118,13 +4890,19 @@
 
     const hotCategory = rng.pick(HOT_CATEGORIES);
 
-    // Normalize every lot to expose buildingParts (list of axis-aligned rects for future L/T/stepped shapes)
+    // Normalize every lot to expose buildingParts, sidewalkRects, and tileCount
     for (const lot of lots) {
       if (!Array.isArray(lot.buildingParts)) {
         const parts = [];
         if (lot.buildingRect) parts.push(lot.buildingRect);
         if (lot.extraRect) parts.push(lot.extraRect);
         lot.buildingParts = parts;
+      }
+      if (!Array.isArray(lot.sidewalkRects) || !lot.sidewalkRects.length) {
+        lot.sidewalkRects = lot.rect ? [lot.rect] : [];
+      }
+      if (!lot.tileCount) {
+        lot.tileCount = Array.isArray(lot.cells) && lot.cells.length ? lot.cells.length : 1;
       }
     }
 
@@ -4141,23 +4919,69 @@
         ? lot.buildingParts
         : [lot.buildingRect, lot.extraRect].filter(Boolean);
 
-      for (const rect of rects) {
-        const bx = rect.x;
-        const by = rect.y;
-        const bw = rect.w;
-        const bh = rect.h;
+      // Group adjacent/overlapping buildingParts into connected components (1 exterior panel per building shell)
+      const rectsTouch = (a, b) =>
+        a.x <= b.x + b.w + 2 && a.x + a.w + 2 >= b.x &&
+        a.y <= b.y + b.h + 2 && a.y + a.h + 2 >= b.y;
+      const seenComp = new Array(rects.length).fill(false);
+      const rectComps = [];
+      for (let i = 0; i < rects.length; i++) {
+        if (seenComp[i]) continue;
+        const q = [i];
+        seenComp[i] = true;
+        const comp = [];
+        while (q.length) {
+          const u = q.shift();
+          comp.push(rects[u]);
+          for (let v = 0; v < rects.length; v++) {
+            if (!seenComp[v] && rectsTouch(rects[u], rects[v])) {
+              seenComp[v] = true;
+              q.push(v);
+            }
+          }
+        }
+        rectComps.push(comp);
+      }
 
+      const pointInsideOtherRect = (px, py, selfRect) => {
+        for (let i = 0; i < rects.length; i++) {
+          const o = rects[i];
+          if (o === selfRect) continue;
+          if (px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h) return true;
+        }
+        return false;
+      };
+
+      for (const comp of rectComps) {
         const segsBySide = { N: [], S: [], W: [], E: [] };
-        for (const w of walls) {
-          if (w.kind !== "building") continue;
-          if (Math.abs(w.y - by) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
-            segsBySide.N.push({ side: "N", start: w.x, end: w.x + w.w, len: w.w });
-          } else if (Math.abs(w.y - (by + bh - wt)) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
-            segsBySide.S.push({ side: "S", start: w.x, end: w.x + w.w, len: w.w });
-          } else if (Math.abs(w.x - bx) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
-            segsBySide.W.push({ side: "W", start: w.y, end: w.y + w.h, len: w.h });
-          } else if (Math.abs(w.x - (bx + bw - wt)) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
-            segsBySide.E.push({ side: "E", start: w.y, end: w.y + w.h, len: w.h });
+        for (const rect of comp) {
+          const bx = rect.x;
+          const by = rect.y;
+          const bw = rect.w;
+          const bh = rect.h;
+          for (const w of walls) {
+            if (w.kind !== "building") continue;
+            if (Math.abs(w.y - by) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
+              const mid = w.x + w.w / 2;
+              if (!pointInsideOtherRect(mid, by - 8, rect)) {
+                segsBySide.N.push({ side: "N", start: w.x, end: w.x + w.w, len: w.w, rect });
+              }
+            } else if (Math.abs(w.y - (by + bh - wt)) < 1 && Math.abs(w.h - wt) < 1 && w.x >= bx - 1 && w.x + w.w <= bx + bw + 1) {
+              const mid = w.x + w.w / 2;
+              if (!pointInsideOtherRect(mid, by + bh + 8, rect)) {
+                segsBySide.S.push({ side: "S", start: w.x, end: w.x + w.w, len: w.w, rect });
+              }
+            } else if (Math.abs(w.x - bx) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
+              const mid = w.y + w.h / 2;
+              if (!pointInsideOtherRect(bx - 8, mid, rect)) {
+                segsBySide.W.push({ side: "W", start: w.y, end: w.y + w.h, len: w.h, rect });
+              }
+            } else if (Math.abs(w.x - (bx + bw - wt)) < 1 && Math.abs(w.w - wt) < 1 && w.y >= by - 1 && w.y + w.h <= by + bh + 1) {
+              const mid = w.y + w.h / 2;
+              if (!pointInsideOtherRect(bx + bw + 8, mid, rect)) {
+                segsBySide.E.push({ side: "E", start: w.y, end: w.y + w.h, len: w.h, rect });
+              }
+            }
           }
         }
 
@@ -4182,6 +5006,11 @@
         if (!candidates.length) continue;
 
         const chosen = panelRng.pick(candidates);
+        const cr = chosen.rect;
+        const bx = cr.x;
+        const by = cr.y;
+        const bw = cr.w;
+        const bh = cr.h;
         const mid = (chosen.start + chosen.end) / 2;
         let px = mid;
         let py = by - panelHalf;
@@ -4414,11 +5243,630 @@
       return false;
     };
 
+    // --- Shared Doorway Clearance Apron Helper (exterior, locked, interior doors) ---
+    const APRON_LAT = 12;
+    const APRON_DEPTH = 68;
+    const apronWt = wt || 16;
+    const buildDoorwayAprons = () => {
+      const aprons = [];
+      for (let i = 0; i < lots.length; i++) {
+        const lot = lots[i];
+        if (!lot || !lot.isIndoor || !lot.doors) continue;
+        for (let j = 0; j < lot.doors.length; j++) {
+          const d = lot.doors[j];
+          const dw = d.w || 68;
+          if (d.side === "N") {
+            aprons.push({ lotId: lot.id, src: "door:N", x: d.x - dw * 0.5 - APRON_LAT, y: d.y, w: dw + APRON_LAT * 2, h: apronWt + APRON_DEPTH });
+          } else if (d.side === "S") {
+            aprons.push({ lotId: lot.id, src: "door:S", x: d.x - dw * 0.5 - APRON_LAT, y: d.y - apronWt - APRON_DEPTH, w: dw + APRON_LAT * 2, h: apronWt + APRON_DEPTH });
+          } else if (d.side === "W") {
+            aprons.push({ lotId: lot.id, src: "door:W", x: d.x, y: d.y - dw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH, h: dw + APRON_LAT * 2 });
+          } else if (d.side === "E") {
+            aprons.push({ lotId: lot.id, src: "door:E", x: d.x - apronWt - APRON_DEPTH, y: d.y - dw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH, h: dw + APRON_LAT * 2 });
+          }
+        }
+      }
+      for (let i = 0; i < lockedDoors.length; i++) {
+        const ld = lockedDoors[i];
+        if (ld.orientation === "h") {
+          aprons.push({ lotId: ld.lotId, src: "locked:h", x: ld.x - APRON_LAT, y: ld.y - APRON_DEPTH, w: ld.w + APRON_LAT * 2, h: ld.h + APRON_DEPTH * 2 });
+        } else {
+          aprons.push({ lotId: ld.lotId, src: "locked:v", x: ld.x - APRON_DEPTH, y: ld.y - APRON_LAT, w: ld.w + APRON_DEPTH * 2, h: ld.h + APRON_LAT * 2 });
+        }
+      }
+      for (let i = 0; i < interiorDoors.length; i++) {
+        const id = interiorDoors[i];
+        const iw = id.w || 68;
+        if (id.orientation === "h") {
+          aprons.push({ lotId: id.lotId || null, src: "int:h", x: id.x - iw * 0.5 - APRON_LAT, y: id.y - APRON_DEPTH, w: iw + APRON_LAT * 2, h: apronWt + APRON_DEPTH * 2 });
+        } else {
+          aprons.push({ lotId: id.lotId || null, src: "int:v", x: id.x - APRON_DEPTH, y: id.y - iw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH * 2, h: iw + APRON_LAT * 2 });
+        }
+      }
+      return aprons;
+    };
+    const doorwayAprons = buildDoorwayAprons();
+    const rectHitsAnyApron = (rx, ry, rw, rh) => {
+      for (let i = 0; i < doorwayAprons.length; i++) {
+        const a = doorwayAprons[i];
+        if (rx < a.x + a.w && rx + rw > a.x && ry < a.y + a.h && ry + rh > a.y) return true;
+      }
+      return false;
+    };
+
+    // --- Deterministic Counter Variant Upgrade Pass (L, U, bank_teller, wall_service) ---
+    {
+      const findDeskRoom = (pr) => {
+        const cx = pr.x + pr.w * 0.5;
+        const cy = pr.y + pr.h * 0.5;
+        return rooms.find((r) => r.lotId === pr.lotId && cx >= r.x - 4 && cx <= r.x + r.w + 4 && cy >= r.y - 4 && cy <= r.y + r.h + 4)
+          || rooms.find((r) => cx >= r.x - 4 && cx <= r.x + r.w + 4 && cy >= r.y - 4 && cy <= r.y + r.h + 4)
+          || null;
+      };
+      const findCounterWall = (pr) => {
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w.kind === "counter" && Math.abs(w.x - pr.x) < 1 && Math.abs(w.y - pr.y) < 1 && Math.abs(w.w - pr.w) < 1 && Math.abs(w.h - pr.h) < 1) {
+            return w;
+          }
+        }
+        return null;
+      };
+      const isPrimaryClear = (rx, ry, rw, rh, room, selfWall, ownLootSet, ownCiv) => {
+        if (room && (rx < room.x + 4 || ry < room.y + 4 || rx + rw > room.x + room.w - 4 || ry + rh > room.y + room.h - 4)) return false;
+        if (rectHitsAnyApron(rx, ry, rw, rh)) return false;
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w === selfWall) continue;
+          if (rx < w.x + w.w + 2 && rx + rw > w.x - 2 && ry < w.y + w.h + 2 && ry + rh > w.y - 2) return false;
+        }
+        for (let i = 0; i < lootSockets.length; i++) {
+          const ls = lootSockets[i];
+          if (ownLootSet && ownLootSet.has(ls)) continue;
+          if (ls.x >= rx - 10 && ls.x <= rx + rw + 10 && ls.y >= ry - 10 && ls.y <= ry + rh + 10) return false;
+        }
+        for (let i = 0; i < civilians.length; i++) {
+          const civ = civilians[i];
+          if (civ === ownCiv) continue;
+          if (civ.x >= rx - 10 && civ.x <= rx + rw + 10 && civ.y >= ry - 10 && civ.y <= ry + rh + 10) return false;
+        }
+        return true;
+      };
+      const findClearSpotInRoom = (room, pad = 12, selfWall = null) => {
+        if (!room) return null;
+        for (let yy = room.y + pad + 4; yy <= room.y + room.h - pad - 4; yy += 14) {
+          for (let xx = room.x + pad + 4; xx <= room.x + room.w - pad - 4; xx += 14) {
+            if (rectHitsAnyApron(xx - pad, yy - pad, pad * 2, pad * 2)) continue;
+            let hit = false;
+            for (let i = 0; i < walls.length; i++) {
+              const w = walls[i];
+              if (w === selfWall) continue;
+              if (xx >= w.x - pad && xx <= w.x + w.w + pad && yy >= w.y - pad && yy <= w.y + w.h + pad) {
+                hit = true;
+                break;
+              }
+            }
+            if (!hit) return { x: xx, y: yy };
+          }
+        }
+        return null;
+      };
+      const alignCivToCounter = (civ, pr, prefDir, room) => {
+        if (!civ) return;
+        const hitsRect = (cx, cy, rx, ry, rw, rh, pad) => cx >= rx - pad && cx <= rx + rw + pad && cy >= ry - pad && cy <= ry + rh + pad;
+        const isCivSpotClear = (cx, cy) => {
+          if (room && (cx < room.x + 12 || cy < room.y + 12 || cx > room.x + room.w - 12 || cy > room.y + room.h - 12)) return false;
+          if (rectHitsAnyApron(cx - 8, cy - 8, 16, 16)) return false;
+          for (let i = 0; i < walls.length; i++) {
+            const w = walls[i];
+            if (hitsRect(cx, cy, w.x, w.y, w.w, w.h, 10)) return false;
+          }
+          return true;
+        };
+        if (isCivSpotClear(civ.x, civ.y) && Math.hypot(civ.x - (pr.x + pr.w * 0.5), civ.y - (pr.y + pr.h * 0.5)) <= Math.max(pr.w, pr.h) * 0.75 + 24) {
+          return;
+        }
+        const isH = pr.orientation !== "v" && pr.w >= pr.h;
+        const cands = [];
+        for (const dir of [prefDir, -prefDir]) {
+          for (const t of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+            if (isH) {
+              cands.push({ x: pr.x + pr.w * t, y: dir < 0 ? pr.y - 16 : pr.y + pr.h + 16 });
+            } else {
+              cands.push({ x: dir < 0 ? pr.x - 16 : pr.x + pr.w + 16, y: pr.y + pr.h * t });
+            }
+          }
+        }
+        for (const c of cands) {
+          if (isCivSpotClear(c.x, c.y)) {
+            civ.x = c.x;
+            civ.y = c.y;
+            return;
+          }
+        }
+        const fallback = findClearSpotInRoom(room, 14, null);
+        if (fallback) {
+          civ.x = fallback.x;
+          civ.y = fallback.y;
+        }
+      };
+
+      // --- Primary Counter Clearance Pass (Shift -> Shorten+Shift -> Rotate 90 -> Fallback Remove) ---
+      const initialDesks = props.filter((pr) => pr.kind === "desk");
+      for (const pr of initialDesks) {
+        if (!rectHitsAnyApron(pr.x, pr.y, pr.w, pr.h)) continue;
+        const room = findDeskRoom(pr);
+        const cw = findCounterWall(pr);
+        const origCx = pr.x + pr.w * 0.5;
+        const origCy = pr.y + pr.h * 0.5;
+        const isH = pr.orientation !== "v" && pr.w >= pr.h;
+
+        const ownLoot = [];
+        for (let i = 0; i < lootSockets.length; i++) {
+          const ls = lootSockets[i];
+          if (ls.onDesk && ls.lotId === pr.lotId && ls.x >= pr.x - 6 && ls.x <= pr.x + pr.w + 6 && ls.y >= pr.y - 6 && ls.y <= pr.y + pr.h + 6) {
+            ownLoot.push(ls);
+          }
+        }
+        const ownLootSet = new Set(ownLoot);
+        let ownCiv = null;
+        let bestCivD = 72;
+        for (let i = 0; i < civilians.length; i++) {
+          const civ = civilians[i];
+          if (civ.lotId !== pr.lotId) continue;
+          const d = Math.hypot(civ.x - origCx, civ.y - origCy);
+          if (d < bestCivD) { bestCivD = d; ownCiv = civ; }
+        }
+        const prefDir = ownCiv ? (isH ? (ownCiv.y <= origCy ? -1 : 1) : (ownCiv.x <= origCx ? -1 : 1)) : -1;
+
+        const pickBest = (candidates) => {
+          let best = null;
+          let bestScore = Infinity;
+          for (let i = 0; i < candidates.length; i++) {
+            const c = candidates[i];
+            if (!isPrimaryClear(c.x, c.y, c.w, c.h, room, cw, ownLootSet, ownCiv)) continue;
+            const d = Math.hypot((c.x + c.w * 0.5) - origCx, (c.y + c.h * 0.5) - origCy);
+            if (d < bestScore) { bestScore = d; best = c; }
+          }
+          return best;
+        };
+
+        let chosen = null;
+
+        // 1. Shift (perpendicular, parallel, then 2D grid)
+        if (room) {
+          const shiftCands = [];
+          for (let off = 8; off <= 120; off += 8) {
+            if (isH) {
+              shiftCands.push({ x: pr.x, y: pr.y + off, w: pr.w, h: pr.h });
+              shiftCands.push({ x: pr.x, y: pr.y - off, w: pr.w, h: pr.h });
+            } else {
+              shiftCands.push({ x: pr.x + off, y: pr.y, w: pr.w, h: pr.h });
+              shiftCands.push({ x: pr.x - off, y: pr.y, w: pr.w, h: pr.h });
+            }
+          }
+          for (let off = 16; off <= 128; off += 16) {
+            if (isH) {
+              shiftCands.push({ x: pr.x + off, y: pr.y, w: pr.w, h: pr.h });
+              shiftCands.push({ x: pr.x - off, y: pr.y, w: pr.w, h: pr.h });
+            } else {
+              shiftCands.push({ x: pr.x, y: pr.y + off, w: pr.w, h: pr.h });
+              shiftCands.push({ x: pr.x, y: pr.y - off, w: pr.w, h: pr.h });
+            }
+          }
+          for (let dy = -112; dy <= 112; dy += 16) {
+            for (let dx = -112; dx <= 112; dx += 16) {
+              if (dx === 0 && dy === 0) continue;
+              shiftCands.push({ x: pr.x + dx, y: pr.y + dy, w: pr.w, h: pr.h });
+            }
+          }
+          chosen = pickBest(shiftCands);
+
+          // 2. Shorten + Shift
+          if (!chosen) {
+            const origLen = isH ? pr.w : pr.h;
+            const lens = [...new Set([Math.max(64, origLen - 16), Math.max(52, origLen - 32), Math.max(44, origLen - 48)])].filter((l) => l < origLen);
+            const shortCands = [];
+            for (const nl of lens) {
+              for (const anchor of [0, 0.5, 1]) {
+                const bx = isH ? pr.x + (pr.w - nl) * anchor : pr.x;
+                const by = isH ? pr.y : pr.y + (pr.h - nl) * anchor;
+                const nw = isH ? nl : pr.w;
+                const nh = isH ? pr.h : nl;
+                shortCands.push({ x: bx, y: by, w: nw, h: nh });
+                for (let off = 16; off <= 96; off += 16) {
+                  shortCands.push({ x: bx + off, y: by, w: nw, h: nh });
+                  shortCands.push({ x: bx - off, y: by, w: nw, h: nh });
+                  shortCands.push({ x: bx, y: by + off, w: nw, h: nh });
+                  shortCands.push({ x: bx, y: by - off, w: nw, h: nh });
+                }
+              }
+            }
+            chosen = pickBest(shortCands);
+          }
+
+          // 3. Rotate 90 degrees + Scan room
+          if (!chosen) {
+            const rw = pr.h;
+            const rh = pr.w;
+            const rotCands = [];
+            for (let yy = room.y + 4; yy <= room.y + room.h - rh - 4; yy += 16) {
+              for (let xx = room.x + 4; xx <= room.x + room.w - rw - 4; xx += 16) {
+                rotCands.push({ x: xx, y: yy, w: rw, h: rh });
+              }
+            }
+            chosen = pickBest(rotCands);
+          }
+        }
+
+        if (chosen) {
+          pr.x = chosen.x;
+          pr.y = chosen.y;
+          pr.w = chosen.w;
+          pr.h = chosen.h;
+          pr.orientation = pr.w >= pr.h ? "h" : "v";
+          if (cw) {
+            cw.x = chosen.x;
+            cw.y = chosen.y;
+            cw.w = chosen.w;
+            cw.h = chosen.h;
+          }
+          for (const ls of ownLoot) {
+            const minX = pr.w >= 28 ? pr.x + 14 : pr.x + pr.w * 0.5;
+            const maxX = pr.w >= 28 ? pr.x + pr.w - 14 : pr.x + pr.w * 0.5;
+            const minY = pr.h >= 16 ? pr.y + 8 : pr.y + pr.h * 0.5;
+            const maxY = pr.h >= 16 ? pr.y + pr.h - 8 : pr.y + pr.h * 0.5;
+            ls.x = Math.max(minX, Math.min(maxX, ls.x));
+            ls.y = Math.max(minY, Math.min(maxY, ls.y));
+          }
+          alignCivToCounter(ownCiv, pr, prefDir, room);
+        } else {
+          // 4. Fallback remove counter & release onDesk loot sockets for display_unit pass
+          const pIdx = props.indexOf(pr);
+          if (pIdx >= 0) props.splice(pIdx, 1);
+          if (cw) {
+            const wIdx = walls.indexOf(cw);
+            if (wIdx >= 0) walls.splice(wIdx, 1);
+          }
+          for (const ls of ownLoot) {
+            ls.onDesk = false;
+            const spot = findClearSpotInRoom(room, 14, null);
+            if (spot) { ls.x = spot.x; ls.y = spot.y; }
+          }
+          if (ownCiv) {
+            const spot = findClearSpotInRoom(room, 14, null);
+            if (spot) { ownCiv.x = spot.x; ownCiv.y = spot.y; }
+          }
+        }
+      }
+
+      // --- Standalone Counter Wall Clearance Pass (register_cash mini-counters) ---
+      const deskPropsNow = props.filter((pr) => pr.kind === "desk");
+      const standaloneWalls = walls.filter((w) => {
+        if (w.kind !== "counter") return false;
+        return !deskPropsNow.some((pr) => Math.abs(pr.x - w.x) < 1 && Math.abs(pr.y - w.y) < 1 && Math.abs(pr.w - w.w) < 1 && Math.abs(pr.h - w.h) < 1);
+      });
+      for (const cw of standaloneWalls) {
+        if (!rectHitsAnyApron(cw.x, cw.y, cw.w, cw.h)) continue;
+        const ccx = cw.x + cw.w * 0.5;
+        const ccy = cw.y + cw.h * 0.5;
+        const room = rooms.find((r) => ccx >= r.x - 4 && ccx <= r.x + r.w + 4 && ccy >= r.y - 4 && ccy <= r.y + r.h + 4) || null;
+        let ownLoot = null;
+        let bestLD = 16;
+        for (let i = 0; i < lootSockets.length; i++) {
+          const ls = lootSockets[i];
+          const d = Math.hypot(ls.x - ccx, ls.y - ccy);
+          if (d < bestLD) { bestLD = d; ownLoot = ls; }
+        }
+        const ownLootSet = ownLoot ? new Set([ownLoot]) : null;
+        let chosen = null;
+        let bestDist = Infinity;
+        if (room) {
+          for (let dy = -144; dy <= 144; dy += 16) {
+            for (let dx = -144; dx <= 144; dx += 16) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = cw.x + dx;
+              const ny = cw.y + dy;
+              if (!isPrimaryClear(nx, ny, cw.w, cw.h, room, cw, ownLootSet, null)) continue;
+              const d = Math.hypot(dx, dy);
+              if (d < bestDist) { bestDist = d; chosen = { x: nx, y: ny }; }
+            }
+          }
+          if (!chosen) {
+            for (let yy = room.y + 4; yy <= room.y + room.h - cw.h - 4; yy += 16) {
+              for (let xx = room.x + 4; xx <= room.x + room.w - cw.w - 4; xx += 16) {
+                if (!isPrimaryClear(xx, yy, cw.w, cw.h, room, cw, ownLootSet, null)) continue;
+                const d = Math.hypot(xx - cw.x, yy - cw.y);
+                if (d < bestDist) { bestDist = d; chosen = { x: xx, y: yy }; }
+              }
+            }
+          }
+        }
+        if (chosen) {
+          cw.x = chosen.x;
+          cw.y = chosen.y;
+          if (ownLoot) {
+            ownLoot.x = chosen.x + cw.w * 0.5;
+            ownLoot.y = chosen.y + cw.h * 0.5;
+          }
+        } else {
+          const wIdx = walls.indexOf(cw);
+          if (wIdx >= 0) walls.splice(wIdx, 1);
+          if (ownLoot) {
+            const spot = findClearSpotInRoom(room, 14, null);
+            if (spot) { ownLoot.x = spot.x; ownLoot.y = spot.y; }
+          }
+        }
+      }
+
+      const baseDesks = props.filter((pr) => pr.kind === "desk");
+      const wingClear = (wx, wy, ww, wh, room, parentPr) => {
+        if (wx < room.x + 2 || wy < room.y + 2 || wx + ww > room.x + room.w - 2 || wy + wh > room.y + room.h - 2) return false;
+        if (rectHitsAnyApron(wx, wy, ww, wh)) return false;
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w.kind === "counter" && Math.abs(w.x - parentPr.x) < 1 && Math.abs(w.y - parentPr.y) < 1 && Math.abs(w.w - parentPr.w) < 1 && Math.abs(w.h - parentPr.h) < 1) {
+            continue;
+          }
+          if (wx < w.x + w.w + 2 && wx + ww > w.x - 2 && wy < w.y + w.h + 2 && wy + wh > w.y - 2) return false;
+        }
+        for (let i = 0; i < civilians.length; i++) {
+          const civ = civilians[i];
+          if (civ.x >= wx - 12 && civ.x <= wx + ww + 12 && civ.y >= wy - 12 && civ.y <= wy + wh + 12) return false;
+        }
+        for (let i = 0; i < lootSockets.length; i++) {
+          const ls = lootSockets[i];
+          if (ls.x >= wx - 12 && ls.x <= wx + ww + 12 && ls.y >= wy - 12 && ls.y <= wy + wh + 12) return false;
+        }
+        return true;
+      };
+      const getClerkDir = (pr) => {
+        const dcx = pr.x + pr.w * 0.5;
+        const dcy = pr.y + pr.h * 0.5;
+        const isH = pr.orientation !== "v" && pr.w >= pr.h;
+        let best = null;
+        let bestD = 90;
+        for (let i = 0; i < civilians.length; i++) {
+          const civ = civilians[i];
+          if (civ.lotId !== pr.lotId) continue;
+          const d = Math.hypot(civ.x - dcx, civ.y - dcy);
+          if (d < bestD) { bestD = d; best = civ; }
+        }
+        if (best) return isH ? (best.y <= dcy ? -1 : 1) : (best.x <= dcx ? -1 : 1);
+        return -1;
+      };
+      const addWing = (parentPr, wx, wy, ww, wh, variant, joinSide) => {
+        walls.push({ x: wx, y: wy, w: ww, h: wh, kind: "counter" });
+        props.push({
+          kind: "desk",
+          x: wx,
+          y: wy,
+          w: ww,
+          h: wh,
+          orientation: ww >= wh ? "h" : "v",
+          style: parentPr.style,
+          hasRegister: false,
+          lotId: parentPr.lotId,
+          counterVariant: variant,
+          counterRole: "wing",
+          joinSide
+        });
+      };
+
+      for (const pr of baseDesks) {
+        const lot = lotsByIdMap.get(pr.lotId);
+        const room = findDeskRoom(pr);
+        if (!lot || !lot.isIndoor || !room) {
+          pr.counterVariant = "wall_service";
+          pr.counterRole = "main";
+          continue;
+        }
+        const isH = pr.orientation !== "v" && pr.w >= pr.h;
+        const prefDir = getClerkDir(pr);
+
+        if (lot.type === "bank") {
+          pr.counterVariant = "bank_teller";
+          pr.counterRole = "main";
+          pr.tellerBays = Math.max(2, Math.min(4, Math.floor(Math.max(pr.w, pr.h) / 42)));
+          continue;
+        }
+
+        const tryU =
+          lot.type === "jewelry" ||
+          (lot.type === "electronics" && Math.max(pr.w, pr.h) >= 110 && room.w >= 260 && room.h >= 240);
+
+        let placed = false;
+        if (tryU) {
+          const wThick = 20;
+          outerU: for (const wLen of [46, 36, 28]) {
+            for (const dir of [prefDir, -prefDir]) {
+              if (isH) {
+                const wy = dir < 0 ? pr.y - wLen : pr.y + pr.h;
+                const jSide = dir < 0 ? "S" : "N";
+                const leftW = { x: pr.x, y: wy, w: wThick, h: wLen };
+                const rightW = { x: pr.x + pr.w - wThick, y: wy, w: wThick, h: wLen };
+                if (wingClear(leftW.x, leftW.y, leftW.w, leftW.h, room, pr) && wingClear(rightW.x, rightW.y, rightW.w, rightW.h, room, pr)) {
+                  addWing(pr, leftW.x, leftW.y, leftW.w, leftW.h, "U", jSide);
+                  addWing(pr, rightW.x, rightW.y, rightW.w, rightW.h, "U", jSide);
+                  pr.counterVariant = "U";
+                  pr.counterRole = "main";
+                  placed = true;
+                  break outerU;
+                }
+              } else {
+                const wx = dir < 0 ? pr.x - wLen : pr.x + pr.w;
+                const jSide = dir < 0 ? "E" : "W";
+                const topW = { x: wx, y: pr.y, w: wLen, h: wThick };
+                const botW = { x: wx, y: pr.y + pr.h - wThick, w: wLen, h: wThick };
+                if (wingClear(topW.x, topW.y, topW.w, topW.h, room, pr) && wingClear(botW.x, botW.y, botW.w, botW.h, room, pr)) {
+                  addWing(pr, topW.x, topW.y, topW.w, topW.h, "U", jSide);
+                  addWing(pr, botW.x, botW.y, botW.w, botW.h, "U", jSide);
+                  pr.counterVariant = "U";
+                  pr.counterRole = "main";
+                  placed = true;
+                  break outerU;
+                }
+              }
+            }
+          }
+        }
+
+        if (!placed && (lot.type === "corner_store" || lot.type === "pawn_shop" || lot.type === "electronics" || tryU)) {
+          const wThick = 22;
+          outerL: for (const wLen of [52, 38, 28]) {
+            for (const dir of [prefDir, -prefDir]) {
+              for (const end of [0, 1]) {
+                if (isH) {
+                  const wy = dir < 0 ? pr.y - wLen : pr.y + pr.h;
+                  const wx = end === 0 ? pr.x : pr.x + pr.w - wThick;
+                  const jSide = dir < 0 ? "S" : "N";
+                  if (wingClear(wx, wy, wThick, wLen, room, pr)) {
+                    addWing(pr, wx, wy, wThick, wLen, "L", jSide);
+                    pr.counterVariant = "L";
+                    pr.counterRole = "main";
+                    placed = true;
+                    break outerL;
+                  }
+                } else {
+                  const wx = dir < 0 ? pr.x - wLen : pr.x + pr.w;
+                  const wy = end === 0 ? pr.y : pr.y + pr.h - wThick;
+                  const jSide = dir < 0 ? "E" : "W";
+                  if (wingClear(wx, wy, wLen, wThick, room, pr)) {
+                    addWing(pr, wx, wy, wLen, wThick, "L", jSide);
+                    pr.counterVariant = "L";
+                    pr.counterRole = "main";
+                    placed = true;
+                    break outerL;
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (!placed) {
+          pr.counterVariant = "wall_service";
+          pr.counterRole = "main";
+        }
+      }
+    }
+
+    // --- Intentional Countertop Loot Displays on Eligible L / U Counter Wings ---
+    {
+      const WING_LOOT_POOLS = {
+        jewelry: ["watch_tray", "gold_bracelet", "pearl_strand", "ruby_ring", "diamond_case"],
+        electronics: ["phone_box", "tablet_slate", "camera_rig", "vr_headset", "laptop_case"],
+        pawn_shop: ["watch_tray", "gold_bracelet", "camera_rig", "antique_vase", "collectible_coin"],
+        corner_store: ["phone_box", "watch_tray", "cash_box", "collectible_coin"]
+      };
+      const wingProps = props.filter(
+        (pr) => pr.kind === "desk" && pr.counterRole === "wing" && (pr.counterVariant === "L" || pr.counterVariant === "U")
+      );
+      for (const wg of wingProps) {
+        const lot = lotsByIdMap.get(wg.lotId);
+        if (!lot || !lot.isIndoor) continue;
+        const rawPool = WING_LOOT_POOLS[lot.type];
+        if (!rawPool) continue;
+        const span = Math.max(wg.w, wg.h);
+        if (span < 28) continue;
+        const validPool = rawPool.filter((id) => ITEMS[id] && id !== "register_cash" && id !== "atm_cash");
+        const pool = validPool.length ? validPool : getLootPoolForRoom(lot, "main");
+        if (!pool.length) continue;
+
+        const horiz = wg.w >= wg.h;
+        const cx = wg.x + wg.w * 0.5;
+        const cy = wg.y + wg.h * 0.5;
+        const cands = span >= 46 && (lot.type === "jewelry" || lot.type === "electronics")
+          ? (horiz ? [{ x: cx - 11, y: cy }, { x: cx + 11, y: cy }] : [{ x: cx, y: cy - 11 }, { x: cx, y: cy + 11 }])
+          : [{ x: cx, y: cy }];
+
+        for (const c of cands) {
+          let blocked = false;
+          for (let i = 0; i < lootSockets.length; i++) {
+            const s = lootSockets[i];
+            if (Math.hypot(s.x - c.x, s.y - c.y) < 26) { blocked = true; break; }
+          }
+          if (blocked) continue;
+          for (let i = 0; i < civilians.length; i++) {
+            const civ = civilians[i];
+            if (Math.hypot(civ.x - c.x, civ.y - c.y) < 26) { blocked = true; break; }
+          }
+          if (blocked) continue;
+          const itemId = pool[Math.floor(rng.next() * pool.length)];
+          addLoot(wg.lotId, c.x, c.y, itemId, { onDesk: true });
+          const sock = lootSockets[lootSockets.length - 1];
+          sock.onCounterWing = true;
+          sock.roomKind = "main";
+        }
+      }
+    }
+
     // Boost loot density using structured multi-slot display units (2-3 items) + single fallbacks
     const displayUnits = [];
     let displayUnitCounter = 0;
 
-    const unitHitsObstacle = (cx, cy, uw, uh, doorPad = 46, corrs = null) => {
+    // Two-zone wall/window clearance helpers (flush <= 4 on solid non-window walls OR freestanding >= 48)
+    const rectBlocksAnyWindow = (rx, ry, rw, rh) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.kind !== "window") continue;
+        if (w.w >= w.h) {
+          if (rx < w.x + w.w + 2 && rx + rw > w.x - 2) {
+            const gap = Math.max(0, w.y - (ry + rh), ry - (w.y + w.h));
+            if (gap < 48) return true;
+          }
+        } else {
+          if (ry < w.y + w.h + 2 && ry + rh > w.y - 2) {
+            const gap = Math.max(0, w.x - (rx + rw), rx - (w.x + w.w));
+            if (gap < 48) return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const nearestBuildingWallGap = (rx, ry, rw, rh) => {
+      let minGap = Infinity;
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.kind !== "building") continue;
+        if (w.w >= w.h) {
+          if (rx < w.x + w.w && rx + rw > w.x) {
+            const gap = Math.max(0, w.y - (ry + rh), ry - (w.y + w.h));
+            if (gap < minGap) minGap = gap;
+          }
+        } else {
+          if (ry < w.y + w.h && ry + rh > w.y) {
+            const gap = Math.max(0, w.x - (rx + rw), rx - (w.x + w.w));
+            if (gap < minGap) minGap = gap;
+          }
+        }
+      }
+      return minGap;
+    };
+
+    const isInWallDeadZone = (rx, ry, rw, rh) => {
+      if (rectBlocksAnyWindow(rx, ry, rw, rh)) return true;
+      const g = nearestBuildingWallGap(rx, ry, rw, rh);
+      return g > 4 && g < 48;
+    };
+
+    const COUNTER_DISPLAY_CLEAR = 44;
+    const rectEdgeDist = (ax, ay, aw, ah, bx, by, bw, bh) =>
+      Math.max(
+        Math.max(0, bx - (ax + aw), ax - (bx + bw)),
+        Math.max(0, by - (ay + ah), ay - (by + bh))
+      );
+    const rectNearAnyCounter = (rx, ry, rw, rh, minDist = COUNTER_DISPLAY_CLEAR) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.kind !== "counter") continue;
+        if (rectEdgeDist(rx, ry, rw, rh, w.x, w.y, w.w, w.h) < minDist) return true;
+      }
+      return false;
+    };
+
+    const unitHitsObstacle = (cx, cy, uw, uh, doorPad = 46, corrs = null, ignoreUnitId = null) => {
       const halfW = uw / 2;
       const halfH = uh / 2;
       // Reject if blocking the straight front-entry walking corridor
@@ -4430,24 +5878,30 @@
         const dy = Math.max(0, Math.abs(d.y - cy) - halfH);
         if (Math.hypot(dx, dy) < doorPad) return true;
       }
-      // Reject if overlapping any wall/counter/pillar
+      // Reject if overlapping any wall/pillar or within walkable clearance of any counter
       for (let i = 0; i < walls.length; i++) {
         const w = walls[i];
-        if (cx + halfW + 2 > w.x && cx - halfW - 2 < w.x + w.w && cy + halfH + 2 > w.y && cy - halfH - 2 < w.y + w.h) return true;
+        if (w.kind === "counter") {
+          if (rectEdgeDist(cx - halfW, cy - halfH, uw, uh, w.x, w.y, w.w, w.h) < COUNTER_DISPLAY_CLEAR) return true;
+          continue;
+        }
+        if (cx + halfW + 0.5 > w.x && cx - halfW - 0.5 < w.x + w.w && cy + halfH + 0.5 > w.y && cy - halfH - 0.5 < w.y + w.h) return true;
       }
       // Reject if overlapping any civilian
       for (let i = 0; i < civilians.length; i++) {
         const civ = civilians[i];
-        if (cx + halfW + 10 > civ.x && cx - halfW - 10 < civ.x + 1 && cy + halfH + 10 > civ.y && cy - halfH - 10 < civ.y + 1) return true;
+        if (cx + halfW + 14 > civ.x && cx - halfW - 14 < civ.x + 1 && cy + halfH + 14 > civ.y && cy - halfH - 14 < civ.y + 1) return true;
       }
-      // Reject if overlapping any existing loot socket
+      // Reject if overlapping any existing loot socket (not belonging to ignored unit)
       for (let i = 0; i < lootSockets.length; i++) {
         const s = lootSockets[i];
+        if (ignoreUnitId && s.displayUnitId === ignoreUnitId) continue;
         if (Math.abs(s.x - cx) < halfW + 14 && Math.abs(s.y - cy) < halfH + 14) return true;
       }
       // Reject if overlapping another display unit
       for (let i = 0; i < displayUnits.length; i++) {
         const u = displayUnits[i];
+        if (ignoreUnitId && u.id === ignoreUnitId) continue;
         if (cx + halfW + 10 > u.x && cx - halfW - 10 < u.x + u.w && cy + halfH + 10 > u.y && cy - halfH - 10 < u.y + u.h) return true;
       }
       return false;
@@ -4482,31 +5936,55 @@
       const pool = getLootPoolForRoom(lot, room.kind);
       const slotSpacing = 26;
 
-      // 1. Prefer structured multi-slot (2-3 item) display units aligned along clear room walls
+      // 1. Prefer structured multi-slot (2-3 item) display units flush against solid non-window walls OR freestanding with full >= 48 aisles
       const unitSpots = [];
-      const wallInset = isNarrow ? 12 : 18;
-      const unitStep = 94;
-      const tryPushSpot = (cx, cy, slots, horiz) => {
+      const unitStep = 88;
+      const tryPushSpot = (cx, cy, slots, horiz, isFreestanding = false) => {
         const longSpan = slots === 3 ? 82 : 56;
         const uw = horiz ? longSpan : 20;
         const uh = horiz ? 20 : longSpan;
-        if (cx - uw / 2 < room.x + (isNarrow ? 2 : 6) || cx + uw / 2 > room.x + room.w - (isNarrow ? 2 : 6)) return;
-        if (cy - uh / 2 < room.y + (isNarrow ? 2 : 6) || cy + uh / 2 > room.y + room.h - (isNarrow ? 2 : 6)) return;
-        unitSpots.push({ cx, cy, uw, uh, slots, horiz });
+        if (cx - uw / 2 < room.x + 0.5 || cx + uw / 2 > room.x + room.w - 0.5) return;
+        if (cy - uh / 2 < room.y + 0.5 || cy + uh / 2 > room.y + room.h - 0.5) return;
+        if (isInWallDeadZone(cx - uw / 2, cy - uh / 2, uw, uh)) return;
+        unitSpots.push({ cx, cy, uw, uh, slots, horiz, isFreestanding });
       };
 
       const prefSlots = room.kind === "vault" ? [3, 2] : [2, 3];
       for (const slots of prefSlots) {
         if (!isNarrow || room.h < 160) {
           for (let x = room.x + 56; x <= room.x + room.w - 56; x += unitStep) {
-            tryPushSpot(x, room.y + wallInset, slots, true);
-            tryPushSpot(x, room.y + room.h - wallInset, slots, true);
+            tryPushSpot(x, room.y + 11, slots, true, false);
+            tryPushSpot(x, room.y + room.h - 11, slots, true, false);
           }
         }
         if (!isNarrow || room.w < 160) {
           for (let y = room.y + 56; y <= room.y + room.h - 56; y += unitStep) {
-            tryPushSpot(room.x + wallInset, y, slots, false);
-            tryPushSpot(room.x + room.w - wallInset, y, slots, false);
+            tryPushSpot(room.x + 11, y, slots, false, false);
+            tryPushSpot(room.x + room.w - 11, y, slots, false, false);
+          }
+        }
+      }
+      // Freestanding central gondola / showcase islands in spacious non-vault rooms
+      if (room.kind !== "vault" && room.w >= 180 && room.h >= 180) {
+        const islandSlots = 2;
+        for (const horiz of [true, false]) {
+          const uw = horiz ? 56 : 20;
+          const uh = horiz ? 20 : 56;
+          const xMin = room.x + 52 + uw / 2;
+          const xMax = room.x + room.w - 52 - uw / 2;
+          const yMin = room.y + 52 + uh / 2;
+          const yMax = room.y + room.h - 52 - uh / 2;
+          if (xMax < xMin || yMax < yMin) continue;
+          const midX = (xMin + xMax) * 0.5;
+          const midY = (yMin + yMax) * 0.5;
+          tryPushSpot(midX, midY, islandSlots, horiz, true);
+          if (xMax - xMin >= 110) {
+            tryPushSpot(midX - 52, midY, islandSlots, horiz, true);
+            tryPushSpot(midX + 52, midY, islandSlots, horiz, true);
+          }
+          if (yMax - yMin >= 110) {
+            tryPushSpot(midX, midY - 52, islandSlots, horiz, true);
+            tryPushSpot(midX, midY + 52, islandSlots, horiz, true);
           }
         }
       }
@@ -4521,7 +5999,19 @@
         const longSpan = useSlots === 3 ? 82 : 56;
         const uw = sp.horiz ? longSpan : 20;
         const uh = sp.horiz ? 20 : longSpan;
+        if (isInWallDeadZone(sp.cx - uw / 2, sp.cy - uh / 2, uw, uh)) continue;
         if (unitHitsObstacle(sp.cx, sp.cy, uw, uh, 46, corrs)) continue;
+        if (sp.isFreestanding) {
+          // Ensure full walkable aisle around freestanding islands
+          let tooClose = false;
+          for (let ui = 0; ui < displayUnits.length; ui++) {
+            const u = displayUnits[ui];
+            const gx = Math.max(0, u.x - (sp.cx + uw / 2), (sp.cx - uw / 2) - (u.x + u.w));
+            const gy = Math.max(0, u.y - (sp.cy + uh / 2), (sp.cy - uh / 2) - (u.y + u.h));
+            if (Math.hypot(gx, gy) < 42) { tooClose = true; break; }
+          }
+          if (tooClose) continue;
+        }
 
         const unitId = `du_${displayUnitCounter++}`;
         const unit = {
@@ -4535,6 +6025,7 @@
           h: uh,
           orientation: sp.horiz ? "h" : "v",
           slotCount: useSlots,
+          placementZone: sp.isFreestanding ? "freestanding" : "wall_flush",
           inGlassCase: false,
           glassCaseId: null
         };
@@ -4554,42 +6045,37 @@
         need -= useSlots;
       }
 
-      // 2. Fallback: place any remaining needed items cleanly (never inside entry corridor; never centerline in non-vault rooms)
+      // 2. Fallback: place any remaining needed items strictly wall-flush (gap <= 4) OR freestanding (gap >= 48)
       if (need > 0 && !isNarrow) {
         const candidates = [];
-        const pad = 26;
-        const step = 34;
-        const minX = room.x + pad;
-        const maxX = room.x + room.w - pad;
-        const minY = room.y + pad;
-        const maxY = room.y + room.h - pad;
-        for (let cy = minY; cy <= maxY; cy += step) {
-          for (let cx = minX; cx <= maxX; cx += step) {
-            if (rectHitsCorridors(cx, cy, 24, 24, corrs)) continue;
-            if (nearAnyDoor(cx, cy, 44)) continue;
-            if (hitsAnyWall(cx, cy, 20)) continue;
-            if (nearAnyCiv(cx, cy, 28)) continue;
-            if (nearAnyLoot(cx, cy, LOOT_DENSITY_CONFIG.minLootSpacing)) continue;
+        // Wall-flush single candidates
+        for (let x = room.x + 36; x <= room.x + room.w - 36; x += 38) {
+          candidates.push({ x, y: room.y + 11 });
+          candidates.push({ x, y: room.y + room.h - 11 });
+        }
+        for (let y = room.y + 36; y <= room.y + room.h - 36; y += 38) {
+          candidates.push({ x: room.x + 12, y });
+          candidates.push({ x: room.x + room.w - 12, y });
+        }
+        // Freestanding single candidates (well clear of walls & windows)
+        const pad = 62;
+        const step = 36;
+        for (let cy = room.y + pad; cy <= room.y + room.h - pad; cy += step) {
+          for (let cx = room.x + pad; cx <= room.x + room.w - pad; cx += step) {
             candidates.push({ x: cx, y: cy });
           }
         }
-        if (room.kind === "vault") {
-          if (room.w < 120) {
-            const midX = room.x + room.w / 2;
-            for (let cy = minY; cy <= maxY; cy += step) {
-              if (nearAnyDoor(midX, cy, 44) || hitsAnyWall(midX, cy, 18) || nearAnyCiv(midX, cy, 28)) continue;
-              candidates.push({ x: midX, y: cy });
-            }
-          } else if (room.h < 120) {
-            const midY = room.y + room.h / 2;
-            for (let cx = minX; cx <= maxX; cx += step) {
-              if (nearAnyDoor(cx, midY, 44) || hitsAnyWall(cx, midY, 18) || nearAnyCiv(cx, midY, 28)) continue;
-              candidates.push({ x: cx, y: midY });
-            }
-          }
-        }
-        shuffleArr(candidates);
-        for (const c of candidates) {
+        const filteredCands = candidates.filter((c) => {
+          if (isInWallDeadZone(c.x - 11, c.y - 10, 22, 20)) return false;
+          if (rectHitsCorridors(c.x, c.y, 24, 24, corrs)) return false;
+          if (nearAnyDoor(c.x, c.y, 44)) return false;
+          if (hitsAnyWall(c.x, c.y, 12)) return false;
+          if (nearAnyCiv(c.x, c.y, 28)) return false;
+          if (nearAnyLoot(c.x, c.y, LOOT_DENSITY_CONFIG.minLootSpacing)) return false;
+          return true;
+        });
+        shuffleArr(filteredCands);
+        for (const c of filteredCands) {
           if (need <= 0) break;
           if (nearAnyLoot(c.x, c.y, LOOT_DENSITY_CONFIG.minLootSpacing)) continue;
           const itemId = pool[Math.floor(rng.next() * pool.length)];
@@ -4705,6 +6191,339 @@
       for (const s of group) s.displayUnitId = unitId;
     }
 
+    // Post-Wrap Dead-Zone Resolution Pass: ensure ZERO display_units sit in the 5..47 wall/window dead-zone or block a window
+    {
+      const socketsByDu = new Map();
+      for (const s of lootSockets) {
+        if (!s.displayUnitId) continue;
+        let arr = socketsByDu.get(s.displayUnitId);
+        if (!arr) { arr = []; socketsByDu.set(s.displayUnitId, arr); }
+        arr.push(s);
+      }
+      const overlapsSolidWall = (rx, ry, rw, rh) => {
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (rx < w.x + w.w && rx + rw > w.x && ry < w.y + w.h && ry + rh > w.y) return true;
+        }
+        return false;
+      };
+      const overlapsAnyCiv = (rx, ry, rw, rh, pad = 13) => {
+        const pad2 = pad * pad;
+        for (let i = 0; i < civilians.length; i++) {
+          const civ = civilians[i];
+          const clx = Math.max(rx, Math.min(civ.x, rx + rw));
+          const cly = Math.max(ry, Math.min(civ.y, ry + rh));
+          const dx = civ.x - clx;
+          const dy = civ.y - cly;
+          if (dx * dx + dy * dy < pad2) return true;
+        }
+        return false;
+      };
+      for (const unit of [...displayUnits]) {
+        const ucx = unit.x + unit.w * 0.5;
+        const ucy = unit.y + unit.h * 0.5;
+        const room = rooms.find((r) => r.lotId === unit.lotId && ucx >= r.x && ucx <= r.x + r.w && ucy >= r.y && ucy <= r.y + r.h)
+          || rooms.find((r) => r.lotId === unit.lotId && r.kind === unit.roomKind)
+          || null;
+        const corrs = room ? (roomCorridorsMap.get(room.id) || []) : [];
+
+        const needsFix =
+          isInWallDeadZone(unit.x, unit.y, unit.w, unit.h) ||
+          overlapsSolidWall(unit.x, unit.y, unit.w, unit.h) ||
+          rectNearAnyCounter(unit.x, unit.y, unit.w, unit.h, COUNTER_DISPLAY_CLEAR) ||
+          overlapsAnyCiv(unit.x, unit.y, unit.w, unit.h, 13);
+        if (needsFix && room) {
+          let resolved = null;
+          const uw = unit.w;
+          const uh = unit.h;
+          // 1) Try wall-flush snap along all 4 room walls ordered by distance
+          const wallEdges = [
+            { side: "N", dist: Math.abs(unit.y - room.y) },
+            { side: "S", dist: Math.abs((room.y + room.h) - (unit.y + uh)) },
+            { side: "W", dist: Math.abs(unit.x - room.x) },
+            { side: "E", dist: Math.abs((room.x + room.w) - (unit.x + uw)) }
+          ].sort((a, b) => a.dist - b.dist);
+          const slideOffsets = [0, 22, -22, 44, -44, 66, -66, 88, -88, 110, -110, 132, -132, 160, -160];
+          const tryCandidate = (nx, ny) => {
+            if (nx < room.x + 0.5 || ny < room.y + 0.5 || nx + uw > room.x + room.w - 0.5 || ny + uh > room.y + room.h - 0.5) return false;
+            if (isInWallDeadZone(nx, ny, uw, uh)) return false;
+            if (overlapsSolidWall(nx, ny, uw, uh)) return false;
+            if (unitHitsObstacle(nx + uw * 0.5, ny + uh * 0.5, uw, uh, 44, corrs, unit.id)) return false;
+            return true;
+          };
+          outerWall: for (const edge of wallEdges) {
+            for (const off of slideOffsets) {
+              let nx = unit.x;
+              let ny = unit.y;
+              if (edge.side === "N") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - uw - 1, unit.x + off)); ny = room.y + 1; }
+              else if (edge.side === "S") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - uw - 1, unit.x + off)); ny = room.y + room.h - uh - 1; }
+              else if (edge.side === "W") { nx = room.x + 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - uh - 1, unit.y + off)); }
+              else { nx = room.x + room.w - uw - 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - uh - 1, unit.y + off)); }
+              if (tryCandidate(nx, ny)) {
+                resolved = { x: nx, y: ny };
+                break outerWall;
+              }
+            }
+          }
+          // 1b) Try relaxed door clearance wall-flush (down to 34px) in tight vaults/narrow rooms
+          if (!resolved) {
+            outerRelax: for (const edge of wallEdges) {
+              for (const off of slideOffsets) {
+                let nx = unit.x;
+                let ny = unit.y;
+                if (edge.side === "N") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - uw - 1, unit.x + off)); ny = room.y + 1; }
+                else if (edge.side === "S") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - uw - 1, unit.x + off)); ny = room.y + room.h - uh - 1; }
+                else if (edge.side === "W") { nx = room.x + 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - uh - 1, unit.y + off)); }
+                else { nx = room.x + room.w - uw - 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - uh - 1, unit.y + off)); }
+                if (nx < room.x + 0.5 || ny < room.y + 0.5 || nx + uw > room.x + room.w - 0.5 || ny + uh > room.y + room.h - 0.5) continue;
+                if (isInWallDeadZone(nx, ny, uw, uh) || overlapsSolidWall(nx, ny, uw, uh)) continue;
+                if (!unitHitsObstacle(nx + uw * 0.5, ny + uh * 0.5, uw, uh, 30, null, unit.id)) {
+                  resolved = { x: nx, y: ny };
+                  break outerRelax;
+                }
+              }
+            }
+          }
+          // 2) Try freestanding aisle grid (>= 50 from room edges)
+          if (!resolved) {
+            const freeSpots = [];
+            for (let ny = room.y + 50; ny <= room.y + room.h - 50 - uh; ny += 18) {
+              for (let nx = room.x + 50; nx <= room.x + room.w - 50 - uw; nx += 18) {
+                freeSpots.push({ x: nx, y: ny, d: Math.hypot(nx - unit.x, ny - unit.y) });
+              }
+            }
+            freeSpots.sort((a, b) => a.d - b.d);
+            for (const fs of freeSpots) {
+              if (tryCandidate(fs.x, fs.y)) {
+                resolved = { x: fs.x, y: fs.y };
+                break;
+              }
+            }
+          }
+          // 3) Final fallback: rotate orientation if needed to fit flush along a solid wall
+          if (!resolved && room.w > 24 && room.h > 24) {
+            const rW = uh;
+            const rH = uw;
+            const uSocks = socketsByDu.get(unit.id) || [];
+            outerRot: for (const edge of wallEdges) {
+              for (const off of slideOffsets) {
+                let nx = unit.x;
+                let ny = unit.y;
+                if (edge.side === "N") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - rW - 1, unit.x + off)); ny = room.y + 1; }
+                else if (edge.side === "S") { nx = Math.max(room.x + 1, Math.min(room.x + room.w - rW - 1, unit.x + off)); ny = room.y + room.h - rH - 1; }
+                else if (edge.side === "W") { nx = room.x + 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - rH - 1, unit.y + off)); }
+                else { nx = room.x + room.w - rW - 1; ny = Math.max(room.y + 1, Math.min(room.y + room.h - rH - 1, unit.y + off)); }
+                if (nx < room.x + 0.5 || ny < room.y + 0.5 || nx + rW > room.x + room.w - 0.5 || ny + rH > room.y + room.h - 0.5) continue;
+                if (isInWallDeadZone(nx, ny, rW, rH) || overlapsSolidWall(nx, ny, rW, rH)) continue;
+                if (!unitHitsObstacle(nx + rW * 0.5, ny + rH * 0.5, rW, rH, 28, null, unit.id)) {
+                  unit.x = nx;
+                  unit.y = ny;
+                  unit.w = rW;
+                  unit.h = rH;
+                  unit.orientation = rW >= rH ? "h" : "v";
+                  const spacing = 26;
+                  for (let k = 0; k < uSocks.length; k++) {
+                    const o = (k - (uSocks.length - 1) / 2) * spacing;
+                    uSocks[k].x = nx + rW * 0.5 + (unit.orientation === "h" ? o : 0);
+                    uSocks[k].y = ny + rH * 0.5 + (unit.orientation === "v" ? o : 0);
+                  }
+                  resolved = { x: nx, y: ny, alreadyMoved: true };
+                  break outerRot;
+                }
+              }
+            }
+          }
+          // 3b) Final fallback: full-wall-span scan with original/rotated and compact sizes
+          if (!resolved && room.w > 24 && room.h > 24) {
+            const uSocks = socketsByDu.get(unit.id) || [];
+            const compLong = Math.max(22, uSocks.length <= 1 ? 22 : uSocks.length * 26 + 4);
+            const compShort = Math.min(unit.w, unit.h);
+            const sizes = [
+              { w: unit.w, h: unit.h },
+              { w: unit.h, h: unit.w },
+              { w: compShort, h: compLong },
+              { w: compLong, h: compShort }
+            ];
+            outerCompact: for (const sz of sizes) {
+              const cw = sz.w;
+              const ch = sz.h;
+              if (cw > room.w - 2 || ch > room.h - 2) continue;
+              const buildRange = (lo, hi) => {
+                const arr = [];
+                if (hi <= lo) { arr.push(lo); return arr; }
+                for (let v = lo; v < hi; v += 12) arr.push(v);
+                arr.push(hi);
+                return arr;
+              };
+              const xs = buildRange(room.x + 1, room.x + room.w - cw - 1);
+              const ys = buildRange(room.y + 1, room.y + room.h - ch - 1);
+              const cands = [];
+              for (const nx of xs) {
+                cands.push({ x: nx, y: room.y + 1 });
+                cands.push({ x: nx, y: room.y + room.h - ch - 1 });
+              }
+              for (const ny of ys) {
+                cands.push({ x: room.x + 1, y: ny });
+                cands.push({ x: room.x + room.w - cw - 1, y: ny });
+              }
+              for (const c of cands) {
+                if (isInWallDeadZone(c.x, c.y, cw, ch) || overlapsSolidWall(c.x, c.y, cw, ch)) continue;
+                if (!unitHitsObstacle(c.x + cw * 0.5, c.y + ch * 0.5, cw, ch, 24, null, unit.id)) {
+                  unit.x = c.x;
+                  unit.y = c.y;
+                  unit.w = cw;
+                  unit.h = ch;
+                  unit.orientation = cw >= ch ? "h" : "v";
+                  const spacing = uSocks.length > 1 ? Math.min(26, (Math.max(cw, ch) - 16) / (uSocks.length - 1)) : 0;
+                  for (let k = 0; k < uSocks.length; k++) {
+                    const o = (k - (uSocks.length - 1) / 2) * spacing;
+                    uSocks[k].x = c.x + cw * 0.5 + (unit.orientation === "h" ? o : 0);
+                    uSocks[k].y = c.y + ch * 0.5 + (unit.orientation === "v" ? o : 0);
+                  }
+                  resolved = { x: c.x, y: c.y, alreadyMoved: true };
+                  break outerCompact;
+                }
+              }
+            }
+          }
+          // 3c) Final Counter-Conflict Fallback: remove conflicting wing -> try sibling lot room -> remove unit+sockets
+          if (!resolved && rectNearAnyCounter(unit.x, unit.y, unit.w, unit.h, COUNTER_DISPLAY_CLEAR)) {
+            const conflictingWings = props.filter(
+              (pr) => pr.kind === "desk" && pr.counterRole === "wing" && rectEdgeDist(unit.x, unit.y, unit.w, unit.h, pr.x, pr.y, pr.w, pr.h) < COUNTER_DISPLAY_CLEAR
+            );
+            if (conflictingWings.length > 0 && !isInWallDeadZone(unit.x, unit.y, unit.w, unit.h)) {
+              const wingWallSet = new Set();
+              for (const wg of conflictingWings) {
+                for (let i = 0; i < walls.length; i++) {
+                  const w = walls[i];
+                  if (w.kind === "counter" && Math.abs(w.x - wg.x) < 1 && Math.abs(w.y - wg.y) < 1 && Math.abs(w.w - wg.w) < 1 && Math.abs(w.h - wg.h) < 1) {
+                    wingWallSet.add(w);
+                  }
+                }
+              }
+              let stillNear = false;
+              for (let i = 0; i < walls.length; i++) {
+                const w = walls[i];
+                if (w.kind !== "counter" || wingWallSet.has(w)) continue;
+                if (rectEdgeDist(unit.x, unit.y, unit.w, unit.h, w.x, w.y, w.w, w.h) < COUNTER_DISPLAY_CLEAR) {
+                  stillNear = true;
+                  break;
+                }
+              }
+              if (!stillNear) {
+                const affectedParents = new Set();
+                for (const wg of conflictingWings) {
+                  for (const p of props) {
+                    if (p.kind === "desk" && p.counterRole === "main" && p.lotId === wg.lotId && rectEdgeDist(p.x, p.y, p.w, p.h, wg.x, wg.y, wg.w, wg.h) <= 1) {
+                      affectedParents.add(p);
+                    }
+                  }
+                  const pIdx = props.indexOf(wg);
+                  if (pIdx >= 0) props.splice(pIdx, 1);
+                  for (let i = lootSockets.length - 1; i >= 0; i--) {
+                    const ls = lootSockets[i];
+                    if (ls.onCounterWing && ls.lotId === wg.lotId && ls.x >= wg.x - 4 && ls.x <= wg.x + wg.w + 4 && ls.y >= wg.y - 4 && ls.y <= wg.y + wg.h + 4) {
+                      lootSockets.splice(i, 1);
+                    }
+                  }
+                }
+                for (let i = walls.length - 1; i >= 0; i--) {
+                  if (wingWallSet.has(walls[i])) walls.splice(i, 1);
+                }
+                for (const parent of affectedParents) {
+                  let remWings = 0;
+                  for (const p of props) {
+                    if (p.kind === "desk" && p.counterRole === "wing" && p.lotId === parent.lotId && rectEdgeDist(parent.x, parent.y, parent.w, parent.h, p.x, p.y, p.w, p.h) <= 1) {
+                      remWings++;
+                    }
+                  }
+                  parent.counterVariant = remWings >= 2 ? "U" : (remWings === 1 ? "L" : "wall_service");
+                }
+                resolved = { x: unit.x, y: unit.y, alreadyMoved: true };
+              }
+            }
+            // Try sibling rooms in the same lot via full-wall scan
+            if (!resolved) {
+              const siblingRooms = rooms.filter((r) => r.lotId === unit.lotId && r !== room && r.w > 24 && r.h > 24);
+              const uSocks = socketsByDu.get(unit.id) || [];
+              const compLong = Math.max(22, uSocks.length <= 1 ? 22 : uSocks.length * 26 + 4);
+              const compShort = Math.min(unit.w, unit.h);
+              const sizes = [
+                { w: unit.w, h: unit.h },
+                { w: unit.h, h: unit.w },
+                { w: compShort, h: compLong },
+                { w: compLong, h: compShort }
+              ];
+              outerSibling: for (const sr of siblingRooms) {
+                for (const sz of sizes) {
+                  const cw = sz.w;
+                  const ch = sz.h;
+                  if (cw > sr.w - 2 || ch > sr.h - 2) continue;
+                  const buildRange = (lo, hi) => {
+                    const arr = [];
+                    if (hi <= lo) { arr.push(lo); return arr; }
+                    for (let v = lo; v < hi; v += 12) arr.push(v);
+                    arr.push(hi);
+                    return arr;
+                  };
+                  const xs = buildRange(sr.x + 1, sr.x + sr.w - cw - 1);
+                  const ys = buildRange(sr.y + 1, sr.y + sr.h - ch - 1);
+                  const cands = [];
+                  for (const nx of xs) { cands.push({ x: nx, y: sr.y + 1 }); cands.push({ x: nx, y: sr.y + sr.h - ch - 1 }); }
+                  for (const ny of ys) { cands.push({ x: sr.x + 1, y: ny }); cands.push({ x: sr.x + sr.w - cw - 1, y: ny }); }
+                  for (const c of cands) {
+                    if (isInWallDeadZone(c.x, c.y, cw, ch) || overlapsSolidWall(c.x, c.y, cw, ch)) continue;
+                    if (!unitHitsObstacle(c.x + cw * 0.5, c.y + ch * 0.5, cw, ch, 24, null, unit.id)) {
+                      unit.x = c.x;
+                      unit.y = c.y;
+                      unit.w = cw;
+                      unit.h = ch;
+                      unit.orientation = cw >= ch ? "h" : "v";
+                      unit.roomKind = sr.kind;
+                      const spacing = uSocks.length > 1 ? Math.min(26, (Math.max(cw, ch) - 16) / (uSocks.length - 1)) : 0;
+                      for (let k = 0; k < uSocks.length; k++) {
+                        const o = (k - (uSocks.length - 1) / 2) * spacing;
+                        uSocks[k].x = c.x + cw * 0.5 + (unit.orientation === "h" ? o : 0);
+                        uSocks[k].y = c.y + ch * 0.5 + (unit.orientation === "v" ? o : 0);
+                        uSocks[k].roomKind = sr.kind;
+                      }
+                      resolved = { x: c.x, y: c.y, alreadyMoved: true };
+                      break outerSibling;
+                    }
+                  }
+                }
+              }
+            }
+            // Final fallback: remove unit + its loot sockets so invariants stay 0
+            if (!resolved) {
+              const uSocks = socketsByDu.get(unit.id) || [];
+              for (const s of uSocks) {
+                const sIdx = lootSockets.indexOf(s);
+                if (sIdx >= 0) lootSockets.splice(sIdx, 1);
+              }
+              const duIdx = displayUnits.indexOf(unit);
+              if (duIdx >= 0) displayUnits.splice(duIdx, 1);
+              const prIdx = props.indexOf(unit);
+              if (prIdx >= 0) props.splice(prIdx, 1);
+              continue;
+            }
+          }
+          if (resolved && !resolved.alreadyMoved) {
+            const dx = resolved.x - unit.x;
+            const dy = resolved.y - unit.y;
+            unit.x = resolved.x;
+            unit.y = resolved.y;
+            const uSocks = socketsByDu.get(unit.id) || [];
+            for (const s of uSocks) {
+              s.x += dx;
+              s.y += dy;
+            }
+          }
+        }
+        unit.placementZone = nearestBuildingWallGap(unit.x, unit.y, unit.w, unit.h) <= 4 ? "wall_flush" : "freestanding";
+      }
+    }
+
     // Strict Non-Loot Filler Furniture Pool (ZERO empty display stands, shelves, cabinets, or tables)
     const placedFurniture = [];
     const nearAnyFurniture = (px, py, radius) => {
@@ -4737,26 +6556,27 @@
       const maxItems = room.kind === "vault" ? 2 : (room.w * room.h > 45000 ? 4 : 3);
       const fStyles = getFillerStyles(lot, room.kind);
       const wallSpots = [];
-      const inset = 14;
       const step = 48;
       for (let x = room.x + 28; x <= room.x + room.w - 28; x += step) {
-        wallSpots.push({ cx: x, cy: room.y + inset, w: 20, h: 14, orientation: "h", wallSide: "N" });
-        wallSpots.push({ cx: x, cy: room.y + room.h - inset, w: 20, h: 14, orientation: "h", wallSide: "S" });
+        wallSpots.push({ cx: x, cy: room.y + 8, w: 20, h: 14, orientation: "h", wallSide: "N" });
+        wallSpots.push({ cx: x, cy: room.y + room.h - 8, w: 20, h: 14, orientation: "h", wallSide: "S" });
       }
       for (let y = room.y + 28; y <= room.y + room.h - 28; y += step) {
-        wallSpots.push({ cx: room.x + inset, cy: y, w: 14, h: 20, orientation: "v", wallSide: "W" });
-        wallSpots.push({ cx: room.x + room.w - inset, cy: y, w: 14, h: 20, orientation: "v", wallSide: "E" });
+        wallSpots.push({ cx: room.x + 8, cy: y, w: 14, h: 20, orientation: "v", wallSide: "W" });
+        wallSpots.push({ cx: room.x + room.w - 8, cy: y, w: 14, h: 20, orientation: "v", wallSide: "E" });
       }
       shuffleArr(wallSpots);
 
       let placed = 0;
       for (const sp of wallSpots) {
         if (placed >= maxItems) break;
+        if (rectBlocksAnyWindow(sp.cx - sp.w / 2, sp.cy - sp.h / 2, sp.w, sp.h)) continue;
         if (nearAnyDoor(sp.cx, sp.cy, LOOT_DENSITY_CONFIG.doorClearance)) continue;
         if (nearAnyLoot(sp.cx, sp.cy, 34)) continue;
         if (nearAnyDisplayUnit(sp.cx, sp.cy, 18)) continue;
+        if (rectNearAnyCounter(sp.cx - sp.w / 2, sp.cy - sp.h / 2, sp.w, sp.h, 32)) continue;
         if (nearAnyCiv(sp.cx, sp.cy, 28)) continue;
-        if (hitsAnyWall(sp.cx, sp.cy, 12)) continue;
+        if (hitsAnyWall(sp.cx, sp.cy, 0.5)) continue;
         if (nearAnyFurniture(sp.cx, sp.cy, LOOT_DENSITY_CONFIG.furnitureSpacing)) continue;
         const style = fStyles[Math.floor(rng.next() * fStyles.length)];
         props.push({
@@ -5690,23 +7510,35 @@
     const clutterRng = createRng(`${seed}_street_clutter`);
     for (const lot of lots) {
       if (!lot.isIndoor && lot.type !== "park") continue;
-      const lr = lot.rect;
-      if (!lr) continue;
+      const sRects = Array.isArray(lot.sidewalkRects) && lot.sidewalkRects.length
+        ? lot.sidewalkRects
+        : (lot.rect ? [lot.rect] : []);
+      if (!sRects.length) continue;
       const spots = [];
       const curbOff = 10;
       const edgeMargin = Math.max(88, cwWidth + 20);
       const step = 108;
-      for (let x = lr.x + edgeMargin; x <= lr.x + lr.w - edgeMargin; x += step) {
-        spots.push({ x, y: lr.y + curbOff, facing: -Math.PI / 2 });
-        spots.push({ x, y: lr.y + lr.h - curbOff, facing: Math.PI / 2 });
-      }
-      for (let y = lr.y + edgeMargin; y <= lr.y + lr.h - edgeMargin; y += step) {
-        spots.push({ x: lr.x + curbOff, y, facing: Math.PI });
-        spots.push({ x: lr.x + lr.w - curbOff, y, facing: 0 });
+      const isInternalSeam = (px, py, selfR) => {
+        for (let si = 0; si < sRects.length; si++) {
+          const o = sRects[si];
+          if (o === selfR) continue;
+          if (px >= o.x - 2 && px <= o.x + o.w + 2 && py >= o.y - 2 && py <= o.y + o.h + 2) return true;
+        }
+        return false;
+      };
+      for (const lr of sRects) {
+        for (let x = lr.x + edgeMargin; x <= lr.x + lr.w - edgeMargin; x += step) {
+          if (!isInternalSeam(x, lr.y - 2, lr)) spots.push({ x, y: lr.y + curbOff, facing: -Math.PI / 2 });
+          if (!isInternalSeam(x, lr.y + lr.h + 2, lr)) spots.push({ x, y: lr.y + lr.h - curbOff, facing: Math.PI / 2 });
+        }
+        for (let y = lr.y + edgeMargin; y <= lr.y + lr.h - edgeMargin; y += step) {
+          if (!isInternalSeam(lr.x - 2, y, lr)) spots.push({ x: lr.x + curbOff, y, facing: Math.PI });
+          if (!isInternalSeam(lr.x + lr.w + 2, y, lr)) spots.push({ x: lr.x + lr.w - curbOff, y, facing: 0 });
+        }
       }
       shuffleArr(spots);
       let lotPlaced = 0;
-      const lotCap = (lr.w > lotSize + 20 || lr.h > lotSize + 20) ? 3 : 2;
+      const lotCap = (lot.tileCount || 1) >= 3 ? 4 : ((lot.tileCount || 1) >= 2 ? 3 : 2);
       for (const sp of spots) {
         if (lotPlaced >= lotCap) break;
         if (nearAnyDoor(sp.x, sp.y, Math.max(64, pad + 32))) continue;
@@ -5725,6 +7557,113 @@
         props.push(entry);
         placedClutter.push(entry);
         lotPlaced++;
+      }
+    }
+
+    // Emit unified movement-only (non-vision, non-bullet) colliders for solid interior and exterior props
+    {
+      const getPropColliderRect = window.TF.config && window.TF.config.getPropColliderRect;
+      const baseWalls = walls.slice();
+      if (getPropColliderRect) {
+        for (let i = 0; i < props.length; i++) {
+          const pr = props[i];
+          const pcx = pr.w != null ? pr.x + pr.w * 0.5 : pr.x;
+          const pcy = pr.h != null ? pr.y + pr.h * 0.5 : pr.y;
+          let covered = false;
+          for (let j = 0; j < baseWalls.length; j++) {
+            const w = baseWalls[j];
+            if (w.shape === "diagonal") continue;
+            if (pcx >= w.x - 1 && pcx <= w.x + w.w + 1 && pcy >= w.y - 1 && pcy <= w.y + w.h + 1) {
+              covered = true;
+              break;
+            }
+          }
+          if (covered) continue;
+          const col = getPropColliderRect(pr);
+          if (!col) continue;
+          walls.push({
+            x: col.x,
+            y: col.y,
+            w: col.w,
+            h: col.h,
+            kind: "prop_collider",
+            moveOnly: true,
+            blocksVision: false,
+            blocksBullets: false,
+            navBlock: col.navBlock !== false,
+            navInflate: col.navInflate,
+            propKind: pr.kind,
+            propStyle: pr.style || null,
+            propId: pr.id || null,
+            lotId: pr.lotId || null
+          });
+        }
+      }
+
+      // Final Spawn / Civilian Clearance Safety Pass against all walls & newly emitted prop_colliders
+      const circleClearOfWalls = (cx, cy, rProp, rCounter) => {
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w.shape === "diagonal") continue;
+          const rad = w.kind === "counter" ? rCounter : rProp;
+          const clx = Math.max(w.x, Math.min(cx, w.x + w.w));
+          const cly = Math.max(w.y, Math.min(cy, w.y + w.h));
+          const dx = cx - clx;
+          const dy = cy - cly;
+          if (dx * dx + dy * dy < rad * rad) return false;
+        }
+        return true;
+      };
+      const circleHitsPropCollider = (cx, cy, r) => {
+        const r2 = r * r;
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w.kind !== "prop_collider") continue;
+          const clx = Math.max(w.x, Math.min(cx, w.x + w.w));
+          const cly = Math.max(w.y, Math.min(cy, w.y + w.h));
+          const dx = cx - clx;
+          const dy = cy - cly;
+          if (dx * dx + dy * dy < r2) return true;
+        }
+        return false;
+      };
+      for (let i = 0; i < civilians.length; i++) {
+        const civ = civilians[i];
+        if (!circleHitsPropCollider(civ.x, civ.y, 13)) continue;
+        const rm = rooms.find((r) => r.lotId === civ.lotId && civ.x >= r.x && civ.x <= r.x + r.w && civ.y >= r.y && civ.y <= r.y + r.h)
+          || rooms.find((r) => r.lotId === civ.lotId)
+          || null;
+        let moved = false;
+        for (let d = 14; d <= 42 && !moved; d += 4) {
+          const steps = d <= 20 ? 8 : 16;
+          for (let k = 0; k < steps; k++) {
+            const ang = (k / steps) * Math.PI * 2;
+            const nx = civ.x + Math.cos(ang) * d;
+            const ny = civ.y + Math.sin(ang) * d;
+            if (rm && (nx < rm.x + 12 || nx > rm.x + rm.w - 12 || ny < rm.y + 12 || ny > rm.y + rm.h - 12)) continue;
+            if (circleClearOfWalls(nx, ny, 13, 10)) {
+              civ.x = nx;
+              civ.y = ny;
+              moved = true;
+              break;
+            }
+          }
+        }
+        if (!moved) {
+          for (let d = 14; d <= 56 && !moved; d += 4) {
+            for (let k = 0; k < 16; k++) {
+              const ang = (k / 16) * Math.PI * 2;
+              const nx = civ.x + Math.cos(ang) * d;
+              const ny = civ.y + Math.sin(ang) * d;
+              if (circleClearOfWalls(nx, ny, 13, 9.5)) {
+                civ.x = nx;
+                civ.y = ny;
+                moved = true;
+                break;
+              }
+            }
+          }
+        }
       }
     }
 
@@ -5751,7 +7690,12 @@
     for (const w of walls) {
       if (w.kind === "perimeter") expandBounds(w);
     }
-    for (const lot of lots) expandBounds(lot.rect);
+    for (const lot of lots) {
+      const sRects = Array.isArray(lot.sidewalkRects) && lot.sidewalkRects.length
+        ? lot.sidewalkRects
+        : (lot.rect ? [lot.rect] : []);
+      for (const sr of sRects) expandBounds(sr);
+    }
     for (const cl of cornerTransitionLots) expandBounds(cl.rect);
     for (const z of zones) {
       if (z.kind === "road" || z.kind === "perimeter_sidewalk") expandBounds(z);
@@ -6427,6 +8371,9 @@
         gy: l.gy,
         spanW: l.spanW || 1,
         spanH: l.spanH || 1,
+        tileCount: l.tileCount || (Array.isArray(l.cells) && l.cells.length) || 1,
+        clusterShape: l.clusterShape || null,
+        missingCorner: l.missingCorner || null,
         gapMode: l.gapMode || null,
         type: l.type,
         variant: l.variant || "classic",

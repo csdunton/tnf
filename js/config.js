@@ -1216,6 +1216,7 @@
       freeformGridSize: 4,
       tileCount: 9,
       multiTileMode: "small",
+      lClusterTarget: 1,
       copDelta: -1
     },
     medium: {
@@ -1225,6 +1226,7 @@
       freeformGridSize: 5,
       tileCount: 16,
       multiTileMode: "medium",
+      lClusterTarget: 1,
       copDelta: 0
     },
     large: {
@@ -1234,6 +1236,7 @@
       freeformGridSize: 6,
       tileCount: 25,
       multiTileMode: "large",
+      lClusterTarget: 2,
       copDelta: 1
     }
   };
@@ -1307,9 +1310,10 @@
     alleyWidth: 96,
     alleyPairChance: 0.45,
     flankPadWeights: { parking_pad: 0.55, service_yard: 0.45 },
-    buildingSize: 360,
-    lotSize: 552,
+    buildingSize: 448,
+    lotSize: 640,
     hideoutLotSize: 440,
+    sidewalkCurbHeight: 4.0,
     crosswalkWidth: 68,
     extraCrosswalkRatio: 0.25,
     borderWall: 20,
@@ -1628,6 +1632,71 @@
     return WEATHER_STATES.includes(s) ? s : "random";
   }
 
+  const NON_COLLIDING_PROP_KINDS = ["wheel_stop"];
+
+  const PROP_COLLIDER_SPECS = {
+    display_unit: { mode: "rect", navBlock: true, navInflate: 11 },
+    filler_furniture: { mode: "rect", navBlock: true, navInflate: 11 },
+    bench: { mode: "rect", navBlock: true, navInflate: 11 },
+    flowerbed: { mode: "rect", navBlock: true, navInflate: 11 },
+    streetlight: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6 },
+    crosswalk_signal: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
+    crosswalk_pole: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
+    park_lamp: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 8 },
+    street_clutter: {
+      mode: "style_center",
+      navBlock: true,
+      navInflate: 7,
+      styles: {
+        fire_hydrant: { w: 10, h: 10 },
+        trash_can: { w: 12, h: 12 },
+        newspaper_box: { w: 12, h: 12 },
+        default: { w: 12, h: 12 }
+      }
+    }
+  };
+
+  function getPropColliderRect(pr) {
+    if (!pr || !pr.kind) return null;
+    const spec = PROP_COLLIDER_SPECS[pr.kind];
+    if (!spec) return null;
+    if (spec.mode === "rect") {
+      if (pr.w == null || pr.h == null) return null;
+      return {
+        x: pr.x,
+        y: pr.y,
+        w: pr.w,
+        h: pr.h,
+        navBlock: spec.navBlock !== false,
+        navInflate: spec.navInflate
+      };
+    }
+    if (spec.mode === "center") {
+      const cw = spec.w;
+      const ch = spec.h;
+      return {
+        x: pr.x - cw * 0.5,
+        y: pr.y - ch * 0.5,
+        w: cw,
+        h: ch,
+        navBlock: spec.navBlock !== false,
+        navInflate: spec.navInflate
+      };
+    }
+    if (spec.mode === "style_center") {
+      const st = (spec.styles && (spec.styles[pr.style] || spec.styles.default)) || { w: 12, h: 12 };
+      return {
+        x: pr.x - st.w * 0.5,
+        y: pr.y - st.h * 0.5,
+        w: st.w,
+        h: st.h,
+        navBlock: spec.navBlock !== false,
+        navInflate: spec.navInflate
+      };
+    }
+    return null;
+  }
+
   window.TF.config = {
     ITEMS,
     HOT_CATEGORIES,
@@ -1655,6 +1724,9 @@
     TIME_OF_DAY_STATES,
     WEATHER_STATES,
     TUNING,
+    NON_COLLIDING_PROP_KINDS,
+    PROP_COLLIDER_SPECS,
+    getPropColliderRect,
     sanitizeCitySize,
     sanitizeCityShape,
     sanitizeCornerStyleMode,

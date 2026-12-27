@@ -1356,26 +1356,298 @@
     let lotRoadOverlaps = 0;
     const overlapPairs = [];
     for (const lot of cityBp.lots || []) {
-      const br = lot.buildingRect;
-      if (!br) continue;
-      for (const rd of roads) {
-        const hit =
-          br.x < rd.x + rd.w &&
-          br.x + br.w > rd.x &&
-          br.y < rd.y + rd.h &&
-          br.y + br.h > rd.y;
-        if (hit) {
-          lotRoadOverlaps++;
-          if (overlapPairs.length < 5) overlapPairs.push({ lotId: lot.id, road: rd });
+      const parts = Array.isArray(lot.buildingParts) && lot.buildingParts.length
+        ? lot.buildingParts
+        : [lot.buildingRect, lot.extraRect].filter(Boolean);
+      for (const br of parts) {
+        if (!br) continue;
+        for (const rd of roads) {
+          const hit =
+            br.x < rd.x + rd.w &&
+            br.x + br.w > rd.x &&
+            br.y < rd.y + rd.h &&
+            br.y + br.h > rd.y;
+          if (hit) {
+            lotRoadOverlaps++;
+            if (overlapPairs.length < 5) overlapPairs.push({ lotId: lot.id, road: rd });
+          }
         }
       }
     }
+    // Active patrol graph connectivity & isolated alley node check
+    const activeIds = [];
+    for (let i = 0; i < pNodes.length; i++) {
+      if (pNodes[i] && pNodes[i].kind !== "inactive") activeIds.push(i);
+    }
+    const activeSet = new Set(activeIds);
+    const pAdj = new Map();
+    for (const id of activeIds) pAdj.set(id, []);
+    for (const [a, b] of (cityBp.patrolEdges || [])) {
+      if (activeSet.has(a) && activeSet.has(b)) {
+        pAdj.get(a).push(b);
+        pAdj.get(b).push(a);
+      }
+    }
+    const pSeen = new Set();
+    let patrolConnectedComponents = 0;
+    for (const id of activeIds) {
+      if (pSeen.has(id)) continue;
+      patrolConnectedComponents++;
+      const q = [id];
+      pSeen.add(id);
+      while (q.length) {
+        const u = q.shift();
+        for (const v of pAdj.get(u)) {
+          if (!pSeen.has(v)) {
+            pSeen.add(v);
+            q.push(v);
+          }
+        }
+      }
+    }
+    const isolatedAlleyNodes = pNodes.filter((n) => n && n.kind === "alley").length;
+    const doorlessIndoorParts = (cityBp.lots || []).filter((l) => l.isIndoor && (!l.doors || l.doors.length === 0)).length;
+    const displayUnits = (cityBp.props || []).filter((pr) => pr.kind === "display_unit");
+    const emptyDisplayUnits = displayUnits.filter((du) =>
+      !(cityBp.lootSockets || []).some((ls) =>
+        (du.glassCaseId && ls.glassCaseId === du.glassCaseId) ||
+        Math.hypot(ls.x - (du.x + du.w / 2), ls.y - (du.y + du.h / 2)) < Math.max(du.w, du.h)
+      )
+    ).length;
+    const validGlassIds = new Set(displayUnits.filter((du) => du.glassCaseId).map((du) => du.glassCaseId));
+    const orphanGlassCaseIds = (cityBp.lootSockets || []).filter((ls) => ls.glassCaseId && !validGlassIds.has(ls.glassCaseId)).length;
+    const allWalls = cityBp.walls || [];
+    const blocksWindow = (u) => {
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.kind !== "window") continue;
+        if (w.w >= w.h) {
+          if (u.x < w.x + w.w + 2 && u.x + u.w > w.x - 2) {
+            if (Math.max(0, w.y - (u.y + u.h), u.y - (w.y + w.h)) < 48) return true;
+          }
+        } else {
+          if (u.y < w.y + w.h + 2 && u.y + u.h > w.y - 2) {
+            if (Math.max(0, w.x - (u.x + u.w), u.x - (w.x + w.w)) < 48) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const nearestWallGap = (u) => {
+      let minGap = Infinity;
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.kind !== "building") continue;
+        if (w.w >= w.h) {
+          if (u.x < w.x + w.w && u.x + u.w > w.x) {
+            const g = Math.max(0, w.y - (u.y + u.h), u.y - (w.y + w.h));
+            if (g < minGap) minGap = g;
+          }
+        } else {
+          if (u.y < w.y + w.h && u.y + u.h > w.y) {
+            const g = Math.max(0, w.x - (u.x + u.w), u.x - (w.x + w.w));
+            if (g < minGap) minGap = g;
+          }
+        }
+      }
+      return minGap;
+    };
+    let displayUnitDeadZoneCount = 0;
+    let displayUnitWallFlush = 0;
+    let displayUnitFreestanding = 0;
+    for (const du of displayUnits) {
+      const g = nearestWallGap(du);
+      const bad = blocksWindow(du) || (g > 4 && g < 48);
+      if (bad) displayUnitDeadZoneCount++;
+      if (g <= 4) displayUnitWallFlush++;
+      else displayUnitFreestanding++;
+    }
+    const APRON_LAT = 12;
+    const APRON_DEPTH = 68;
+    const apronWt = (cityBp.world && cityBp.world.wallThickness) || 16;
+    const doorwayAprons = [];
+    for (const lot of cityBp.lots || []) {
+      if (!lot || !lot.isIndoor || !lot.doors) continue;
+      for (const d of lot.doors) {
+        const dw = d.w || 68;
+        if (d.side === "N") {
+          doorwayAprons.push({ lotId: lot.id, src: "door:N", x: d.x - dw * 0.5 - APRON_LAT, y: d.y, w: dw + APRON_LAT * 2, h: apronWt + APRON_DEPTH });
+        } else if (d.side === "S") {
+          doorwayAprons.push({ lotId: lot.id, src: "door:S", x: d.x - dw * 0.5 - APRON_LAT, y: d.y - apronWt - APRON_DEPTH, w: dw + APRON_LAT * 2, h: apronWt + APRON_DEPTH });
+        } else if (d.side === "W") {
+          doorwayAprons.push({ lotId: lot.id, src: "door:W", x: d.x, y: d.y - dw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH, h: dw + APRON_LAT * 2 });
+        } else if (d.side === "E") {
+          doorwayAprons.push({ lotId: lot.id, src: "door:E", x: d.x - apronWt - APRON_DEPTH, y: d.y - dw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH, h: dw + APRON_LAT * 2 });
+        }
+      }
+    }
+    for (const ld of cityBp.lockedDoors || []) {
+      if (ld.orientation === "h") {
+        doorwayAprons.push({ lotId: ld.lotId, src: "locked:h", x: ld.x - APRON_LAT, y: ld.y - APRON_DEPTH, w: ld.w + APRON_LAT * 2, h: ld.h + APRON_DEPTH * 2 });
+      } else {
+        doorwayAprons.push({ lotId: ld.lotId, src: "locked:v", x: ld.x - APRON_DEPTH, y: ld.y - APRON_LAT, w: ld.w + APRON_DEPTH * 2, h: ld.h + APRON_LAT * 2 });
+      }
+    }
+    for (const id of cityBp.interiorDoors || []) {
+      const iw = id.w || 68;
+      if (id.orientation === "h") {
+        doorwayAprons.push({ lotId: id.lotId || null, src: "int:h", x: id.x - iw * 0.5 - APRON_LAT, y: id.y - APRON_DEPTH, w: iw + APRON_LAT * 2, h: apronWt + APRON_DEPTH * 2 });
+      } else {
+        doorwayAprons.push({ lotId: id.lotId || null, src: "int:v", x: id.x - APRON_DEPTH, y: id.y - iw * 0.5 - APRON_LAT, w: apronWt + APRON_DEPTH * 2, h: iw + APRON_LAT * 2 });
+      }
+    }
+    const hitsAnyApron = (r) => doorwayAprons.some((a) => r.x < a.x + a.w && r.x + r.w > a.x && r.y < a.y + a.h && r.y + r.h > a.y);
+    const allDesks = (cityBp.props || []).filter((pr) => pr.kind === "desk");
+    const counterWalls = allWalls.filter((w) => w.kind === "counter");
+    let counterDoorwayViolations = 0;
+    for (const pr of allDesks) {
+      if (hitsAnyApron(pr)) counterDoorwayViolations++;
+    }
+    for (const cw of counterWalls) {
+      const hasDesk = allDesks.some((pr) => Math.abs(pr.x - cw.x) < 1 && Math.abs(pr.y - cw.y) < 1 && Math.abs(pr.w - cw.w) < 1 && Math.abs(pr.h - cw.h) < 1);
+      if (!hasDesk && hitsAnyApron(cw)) counterDoorwayViolations++;
+    }
+    let counterOverlaps = 0;
+    for (let i = 0; i < counterWalls.length; i++) {
+      const a = counterWalls[i];
+      for (let j = i + 1; j < counterWalls.length; j++) {
+        const b = counterWalls[j];
+        const ow = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const oh = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        if (ow > 1 && oh > 1) counterOverlaps++;
+      }
+    }
+    const rectEdgeDist = (a, b) =>
+      Math.max(
+        Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w)),
+        Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h))
+      );
+    let counterDisplayViolations = 0;
+    for (const du of displayUnits) {
+      let bad = false;
+      for (const pr of allDesks) {
+        if (pr.lotId !== du.lotId) continue;
+        if (rectEdgeDist(du, pr) < 44) { bad = true; break; }
+      }
+      if (!bad) {
+        for (const cw of counterWalls) {
+          if (rectEdgeDist(du, cw) < 44) { bad = true; break; }
+        }
+      }
+      if (bad) counterDisplayViolations++;
+    }
+    const countertopLootCount = (cityBp.lootSockets || []).filter((s) => s.onCounterWing === true).length;
+    const counterVariants = { L: 0, U: 0, bank_teller: 0, wall_service: 0 };
+    for (const pr of allDesks) {
+      if (pr.counterRole !== "wing") {
+        const v = pr.counterVariant || "wall_service";
+        if (Object.prototype.hasOwnProperty.call(counterVariants, v)) counterVariants[v]++;
+      }
+    }
+    const irregularBuildings = (cityBp.lots || []).filter((l) => Boolean(l.footprintShape)).map((l) => ({
+      id: l.id,
+      type: l.type,
+      shape: l.footprintShape,
+      parts: (l.buildingParts || []).length
+    }));
+    // Prop collider integrity, uncollided solid props, spawn/NPC/cop overlaps, filler window blocks, signals & perimeter cops
+    const nonCollidingKinds = new Set(config.NON_COLLIDING_PROP_KINDS || []);
+    const propColliderCount = allWalls.filter((w) => w.kind === "prop_collider").length;
+    let uncollidedSolidProps = 0;
+    for (const pr of cityBp.props || []) {
+      if (nonCollidingKinds.has(pr.kind)) continue;
+      const pcx = pr.w != null ? pr.x + pr.w * 0.5 : pr.x;
+      const pcy = pr.h != null ? pr.y + pr.h * 0.5 : pr.y;
+      let covered = false;
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.shape === "diagonal") continue;
+        if (pcx >= w.x - 1 && pcx <= w.x + w.w + 1 && pcy >= w.y - 1 && pcy <= w.y + w.h + 1) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) uncollidedSolidProps++;
+    }
+    const circleHitsRectInv = (cx, cy, r, rect) => {
+      const clx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const cly = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - clx;
+      const dy = cy - cly;
+      return dx * dx + dy * dy < r * r;
+    };
+    const tuning = config.TUNING || {};
+    const pRad = tuning.playerRadius || 13;
+    const cRad = tuning.copRadius || 14;
+    let spawnColliderOverlaps = 0;
+    if (cityBp.spawn) {
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.shape === "diagonal") continue;
+        if (circleHitsRectInv(cityBp.spawn.x, cityBp.spawn.y, pRad, w)) spawnColliderOverlaps++;
+      }
+    }
+    for (const civ of cityBp.civilians || []) {
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.shape === "diagonal") continue;
+        const rad = w.kind === "counter" ? 9 : 12;
+        if (circleHitsRectInv(civ.x, civ.y, rad, w)) spawnColliderOverlaps++;
+      }
+    }
+    const checkRunState = sim.createRunState(cityBp, save);
+    let outerPerimeterCopSpawns = 0;
+    const swNodesAll = cityBp.sidewalkNodes || [];
+    for (const cop of checkRunState.cops || []) {
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.shape === "diagonal") continue;
+        if (circleHitsRectInv(cop.x, cop.y, cRad, w)) spawnColliderOverlaps++;
+      }
+      if (swNodesAll.some((n) => n && n.isPerimeterSidewalk && Math.hypot(n.x - cop.x, n.y - cop.y) < 16)) {
+        outerPerimeterCopSpawns++;
+      }
+    }
+    const outerPerimeterCopNodes = (cityBp.innerPerimeterLoop || []).filter((nid) => swNodesAll[nid] && swNodesAll[nid].isPerimeterSidewalk).length;
+    const fillerWindowBlocks = (cityBp.props || []).filter((pr) => pr.kind === "filler_furniture" && blocksWindow(pr)).length;
+    const signalIndicators = (cityBp.props || []).filter((pr) => pr.kind === "crosswalk_signal").length;
+    const crosswalkCount = (cityBp.crosswalks || []).length;
     const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
     const decalStats = window.TF.LAST_DECAL_STATS || {};
     return {
       roadCorridors: roads.length,
       lotRoadOverlaps,
       overlapPairs,
+      patrolConnectedComponents,
+      isolatedAlleyNodes,
+      doorlessIndoorParts,
+      emptyDisplayUnits,
+      orphanGlassCaseIds,
+      displayUnitDeadZoneCount,
+      displayUnitStats: {
+        total: displayUnits.length,
+        wallFlush: displayUnitWallFlush,
+        freestanding: displayUnitFreestanding,
+        deadZone: displayUnitDeadZoneCount
+      },
+      propColliderCount,
+      uncollidedSolidProps,
+      spawnColliderOverlaps,
+      fillerWindowBlocks,
+      signalIndicators,
+      crosswalkCount,
+      outerPerimeterCopNodes,
+      outerPerimeterCopSpawns,
+      counterDoorwayViolations,
+      counterOverlaps,
+      counterDisplayViolations,
+      countertopLootCount,
+      counterVariants,
+      irregularBuildingCount: irregularBuildings.length,
+      irregularBuildings,
+      buildingSize: cityBp.world && cityBp.world.buildingSize,
+      lotSize: cityBp.world && cityBp.world.lotSize,
+      cityWorld: cityBp.world ? { width: cityBp.world.width, height: cityBp.world.height } : null,
       hideoutWorld: { width: hideoutBp.world.width, height: hideoutBp.world.height },
       hideoutOk: hideoutBp.world.width === 1056 && hideoutBp.world.height === 1076,
       decalDrawCalls: decalStats.drawCalls,
@@ -1725,7 +1997,7 @@
     if (!bp || !p) return { ok: false, reason: "no_state" };
     const geom = window.TF.geom;
     const solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
-    const blockWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter" || w.kind === "interior" || w.kind === "vault");
+    const blockWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter" || w.kind === "interior" || w.kind === "vault" || w.kind === "prop_collider" || w.kind === "counter" || w.kind === "pillar" || w.kind === "hedge" || w.kind === "vehicle" || w.kind === "water");
     const blockProps = (bp.props || []).filter((pr) => pr.kind === "display_unit" || pr.kind === "desk" || pr.kind === "filler_furniture" || pr.kind === "counter" || pr.kind === "shelf" || pr.kind === "pillar");
     const playerPad = 11;
 
@@ -1968,6 +2240,99 @@
           target = { x: cx, y: rm.y + 18, lookX: cx, lookY: rm.y + rm.h * 0.72 };
         }
       }
+    } else if (key === "lbuilding") {
+      const lot = (bp.lots || []).find((l) => l.isIndoor && (l.tileCount === 3 || (Array.isArray(l.cells) && l.cells.length === 3)) && l.buildingParts && l.buildingParts.length >= 2);
+      if (lot) {
+        const partH = lot.buildingParts[0];
+        const partV = lot.buildingParts[1];
+        const mc = lot.missingCorner || "BR";
+        const icX = (mc === "BR" || mc === "TR") ? (partV.x + partV.w) : partV.x;
+        const icY = (mc === "BR" || mc === "BL") ? (partH.y + partH.h) : partH.y;
+        const dx = (mc === "BR" || mc === "TR") ? 1 : -1;
+        const dy = (mc === "BR" || mc === "BL") ? 1 : -1;
+        const norm = Math.SQRT1_2;
+        const nx = dx * norm;
+        const ny = dy * norm;
+        const tx = -ny;
+        const ty = nx;
+        const lookX = icX - dx * 28;
+        const lookY = icY - dy * 28;
+        const poles = (bp.props || []).filter((pr) => pr.kind === "streetlight");
+        const isPoleNearRay = (sx, sy) => {
+          const rdx = lookX - sx;
+          const rdy = lookY - sy;
+          const rLen2 = Math.max(1, rdx * rdx + rdy * rdy);
+          for (let pi = 0; pi < poles.length; pi++) {
+            const pl = poles[pi];
+            const t = Math.max(0, Math.min(1, ((pl.x - sx) * rdx + (pl.y - sy) * rdy) / rLen2));
+            const px = sx + rdx * t;
+            const py = sy + rdy * t;
+            if (Math.hypot(pl.x - px, pl.y - py) < 34) return true;
+          }
+          return false;
+        };
+        const dists = [340, 380, 300, 420, 260, 220];
+        const lats = [75, -75, 110, -110, 48, -48, 0];
+        let fallbackTarget = null;
+        outerL: for (const d of dists) {
+          for (const lat of lats) {
+            const sx = icX + nx * d + tx * lat;
+            const sy = icY + ny * d + ty * lat;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, icX + dx * 6, icY + dy * 6)) {
+              const cand = { x: sx, y: sy, lookX, lookY, pitch: 0.04 };
+              if (!isPoleNearRay(sx, sy)) {
+                target = cand;
+                break outerL;
+              }
+              if (!fallbackTarget) fallbackTarget = cand;
+            }
+          }
+        }
+        if (!target) {
+          target = fallbackTarget || {
+            x: Math.max(40, Math.min(bp.world.width - 40, icX + nx * 340 + tx * 75)),
+            y: Math.max(40, Math.min(bp.world.height - 40, icY + ny * 340 + ty * 75)),
+            lookX,
+            lookY,
+            pitch: 0.04
+          };
+        }
+      }
+    } else if (key === "irregular") {
+      const lot = (bp.lots || []).find((l) => Boolean(l.footprintShape) && l.extraRect);
+      if (lot) {
+        const pa = lot.buildingRect;
+        const pb = lot.extraRect;
+        const rightGap = (pa.x + pa.w) - (pb.x + pb.w);
+        const leftGap = pb.x - pa.x;
+        const lookX = leftGap > rightGap ? pb.x - 10 : pb.x + pb.w + 10;
+        const lookY = pb.y + pb.h * 0.45;
+        const sx = leftGap > rightGap ? pb.x - 150 : pb.x + pb.w + 150;
+        const sy = pb.y + pb.h + 150;
+        target = {
+          x: Math.max(40, Math.min(bp.world.width - 40, sx)),
+          y: Math.max(40, Math.min(bp.world.height - 40, sy)),
+          lookX,
+          lookY,
+          pitch: 0.08
+        };
+      }
+    } else if (key === "counterwing") {
+      const wingSock = (bp.lootSockets || []).find((s) => s.onCounterWing === true);
+      const item = wingSock && (runState.loot || []).find((it) => !it.taken && it.id === wingSock.id);
+      if (item) {
+        const room = (bp.rooms || []).find((r) => item.x >= r.x && item.x <= r.x + r.w && item.y >= r.y && item.y <= r.y + r.h);
+        const prefAngle = room
+          ? Math.atan2((room.y + room.h / 2) - item.y, (room.x + room.w / 2) - item.x)
+          : Math.PI / 2;
+        const base = makeLootTarget(item, prefAngle);
+        if (base) {
+          target = {
+            ...base,
+            pitch: base.pitch != null ? Math.min(base.pitch, -0.22) : -0.25
+          };
+        }
+      }
     } else if (key === "street") {
       const sc = (bp.props || []).find((p0) => p0.kind === "street_clutter");
       if (sc) {
@@ -2010,6 +2375,7 @@
     p.vy = 0;
     if (typeof syncFpsAnglesFromPlayer === "function") syncFpsAnglesFromPlayer();
     fpsPitch = target.pitch != null ? target.pitch : 0;
+    if (renderer.resetCamera) renderer.resetCamera();
     if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
     sim.stepSimulation(runState, { fpsMode: true, hasAim: true, aimAngle: fpsYaw }, 0);
     renderer.render(runState, false);

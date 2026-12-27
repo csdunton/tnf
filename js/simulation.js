@@ -293,7 +293,7 @@
     const cand = queryRayCells(wg, ox, oy, dx, dy, maxDist);
     for (let k = 0; k < cand.length; k++) {
       const w = walls[cand[k]];
-      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue; // counters, windows, water & fences don't block sight
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence" || w.kind === "prop_collider" || w.blocksVision === false) continue; // counters, windows, water, fences & low props don't block sight
       const t = rayRectIntersect(ox, oy, dx, dy, best, w);
       if (t !== null && t < best) best = t;
     }
@@ -332,7 +332,7 @@
     const cand = queryRayCells(wg, ax, ay, dx, dy, d);
     for (let k = 0; k < cand.length; k++) {
       const w = walls[cand[k]];
-      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence") continue;
+      if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence" || w.kind === "prop_collider" || w.blocksVision === false) continue;
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
@@ -1236,15 +1236,17 @@
       }
     }
 
-    // Mark all solid walls expanded by cop clearance radius
+    // Mark all solid walls expanded by cop clearance radius (respecting per-wall navBlock & navInflate)
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      const c0 = clamp(Math.floor((w.x - inflate) / cell), 0, cols - 1);
-      const c1 = clamp(Math.floor((w.x + w.w + inflate) / cell), 0, cols - 1);
-      const r0 = clamp(Math.floor((w.y - inflate) / cell), 0, rows - 1);
-      const r1 = clamp(Math.floor((w.y + w.h + inflate) / cell), 0, rows - 1);
+      if (w.navBlock === false) continue;
+      const wallInflate = w.navInflate != null ? w.navInflate : inflate;
+      const c0 = clamp(Math.floor((w.x - wallInflate) / cell), 0, cols - 1);
+      const c1 = clamp(Math.floor((w.x + w.w + wallInflate) / cell), 0, cols - 1);
+      const r0 = clamp(Math.floor((w.y - wallInflate) / cell), 0, rows - 1);
+      const r1 = clamp(Math.floor((w.y + w.h + wallInflate) / cell), 0, rows - 1);
       if (w.shape === "diagonal") {
-        const maxD = (w.thickness || 20) * 0.5 + inflate;
+        const maxD = (w.thickness || 20) * 0.5 + wallInflate;
         for (let r = r0; r <= r1; r++) {
           const wy = (r + 0.5) * cell;
           for (let c = c0; c <= c1; c++) {
@@ -1258,10 +1260,10 @@
       }
       for (let r = r0; r <= r1; r++) {
         const wy = (r + 0.5) * cell;
-        if (wy < w.y - inflate || wy > w.y + w.h + inflate) continue;
+        if (wy < w.y - wallInflate || wy > w.y + w.h + wallInflate) continue;
         for (let c = c0; c <= c1; c++) {
           const wx = (c + 0.5) * cell;
-          if (wx < w.x - inflate || wx > w.x + w.w + inflate) continue;
+          if (wx < w.x - wallInflate || wx > w.x + w.w + wallInflate) continue;
           solid[r * cols + c] = 1;
         }
       }
@@ -1756,7 +1758,10 @@
     }
     if (!targetLot) {
       for (const lot of bp.lots || []) {
-        if (lot.doors && lot.doors.length && pointInRect(targetX, targetY, lot.rect)) {
+        const sRects = Array.isArray(lot.sidewalkRects) && lot.sidewalkRects.length
+          ? lot.sidewalkRects
+          : (lot.rect ? [lot.rect] : []);
+        if (lot.doors && lot.doors.length && sRects.some((r) => pointInRect(targetX, targetY, r))) {
           targetLot = lot;
           break;
         }
@@ -2412,11 +2417,11 @@
     const dy = Math.sin(p.angle);
     let endDist = TUNING.gunRange;
 
-    // Stop bullet at first solid wall (counters, water, and broken windows don't block shots)
+    // Stop bullet at first solid wall (counters, water, movement-only props, and broken windows don't block shots)
     let hitWindow = null;
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water" || (w.kind === "window" && w.broken)) continue;
+      if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
       if (bp.isHideout && w.kind === "yard_fence") continue;
       const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
       if (t !== null && t < endDist) {
@@ -3479,7 +3484,7 @@
     let hitWindow = null;
     for (let i = 0; i < bp.walls.length; i++) {
       const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water" || (w.kind === "window" && w.broken)) continue;
+      if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
       const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
       if (t !== null && t < endDist) {
         endDist = t;

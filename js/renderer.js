@@ -2861,6 +2861,64 @@
     const batchScale = new THREE.Vector3();
     const batchEuler = new THREE.Euler();
 
+    // --- Shared Ground Elevation Helper (0 on road plane / Hideout, curbH on raised sidewalks & lots) ---
+    const RAISED_ZONE_KINDS = new Set([
+      "sidewalk", "perimeter_sidewalk", "walkway", "alley", "parking_pad",
+      "service_yard", "park", "pond", "water", "wood_bridge", "dead_grass",
+      "blank_concrete", "extract", "fence", "floor", "extra_room", "vault"
+    ]);
+    function pointInPoly2D(px, py, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i][0], yi = poly[i][1];
+        const xj = poly[j][0], yj = poly[j][1];
+        const intersect = ((yi > py) !== (yj > py)) &&
+          (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+    function getCurbHeight(bp) {
+      if (!bp || bp.isHideout) return 0;
+      return (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 0;
+    }
+    function getGroundHeightAt(bp, x, y) {
+      const curbH = getCurbHeight(bp);
+      if (curbH <= 0) return 0;
+      let raised = bp._raisedZones;
+      if (!raised) {
+        raised = [];
+        const zones = bp.zones || [];
+        for (let i = 0; i < zones.length; i++) {
+          const z = zones[i];
+          if (z && RAISED_ZONE_KINDS.has(z.kind)) raised.push(z);
+        }
+        bp._raisedZones = raised;
+      }
+      for (let i = 0; i < raised.length; i++) {
+        const z = raised[i];
+        if (Array.isArray(z.polygon) && z.polygon.length >= 3) {
+          if (pointInPoly2D(x, y, z.polygon)) return curbH;
+        } else if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) {
+          return curbH;
+        }
+      }
+      return 0;
+    }
+    window.TF.getGroundHeightAt = getGroundHeightAt;
+
+    let activeBuildY = 0;
+    let curbLevelGroup = worldGroup;
+    let curbEntityGroup = null;
+    function getCurbEntityGroup(curbH) {
+      if (!curbEntityGroup) {
+        curbEntityGroup = new THREE.Group();
+        entityGroup.add(curbEntityGroup);
+      }
+      curbEntityGroup.position.y = curbH;
+      return curbEntityGroup;
+    }
+
     function queueStaticMatrix(geoKey, mat, matrix, renderOrder = 0) {
       const key = `${geoKey}_${mat.uuid}_${renderOrder}`;
       let b = staticBatches.get(key);
@@ -2868,7 +2926,9 @@
         b = { geo: batchGeos[geoKey], mat, renderOrder, matrices: [] };
         staticBatches.set(key, b);
       }
-      b.matrices.push(matrix.clone());
+      const mc = matrix.clone();
+      if (activeBuildY !== 0) mc.elements[13] += activeBuildY;
+      b.matrices.push(mc);
     }
 
     function bakeGroupToStaticBatches(group) {
@@ -2886,6 +2946,7 @@
       for (const child of fallback) {
         const clone = new THREE.Mesh(child.geometry, child.material);
         clone.applyMatrix4(child.matrixWorld);
+        if (activeBuildY !== 0) clone.position.y += activeBuildY;
         if (child.renderOrder) clone.renderOrder = child.renderOrder;
         worldGroup.add(clone);
       }
@@ -2899,7 +2960,7 @@
         staticBatches.set(key, b);
       }
       const m = new THREE.Matrix4();
-      batchPos.set(px, py, pz);
+      batchPos.set(px, py + activeBuildY, pz);
       batchEuler.set(rx, ry, rz);
       batchQuat.setFromEuler(batchEuler);
       batchScale.set(sx, sy, sz);
@@ -2949,7 +3010,8 @@
     function queueWorldBox(x, y0, z, w, h, d, mats, tileU = 64, tileV = 64, renderOrder = 0) {
       if (w <= 0 || h <= 0 || d <= 0) return;
       const x1 = x + w;
-      const y1 = y0 + h;
+      const y0A = y0 + activeBuildY;
+      const y1 = y0A + h;
       const z1 = z + d;
       const isMap = mats && typeof mats === "object" && !mats.isMaterial;
       const mDef = isMap ? mats.default : mats;
@@ -2963,17 +3025,17 @@
       const tv = tileV || 64;
 
       // +Z (South)
-      if (mPz) pushWorldQuad(mPz, [x, y0, z1], [x1, y0, z1], [x1, y1, z1], [x, y1, z1], 0, 0, 1, x / tu, y0 / tv, x1 / tu, y0 / tv, x1 / tu, y1 / tv, x / tu, y1 / tv, renderOrder);
+      if (mPz) pushWorldQuad(mPz, [x, y0A, z1], [x1, y0A, z1], [x1, y1, z1], [x, y1, z1], 0, 0, 1, x / tu, y0 / tv, x1 / tu, y0 / tv, x1 / tu, y1 / tv, x / tu, y1 / tv, renderOrder);
       // -Z (North)
-      if (mNz) pushWorldQuad(mNz, [x1, y0, z], [x, y0, z], [x, y1, z], [x1, y1, z], 0, 0, -1, x1 / tu, y0 / tv, x / tu, y0 / tv, x / tu, y1 / tv, x1 / tu, y1 / tv, renderOrder);
+      if (mNz) pushWorldQuad(mNz, [x1, y0A, z], [x, y0A, z], [x, y1, z], [x1, y1, z], 0, 0, -1, x1 / tu, y0 / tv, x / tu, y0 / tv, x / tu, y1 / tv, x1 / tu, y1 / tv, renderOrder);
       // +X (East)
-      if (mPx) pushWorldQuad(mPx, [x1, y0, z1], [x1, y0, z], [x1, y1, z], [x1, y1, z1], 1, 0, 0, z1 / tu, y0 / tv, z / tu, y0 / tv, z / tu, y1 / tv, z1 / tu, y1 / tv, renderOrder);
+      if (mPx) pushWorldQuad(mPx, [x1, y0A, z1], [x1, y0A, z], [x1, y1, z], [x1, y1, z1], 1, 0, 0, z1 / tu, y0 / tv, z / tu, y0 / tv, z / tu, y1 / tv, z1 / tu, y1 / tv, renderOrder);
       // -X (West)
-      if (mNx) pushWorldQuad(mNx, [x, y0, z], [x, y0, z1], [x, y1, z1], [x, y1, z], -1, 0, 0, z / tu, y0 / tv, z1 / tu, y0 / tv, z1 / tu, y1 / tv, z / tu, y1 / tv, renderOrder);
+      if (mNx) pushWorldQuad(mNx, [x, y0A, z], [x, y0A, z1], [x, y1, z1], [x, y1, z], -1, 0, 0, z / tu, y0 / tv, z1 / tu, y0 / tv, z1 / tu, y1 / tv, z / tu, y1 / tv, renderOrder);
       // +Y (Top)
       if (mPy) pushWorldQuad(mPy, [x, y1, z1], [x1, y1, z1], [x1, y1, z], [x, y1, z], 0, 1, 0, x / tu, z1 / tv, x1 / tu, z1 / tv, x1 / tu, z / tv, x / tu, z / tv, renderOrder);
       // -Y (Bottom — skip when resting on ground to save triangles)
-      if (mNy && y0 > 0.1) pushWorldQuad(mNy, [x, y0, z], [x1, y0, z], [x1, y0, z1], [x, y0, z1], 0, -1, 0, x / tu, z / tv, x1 / tu, z / tv, x1 / tu, z1 / tv, x / tu, z1 / tv, renderOrder);
+      if (mNy && y0 > 0.1) pushWorldQuad(mNy, [x, y0A, z], [x1, y0A, z], [x1, y0A, z1], [x, y0A, z1], 0, -1, 0, x / tu, z / tv, x1 / tu, z / tv, x1 / tu, z1 / tv, x / tu, z1 / tv, renderOrder);
     }
 
     function queueWorldFloor(x, z, w, d, yElev, mat, tileSize = 64, renderOrder = 0) {
@@ -2981,9 +3043,10 @@
       const x1 = x + w;
       const z1 = z + d;
       const ts = tileSize || 64;
+      const yA = yElev + activeBuildY;
       pushWorldQuad(
         mat,
-        [x, yElev, z1], [x1, yElev, z1], [x1, yElev, z], [x, yElev, z],
+        [x, yA, z1], [x1, yA, z1], [x1, yA, z], [x, yA, z],
         0, 1, 0,
         x / ts, z1 / ts, x1 / ts, z1 / ts, x1 / ts, z / ts, x / ts, z / ts,
         renderOrder
@@ -2995,9 +3058,10 @@
       const x1 = x + w;
       const z1 = z + d;
       const ts = tileSize || 56;
+      const yA = yElev + activeBuildY;
       pushWorldQuad(
         mat,
-        [x, yElev, z], [x1, yElev, z], [x1, yElev, z1], [x, yElev, z1],
+        [x, yA, z], [x1, yA, z], [x1, yA, z1], [x, yA, z1],
         0, -1, 0,
         x / ts, z / ts, x1 / ts, z / ts, x1 / ts, z1 / ts, x / ts, z1 / ts,
         renderOrder
@@ -3007,6 +3071,7 @@
     function queueWorldPolyFloor(pts, yElev, mat, tileSize = 64, renderOrder = 0) {
       if (!Array.isArray(pts) || pts.length < 3) return;
       const ts = tileSize || 64;
+      const yA = yElev + activeBuildY;
       const key = `${mat.uuid}_${renderOrder}`;
       let b = worldBatches.get(key);
       if (!b) {
@@ -3025,7 +3090,7 @@
         for (let k = 0; k < 3; k++) {
           const px = tri[k][0];
           const pz = tri[k][1];
-          b.pos.push(px, yElev, pz);
+          b.pos.push(px, yA, pz);
           b.norm.push(0, 1, 0);
           b.uv.push(px / ts, pz / ts);
         }
@@ -3044,7 +3109,8 @@
       const nx = tz;
       const nz = -tx;
       const ht = thick * 0.5;
-      const y1 = y0 + h;
+      const y0A = y0 + activeBuildY;
+      const y1 = y0A + h;
       const tu = tileU || 96;
       const tv = tileV || 96;
 
@@ -3054,13 +3120,13 @@
       const bBx = x2 + nx * ht, bBz = z2 + nz * ht;
 
       // -n side
-      pushWorldQuad(mat, [aFx, y0, aFz], [bFx, y0, bFz], [bFx, y1, bFz], [aFx, y1, aFz], -nx, 0, -nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      pushWorldQuad(mat, [aFx, y0A, aFz], [bFx, y0A, bFz], [bFx, y1, bFz], [aFx, y1, aFz], -nx, 0, -nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
       // +n side
-      pushWorldQuad(mat, [bBx, y0, bBz], [aBx, y0, aBz], [aBx, y1, aBz], [bBx, y1, bBz], nx, 0, nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      pushWorldQuad(mat, [bBx, y0A, bBz], [aBx, y0A, aBz], [aBx, y1, aBz], [bBx, y1, bBz], nx, 0, nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
       // -t cap
-      pushWorldQuad(mat, [aBx, y0, aBz], [aFx, y0, aFz], [aFx, y1, aFz], [aBx, y1, aBz], -tx, 0, -tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      pushWorldQuad(mat, [aBx, y0A, aBz], [aFx, y0A, aFz], [aFx, y1, aFz], [aBx, y1, aBz], -tx, 0, -tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
       // +t cap
-      pushWorldQuad(mat, [bFx, y0, bFz], [bBx, y0, bBz], [bBx, y1, bBz], [bFx, y1, bFz], tx, 0, tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      pushWorldQuad(mat, [bFx, y0A, bFz], [bBx, y0A, bBz], [bBx, y1, bBz], [bFx, y1, bFz], tx, 0, tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
       // +Y top
       pushWorldQuad(mat, [aFx, y1, aFz], [bFx, y1, bFz], [bBx, y1, bBz], [aBx, y1, aBz], 0, 1, 0, 0, 0, len / tu, 0, len / tu, thick / tv, 0, thick / tv, renderOrder);
     }
@@ -3093,8 +3159,9 @@
       _decVec[2].set(hw, hh, 0).applyQuaternion(_decQuat);
       _decVec[3].set(-hw, hh, 0).applyQuaternion(_decQuat);
       const base = b.pos.length / 3;
+      const pyA = py + activeBuildY;
       for (let i = 0; i < 4; i++) {
-        b.pos.push(px + _decVec[i].x, py + _decVec[i].y, pz + _decVec[i].z);
+        b.pos.push(px + _decVec[i].x, pyA + _decVec[i].y, pz + _decVec[i].z);
         b.norm.push(_decNorm.x, _decNorm.y, _decNorm.z);
         b.col.push(_decColor.r, _decColor.g, _decColor.b);
       }
@@ -3148,13 +3215,14 @@
       if (w <= 0 || d <= 0) return;
       const hw = w * 0.5;
       const hd = d * 0.5;
+      const yA = yElev + activeBuildY;
       const b = contactShadowBatch;
       const base = b.pos.length / 3;
       b.pos.push(
-        cx - hw, yElev, cz + hd,
-        cx + hw, yElev, cz + hd,
-        cx + hw, yElev, cz - hd,
-        cx - hw, yElev, cz - hd
+        cx - hw, yA, cz + hd,
+        cx + hw, yA, cz + hd,
+        cx + hw, yA, cz - hd,
+        cx - hw, yA, cz - hd
       );
       b.norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
       b.uv.push(0, 0, 1, 0, 1, 1, 0, 1);
@@ -3209,6 +3277,8 @@
       fountainAnims = [];
       glassCaseSpecs = [];
       minimapCache = { bp: null, canvas: null, scale: 1 };
+      activeBuildY = 0;
+      curbLevelGroup = worldGroup;
     }
 
     function addBox(parent, x, y0, z, w, h, d, mat) {
@@ -3278,7 +3348,7 @@
       if (lot.type === "hideout_tent") return 58;
       if (lot.type === "hideout_rv") return lot.variant === "luxury_rv" ? 84 : 74;
       if (lot.type === "hideout_shed") return 84;
-      if (lot.type === "bank" || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) return 112;
+      if (lot.type === "bank" || (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) return 112;
       return 92;
     }
 
@@ -3343,17 +3413,27 @@
       if (!lot || !lot.isIndoor) return extMat;
       const rects = getLotBuildingRects(lot);
       if (!rects.length && !forcedExtSide) return intMat;
+      const ptInOther = (px, py, selfR) => {
+        for (let i = 0; i < rects.length; i++) {
+          const o = rects[i];
+          if (o === selfR) continue;
+          if (px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h) return true;
+        }
+        return false;
+      };
       let isN = forcedExtSide === "N";
       let isS = forcedExtSide === "S";
       let isW = forcedExtSide === "W";
       let isE = forcedExtSide === "E";
+      const midX = x + w * 0.5;
+      const midZ = y + h * 0.5;
       for (const rr of rects) {
         const overlapX = x + w > rr.x - 2 && x < rr.x + rr.w + 2;
         const overlapZ = y + h > rr.y - 2 && y < rr.y + rr.h + 2;
-        if (overlapX && Math.abs(y - rr.y) < 1.5) isN = true;
-        if (overlapX && Math.abs(y + h - (rr.y + rr.h)) < 1.5) isS = true;
-        if (overlapZ && Math.abs(x - rr.x) < 1.5) isW = true;
-        if (overlapZ && Math.abs(x + w - (rr.x + rr.w)) < 1.5) isE = true;
+        if (overlapX && Math.abs(y - rr.y) < 1.5 && !ptInOther(midX, rr.y - 4, rr)) isN = true;
+        if (overlapX && Math.abs(y + h - (rr.y + rr.h)) < 1.5 && !ptInOther(midX, rr.y + rr.h + 4, rr)) isS = true;
+        if (overlapZ && Math.abs(x - rr.x) < 1.5 && !ptInOther(rr.x - 4, midZ, rr)) isW = true;
+        if (overlapZ && Math.abs(x + w - (rr.x + rr.w)) < 1.5 && !ptInOther(rr.x + rr.w + 4, midZ, rr)) isE = true;
       }
       if (!isN && !isS && !isW && !isE) return intMat;
       return {
@@ -3369,15 +3449,25 @@
 
     function getExteriorDecalSide(lot, w) {
       const rects = getLotBuildingRects(lot);
+      const ptInOther = (px, py, selfR) => {
+        for (let i = 0; i < rects.length; i++) {
+          const o = rects[i];
+          if (o === selfR) continue;
+          if (px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h) return true;
+        }
+        return false;
+      };
+      const midX = w.x + w.w * 0.5;
+      const midZ = w.y + w.h * 0.5;
       for (const rr of rects) {
         if (w.w >= w.h) {
           const overlapX = w.x + w.w > rr.x - 1 && w.x < rr.x + rr.w + 1;
-          if (overlapX && Math.abs(w.y - rr.y) < 1.5) return "N";
-          if (overlapX && Math.abs(w.y + w.h - (rr.y + rr.h)) < 1.5) return "S";
+          if (overlapX && Math.abs(w.y - rr.y) < 1.5 && !ptInOther(midX, rr.y - 4, rr)) return "N";
+          if (overlapX && Math.abs(w.y + w.h - (rr.y + rr.h)) < 1.5 && !ptInOther(midX, rr.y + rr.h + 4, rr)) return "S";
         } else {
           const overlapZ = w.y + w.h > rr.y - 1 && w.y < rr.y + rr.h + 1;
-          if (overlapZ && Math.abs(w.x - rr.x) < 1.5) return "W";
-          if (overlapZ && Math.abs(w.x + w.w - (rr.x + rr.w)) < 1.5) return "E";
+          if (overlapZ && Math.abs(w.x - rr.x) < 1.5 && !ptInOther(rr.x - 4, midZ, rr)) return "W";
+          if (overlapZ && Math.abs(w.x + w.w - (rr.x + rr.w)) < 1.5 && !ptInOther(rr.x + rr.w + 4, midZ, rr)) return "E";
         }
       }
       return null;
@@ -3400,9 +3490,15 @@
         }
       }
       for (let i = 0; i < lots.length; i++) {
-        const r = lots[i].rect;
-        if (r && x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) {
-          return lots[i];
+        const l = lots[i];
+        const sRects = Array.isArray(l.sidewalkRects) && l.sidewalkRects.length
+          ? l.sidewalkRects
+          : (l.rect ? [l.rect] : []);
+        for (let j = 0; j < sRects.length; j++) {
+          const r = sRects[j];
+          if (r && x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4) {
+            return l;
+          }
         }
       }
       return null;
@@ -3412,6 +3508,12 @@
     function buildWorldScene(bp, opts = {}) {
       clearBlueprintScene();
       cachedBlueprint = bp;
+      const curbH = getCurbHeight(bp);
+      activeBuildY = 0;
+      curbLevelGroup = new THREE.Group();
+      curbLevelGroup.position.y = curbH;
+      worldGroup.add(curbLevelGroup);
+      const curbEdgeMat = getSimpleMat("curbEdge", 0x4b5563, { roughness: 0.92 });
       let _buildingDecalCount = 0;
       let _perimeterDecalCount = 0;
       let _largeDecalCount = 0;
@@ -4067,6 +4169,8 @@
         metal_shed: { key: "metal_shed", tile: 52 }
       };
 
+      // Pass A: Road plane & 3D raised curb slabs (activeBuildY = 0)
+      activeBuildY = 0;
       for (const z of bp.zones || []) {
         if (z.kind === "road") {
           if (isFreeformCity) {
@@ -4077,14 +4181,51 @@
         } else if (z.kind === "dead_grass" || z.kind === "blank_concrete") {
           const cornerMat = z.kind === "dead_grass" ? deadGrassMat : blankConcreteMat;
           if (Array.isArray(z.polygon) && z.polygon.length >= 3) {
-            queueWorldPolyFloor(z.polygon, 0.21, cornerMat, 96);
+            queueWorldPolyFloor(z.polygon, curbH + 0.21, cornerMat, 96);
+            if (curbH > 0) {
+              const polyH = curbH + 0.21;
+              for (let pi = 0; pi < z.polygon.length; pi++) {
+                const p0 = z.polygon[pi];
+                const p1 = z.polygon[(pi + 1) % z.polygon.length];
+                const dx = p1[0] - p0[0], dz = p1[1] - p0[1];
+                const len = Math.hypot(dx, dz);
+                if (len < 0.5) continue;
+                const nx = dz / len, nz = -dx / len;
+                pushWorldQuad(curbEdgeMat, [p0[0], 0, p0[1]], [p1[0], 0, p1[1]], [p1[0], polyH, p1[1]], [p0[0], polyH, p0[1]], nx, 0, nz, 0, 0, len / 64, 0, len / 64, polyH / 16, 0, polyH / 16, 0);
+                pushWorldQuad(curbEdgeMat, [p1[0], 0, p1[1]], [p0[0], 0, p0[1]], [p0[0], polyH, p0[1]], [p1[0], polyH, p1[1]], -nx, 0, -nz, 0, 0, len / 64, 0, len / 64, polyH / 16, 0, polyH / 16, 0);
+              }
+            }
+          } else if (curbH > 0) {
+            queueWorldBox(z.x, 0, z.y, z.w, curbH + 0.21, z.h, { default: curbEdgeMat, py: cornerMat, ny: null }, 96, 16);
           } else {
             queueWorldFloor(z.x, z.y, z.w, z.h, 0.21, cornerMat, 96);
           }
         } else if (z.kind === "sidewalk") {
-          queueWorldFloor(z.x, z.y, z.w, z.h, 0.22, sidewalkMat, 96);
+          if (curbH > 0) {
+            queueWorldBox(z.x, 0, z.y, z.w, curbH + 0.22, z.h, { default: curbEdgeMat, py: sidewalkMat, ny: null }, 96, 96);
+          } else {
+            queueWorldFloor(z.x, z.y, z.w, z.h, 0.22, sidewalkMat, 96);
+          }
         } else if (z.kind === "perimeter_sidewalk") {
-          queueWorldFloor(z.x, z.y, z.w, z.h, 0.0, perimWalkMat, 128);
+          if (curbH > 0) {
+            queueWorldBox(z.x, 0, z.y, z.w, curbH, z.h, { default: curbEdgeMat, py: perimWalkMat, ny: null }, 128, 128);
+          } else {
+            queueWorldFloor(z.x, z.y, z.w, z.h, 0.0, perimWalkMat, 128);
+          }
+        } else if (z.kind === "walkway") {
+          if (curbH > 0) {
+            queueWorldBox(z.x, 0, z.y, z.w, curbH + 0.23, z.h, { default: curbEdgeMat, py: walkwayMat, ny: null }, 64, 64);
+          } else {
+            queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, walkwayMat, 64);
+          }
+        }
+      }
+
+      // Pass B: Lot-level & building-level zones elevated onto curb plane
+      activeBuildY = curbH;
+      for (const z of bp.zones || []) {
+        if (z.kind === "road" || z.kind === "dead_grass" || z.kind === "blank_concrete" || z.kind === "sidewalk" || z.kind === "perimeter_sidewalk" || z.kind === "walkway") {
+          continue;
         } else if (z.kind === "park") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.25, parkMat, WORLD_POLISH.parkGrassTileSize);
         } else if (z.kind === "alley") {
@@ -4111,8 +4252,6 @@
           }
         } else if (z.kind === "service_yard") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, serviceYardMat, 96);
-        } else if (z.kind === "walkway") {
-          queueWorldFloor(z.x, z.y, z.w, z.h, 0.23, walkwayMat, 64);
         } else if (z.kind === "pond" || z.kind === "water") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.32, waterMat, 96);
           // Clustered low-poly weathered rock border around non-bridge edges
@@ -4254,7 +4393,8 @@
         }
       }
 
-      // Road lane dashes & intersection crosswalks (scuffed weathered paint)
+      // Road lane dashes & intersection crosswalks (scuffed weathered paint on road plane)
+      activeBuildY = 0;
       const dashMat = getBasicMat("laneDash", 0xd8a840, { transparent: true, opacity: 0.70 });
       dashMat.map = dashScuffTex;
       dashMat.needsUpdate = true;
@@ -4443,7 +4583,8 @@
         }
       }
 
-      // Building roofs, ceiling lights & storefront signs
+      // Building roofs, ceiling lights & storefront signs (elevated on curb plane)
+      activeBuildY = curbH;
       const roofMat = getSimpleMat("roof", 0x1a202c, { roughness: 0.92, metalness: 0.1 });
       const ceilingMat = getSimpleMat("ceiling_acoustic_mat", 0xffffff, { map: ceilingTileTex, roughness: 0.92 });
       const lightHousingMat = getSimpleMat("ceilLightHousing", 0x1b2330, { roughness: 0.45, metalness: 0.55 });
@@ -4585,13 +4726,68 @@
             ridge.position.set(br.x + br.w / 2, wallH + 18, br.y + br.h / 2);
             ridge.rotation.y = Math.PI / 4;
             ridge.scale.set(br.w * 0.75, 36, br.h * 0.75);
-            worldGroup.add(ridge);
+            curbLevelGroup.add(ridge);
           } else {
-            addBox(worldGroup, br.x - 2, wallH, br.y - 2, br.w + 4, 8, br.h + 4, roofMat);
+            // Check neighbor roof edges to avoid overlapping roof slabs, cornices & parapets at interior seams
+            const ptInOtherRoof = (px, py) => {
+              if (buildingRects.length <= 1) return false;
+              for (let ri = 0; ri < buildingRects.length; ri++) {
+                const o = buildingRects[ri];
+                if (o === br) continue;
+                if (px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h) return true;
+              }
+              return false;
+            };
+            const subtractSpan = (a0, a1, side) => {
+              let segs = [[a0, a1]];
+              if (buildingRects.length <= 1) return segs;
+              for (let ri = 0; ri < buildingRects.length; ri++) {
+                const o = buildingRects[ri];
+                if (o === br) continue;
+                let touches = false;
+                let c0 = 0, c1 = 0;
+                if (side === "N" && Math.abs((o.y + o.h) - br.y) < 2) { touches = true; c0 = o.x; c1 = o.x + o.w; }
+                else if (side === "S" && Math.abs(o.y - (br.y + br.h)) < 2) { touches = true; c0 = o.x; c1 = o.x + o.w; }
+                else if (side === "W" && Math.abs((o.x + o.w) - br.x) < 2) { touches = true; c0 = o.y; c1 = o.y + o.h; }
+                else if (side === "E" && Math.abs(o.x - (br.x + br.w)) < 2) { touches = true; c0 = o.y; c1 = o.y + o.h; }
+                if (!touches) continue;
+                const next = [];
+                for (let si = 0; si < segs.length; si++) {
+                  const [s0, s1] = segs[si];
+                  const ix0 = Math.max(s0, c0);
+                  const ix1 = Math.min(s1, c1);
+                  if (ix1 <= ix0) { next.push([s0, s1]); continue; }
+                  if (ix0 > s0) next.push([s0, ix0]);
+                  if (ix1 < s1) next.push([ix1, s1]);
+                }
+                segs = next;
+                if (!segs.length) break;
+              }
+              return segs;
+            };
+            const hasNeighborSide = (side) => {
+              if (buildingRects.length <= 1) return false;
+              for (let ri = 0; ri < buildingRects.length; ri++) {
+                const o = buildingRects[ri];
+                if (o === br) continue;
+                const ox = Math.min(br.x + br.w, o.x + o.w) > Math.max(br.x, o.x) + 1;
+                const oy = Math.min(br.y + br.h, o.y + o.h) > Math.max(br.y, o.y) + 1;
+                if (side === "N" && ox && Math.abs((o.y + o.h) - br.y) < 2) return true;
+                if (side === "S" && ox && Math.abs(o.y - (br.y + br.h)) < 2) return true;
+                if (side === "W" && oy && Math.abs((o.x + o.w) - br.x) < 2) return true;
+                if (side === "E" && oy && Math.abs(o.x - (br.x + br.w)) < 2) return true;
+              }
+              return false;
+            };
+            const ovN = hasNeighborSide("N") ? 0 : 2;
+            const ovS = hasNeighborSide("S") ? 0 : 2;
+            const ovW = hasNeighborSide("W") ? 0 : 2;
+            const ovE = hasNeighborSide("E") ? 0 : 2;
+            addBox(worldGroup, br.x - ovW, wallH, br.y - ovN, br.w + ovW + ovE, 8, br.h + ovN + ovS, roofMat);
             queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat, WORLD_POLISH.ceilingTileSize);
             // Interior ceiling fluorescent fixtures wrapped in slim dark metallic housings + warm room light
-            const cols = br.w > 400 ? 2 : 1;
-            const rows = br.h > 400 ? 2 : 1;
+            const cols = Math.max(1, Math.min(4, Math.round(br.w / 240)));
+            const rows = Math.max(1, Math.min(4, Math.round(br.h / 240)));
             const roomTint =
               lot.type === "electronics" || lot.type === "atm_plaza"
                 ? 0xbfe7ff
@@ -4618,31 +4814,32 @@
                   y: wallH - 12,
                   z: lz,
                   color: roomTint,
-                  intensity: 1.65,
-                  distance: 340,
+                  intensity: 1.85,
+                  distance: 360,
                   kind: "room"
                 });
               }
             }
-            // Roof cornice overhang beneath parapet (W/E trimmed to prevent corner overlap)
-            addBox(worldGroup, br.x - 4, wallH - 3.5, br.y - 4, br.w + 8, 2.5, 4.5, corniceMat);
-            addBox(worldGroup, br.x - 4, wallH - 3.5, br.y + br.h - 0.5, br.w + 8, 2.5, 4.5, corniceMat);
-            addBox(worldGroup, br.x - 4, wallH - 3.5, br.y + 0.5, 4.5, 2.5, Math.max(0, br.h - 1), corniceMat);
-            addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.5, br.y + 0.5, 4.5, 2.5, Math.max(0, br.h - 1), corniceMat);
+            // Roof cornice overhang beneath parapet (split cleanly around interior seam edges on multi-part buildings)
+            const cSegsN = subtractSpan(br.x - 4, br.x + br.w + 4, "N");
+            for (const [s0, s1] of cSegsN) addBox(worldGroup, s0, wallH - 3.5, br.y - 4, s1 - s0, 2.5, 4.5, corniceMat);
+            const cSegsS = subtractSpan(br.x - 4, br.x + br.w + 4, "S");
+            for (const [s0, s1] of cSegsS) addBox(worldGroup, s0, wallH - 3.5, br.y + br.h - 0.5, s1 - s0, 2.5, 4.5, corniceMat);
+            const cSegsW = subtractSpan(br.y + 0.5, br.y + br.h - 0.5, "W");
+            for (const [s0, s1] of cSegsW) addBox(worldGroup, br.x - 4, wallH - 3.5, s0, 4.5, 2.5, Math.max(0, s1 - s0), corniceMat);
+            const cSegsE = subtractSpan(br.y + 0.5, br.y + br.h - 0.5, "E");
+            for (const [s0, s1] of cSegsE) addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.5, s0, 4.5, 2.5, Math.max(0, s1 - s0), corniceMat);
 
-            // Helper to draw all 4 parapet sides with clean butt joints (zero overlapping corners)
+            // Helper to draw all 4 parapet sides with clean butt joints and zero interior seam overlap
             const addParapetRing = (y0, h, proud, thick, matN, matS, matW, matE, preferWE = false) => {
-              if (preferWE) {
-                addBox(worldGroup, br.x - proud, y0, br.y - proud, thick, h, br.h + proud * 2, matW);
-                addBox(worldGroup, br.x + br.w + proud - thick, y0, br.y - proud, thick, h, br.h + proud * 2, matE);
-                addBox(worldGroup, br.x - proud + thick, y0, br.y - proud, Math.max(0, br.w + proud * 2 - thick * 2), h, thick, matN);
-                addBox(worldGroup, br.x - proud + thick, y0, br.y + br.h + proud - thick, Math.max(0, br.w + proud * 2 - thick * 2), h, thick, matS);
-              } else {
-                addBox(worldGroup, br.x - proud, y0, br.y - proud, br.w + proud * 2, h, thick, matN);
-                addBox(worldGroup, br.x - proud, y0, br.y + br.h + proud - thick, br.w + proud * 2, h, thick, matS);
-                addBox(worldGroup, br.x - proud, y0, br.y - proud + thick, thick, h, Math.max(0, br.h + proud * 2 - thick * 2), matW);
-                addBox(worldGroup, br.x + br.w + proud - thick, y0, br.y - proud + thick, thick, h, Math.max(0, br.h + proud * 2 - thick * 2), matE);
-              }
+              const pN = subtractSpan(preferWE ? br.x - proud + thick : br.x - proud, preferWE ? br.x + br.w + proud - thick : br.x + br.w + proud, "N");
+              const pS = subtractSpan(preferWE ? br.x - proud + thick : br.x - proud, preferWE ? br.x + br.w + proud - thick : br.x + br.w + proud, "S");
+              const pW = subtractSpan(preferWE ? br.y - proud : br.y - proud + thick, preferWE ? br.y + br.h + proud : br.y + br.h + proud - thick, "W");
+              const pE = subtractSpan(preferWE ? br.y - proud : br.y - proud + thick, preferWE ? br.y + br.h + proud : br.y + br.h + proud - thick, "E");
+              for (const [s0, s1] of pN) if (s1 > s0) addBox(worldGroup, s0, y0, br.y - proud, s1 - s0, h, thick, matN);
+              for (const [s0, s1] of pS) if (s1 > s0) addBox(worldGroup, s0, y0, br.y + br.h + proud - thick, s1 - s0, h, thick, matS);
+              for (const [s0, s1] of pW) if (s1 > s0) addBox(worldGroup, br.x - proud, y0, s0, thick, h, s1 - s0, matW);
+              for (const [s0, s1] of pE) if (s1 > s0) addBox(worldGroup, br.x + br.w + proud - thick, y0, s0, thick, h, s1 - s0, matE);
             };
 
             if (bandVariant === "A") {
@@ -4881,7 +5078,7 @@
               wash.position.set(wallPlane + 2.28, botY + h * 0.30, centerCoord);
               wash.rotation.y = Math.PI / 2;
             }
-            worldGroup.add(wash);
+            curbLevelGroup.add(wash);
           };
 
           for (const r of buildingRects) {
@@ -4982,8 +5179,8 @@
                   if (rHalo) { rHalo.position.set(d.x + 2.08, rsY, rcz); rHalo.rotation.y = Math.PI / 2; }
                   if (isUplight) addUplightFixtures("E", rcz, d.x, rsW, rsH, rsY - rsH / 2, true);
                 }
-                if (rHalo) worldGroup.add(rHalo);
-                worldGroup.add(rSign);
+                if (rHalo) curbLevelGroup.add(rHalo);
+                curbLevelGroup.add(rSign);
               } else {
                 const usePediment = effArch === "pediment";
                 const dispH = usePediment ? Math.min(26, availH - 2) : signH;
@@ -5109,8 +5306,8 @@
                   if (isUplight) addUplightFixtures("E", cz, d.x, signW, dispH, sy - dispH / 2, false);
                 }
                 sign.scale.set(signW, dispH, 1);
-                if (signHalo) worldGroup.add(signHalo);
-                worldGroup.add(sign);
+                if (signHalo) curbLevelGroup.add(signHalo);
+                curbLevelGroup.add(sign);
 
                 // Companion hero silhouette: projecting double-sided blade/flag sign
                 if (effArch === "blade") {
@@ -5168,8 +5365,8 @@
                     b1.rotation.y = Math.PI;
                     b2.position.set(bMidX, bladeY, bz + 0.65);
                   }
-                  worldGroup.add(b1);
-                  worldGroup.add(b2);
+                  curbLevelGroup.add(b1);
+                  curbLevelGroup.add(b2);
                 }
 
                 // Companion hero silhouette: tall vertical corner marquee
@@ -5232,8 +5429,8 @@
                     vSign.rotation.y = sgn < 0 ? -Math.PI / 2 : Math.PI / 2;
                     if (vHalo) { vHalo.position.set(d.x + sgn * 2.45, vertY, vz); vHalo.rotation.y = sgn < 0 ? -Math.PI / 2 : Math.PI / 2; }
                   }
-                  if (vHalo) worldGroup.add(vHalo);
-                  worldGroup.add(vSign);
+                  if (vHalo) curbLevelGroup.add(vHalo);
+                  curbLevelGroup.add(vSign);
                 }
               }
 
@@ -5679,7 +5876,7 @@
           }
           pane.renderOrder = 2;
           pane.visible = !w.broken;
-          worldGroup.add(pane);
+          curbLevelGroup.add(pane);
           windowPanes.push({ wall: w, mesh: pane });
         } else if (w.kind === "building") {
           const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
@@ -5864,7 +6061,7 @@
             const pMesh = new THREE.Mesh(pGeo, chainLinkMat);
             pMesh.position.set(fcx, 22, fcz);
             pMesh.rotation.y = isHoriz ? 0 : Math.PI / 2;
-            worldGroup.add(pMesh);
+            curbLevelGroup.add(pMesh);
 
             // Slim steel top & bottom rails
             if (isHoriz) {
@@ -6092,6 +6289,7 @@
           return false;
         };
         const manholeLaneOff = Math.round(roadW * 0.22);
+        activeBuildY = 0; // Road decals stay on road plane
         if (isFreeformCity && bp.patrolNodes && bp.patrolEdges) {
           for (const [a, b] of bp.patrolEdges) {
             const na = bp.patrolNodes[a];
@@ -6179,6 +6377,7 @@
       }
 
       // --- Distant City Skyline Silhouette Ring (batched in worldBatches, zero collision) ---
+      activeBuildY = 0;
       if (!bp.isHideout) {
         const skylineFacadeMat = getBasicMat("skylineFacade", 0xffffff);
         skylineFacadeMat.map = skylineWinTex;
@@ -6212,8 +6411,13 @@
         });
       }
 
-      // --- Props ---
+      // --- Props (elevated onto curb plane) ---
+      activeBuildY = curbH;
       buildStaticProps(bp);
+      activeBuildY = 0;
+      if (curbH > 0) {
+        for (let i = 0; i < animatedLights.length; i++) animatedLights[i].y += curbH;
+      }
       flushWorldBatches();
       flushStaticBatches();
       const _decalDrawCalls = flushDecalBatches();
@@ -6344,10 +6548,48 @@
       for (const pr of bp.props || []) {
         if (pr.kind === "desk") {
           const ds = DESK_STYLES[pr.style] || DESK_STYLES.register;
+          pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 6, pr.h + 6, 0.28);
           addBox(worldGroup, pr.x, 0, pr.y, pr.w, 25, pr.h, getSimpleMat(`dBody_${pr.style}`, ds.body));
-          addBox(worldGroup, pr.x - 1, 25, pr.y - 1, pr.w + 2, 3.5, pr.h + 2, getSimpleMat(`dTop_${pr.style}`, ds.top));
+          // For L/U wing segments, omit overhang on joinSide so corners butt flush with zero Z-fighting
+          const jSide = pr.counterRole === "wing" ? pr.joinSide : null;
+          const ovN = jSide === "N" ? 0 : 1;
+          const ovS = jSide === "S" ? 0 : 1;
+          const ovW = jSide === "W" ? 0 : 1;
+          const ovE = jSide === "E" ? 0 : 1;
+          const tN = jSide === "N" ? 0 : 0.5;
+          const tS = jSide === "S" ? 0 : 0.5;
+          const tW = jSide === "W" ? 0 : 0.5;
+          const tE = jSide === "E" ? 0 : 0.5;
+          addBox(worldGroup, pr.x - ovW, 25, pr.y - ovN, pr.w + ovW + ovE, 3.5, pr.h + ovN + ovS, getSimpleMat(`dTop_${pr.style}`, ds.top));
           // Proud trim strip offset 0.5u outside body so it never Z-fights
-          addBox(worldGroup, pr.x - 0.5, 21.5, pr.y - 0.5, pr.w + 1, 2.2, pr.h + 1, getSimpleMat(`dTrim_${pr.style}`, ds.trim));
+          addBox(worldGroup, pr.x - tW, 21.5, pr.y - tN, pr.w + tW + tE, 2.2, pr.h + tN + tS, getSimpleMat(`dTrim_${pr.style}`, ds.trim));
+          if (pr.counterVariant === "bank_teller" && pr.counterRole !== "wing") {
+            const bayCount = Math.max(2, pr.tellerBays || 3);
+            const horiz = pr.w >= pr.h;
+            const spanLen = horiz ? pr.w : pr.h;
+            const postMat = getSimpleMat("tellerPost", 0x94a3b8, { roughness: 0.35, metalness: 0.72 });
+            for (let bi = 0; bi <= bayCount; bi++) {
+              const frac = bi / bayCount;
+              if (horiz) {
+                const px = pr.x + frac * (spanLen - 2.2);
+                addBox(worldGroup, px, 28.5, pr.y + pr.h - 2.6, 2.2, 16, 2.2, postMat);
+              } else {
+                const pz = pr.y + frac * (spanLen - 2.2);
+                addBox(worldGroup, pr.x + pr.w - 2.6, 28.5, pz, 2.2, 16, 2.2, postMat);
+              }
+            }
+            if (horiz) {
+              addBox(worldGroup, pr.x, 44, pr.y + pr.h - 2.9, pr.w, 1.8, 2.8, postMat);
+            } else {
+              addBox(worldGroup, pr.x + pr.w - 2.9, 44, pr.y, 2.8, 1.8, pr.h, postMat);
+            }
+          } else if (pr.counterVariant === "U" && pr.counterRole === "main") {
+            const rimMat = getSimpleMat("uShowcaseRim", 0xcbd5e1, { roughness: 0.3, metalness: 0.75 });
+            addBox(worldGroup, pr.x - 0.6, 28.6, pr.y - 0.6, pr.w + 1.2, 1.1, pr.h + 1.2, rimMat);
+          } else if (pr.counterVariant === "wall_service" && pr.counterRole !== "wing") {
+            const kickMat = getSimpleMat("serviceKick", 0x64748b, { roughness: 0.38, metalness: 0.68 });
+            addBox(worldGroup, pr.x - 0.4, 0, pr.y - 0.4, pr.w + 0.8, 3.0, pr.h + 0.8, kickMat);
+          }
           if (pr.hasRegister) {
             const dcx = pr.x + pr.w / 2;
             const dcy = pr.y + pr.h / 2;
@@ -6469,12 +6711,12 @@
           waterDisc.position.set(pr.x, 15.18, pr.y);
           waterDisc.scale.set(r * 0.90, 0.5, r * 0.90);
           waterDisc.renderOrder = 2;
-          worldGroup.add(waterDisc);
+          curbLevelGroup.add(waterDisc);
           const midWaterDisc = new THREE.Mesh(unitCylGeo, fountainWaterMat);
           midWaterDisc.position.set(pr.x, 28.05, pr.y);
           midWaterDisc.scale.set(r * 0.46, 0.4, r * 0.46);
           midWaterDisc.renderOrder = 2;
-          worldGroup.add(midWaterDisc);
+          curbLevelGroup.add(midWaterDisc);
 
           // 2 pulsing ripple rings
           const ripples = [];
@@ -6483,7 +6725,7 @@
             rm.rotation.x = -Math.PI / 2;
             rm.position.set(pr.x, 15.38, pr.y);
             rm.renderOrder = 3;
-            worldGroup.add(rm);
+            curbLevelGroup.add(rm);
             ripples.push({ mesh: rm, phase: ri * 0.5 });
           }
 
@@ -6496,7 +6738,7 @@
             sm.rotation.y = -ang + Math.PI / 2;
             sm.scale.set(5.5, 13.5, 1);
             sm.renderOrder = 2;
-            worldGroup.add(sm);
+            curbLevelGroup.add(sm);
             streams.push({ mesh: sm, phase: si * 1.57 });
           }
 
@@ -6507,7 +6749,7 @@
             const dm = new THREE.Mesh(lowPolySphereGeo, fountainDropMat);
             dm.scale.set(1.25, 1.45, 1.25);
             dm.renderOrder = 3;
-            worldGroup.add(dm);
+            curbLevelGroup.add(dm);
             const upper = pi < Math.floor(pCount / 2);
             droplets.push({
               mesh: dm,
@@ -6683,7 +6925,7 @@
             const bulbMesh = new THREE.Mesh(unitBoxGeo, bulbMat);
             bulbMesh.position.set(lx, 111, lz);
             bulbMesh.scale.set(9, 4, 9);
-            worldGroup.add(bulbMesh);
+            curbLevelGroup.add(bulbMesh);
 
             const haloMat = trackDisposable(new THREE.SpriteMaterial({
               map: radialGlowTex,
@@ -6696,7 +6938,7 @@
             const haloSprite = new THREE.Sprite(haloMat);
             haloSprite.position.set(lx, 110, lz);
             haloSprite.scale.set(26, 26, 1);
-            worldGroup.add(haloSprite);
+            curbLevelGroup.add(haloSprite);
 
             const baseGlowOpacity = NIGHT_THEME.streetGlowOpacity * 0.45;
             const glowMat = trackDisposable(new THREE.MeshBasicMaterial({
@@ -6712,7 +6954,7 @@
             glowMesh.rotation.x = -Math.PI / 2;
             glowMesh.scale.set(NIGHT_THEME.streetGlowSize, NIGHT_THEME.streetGlowSize, 1);
             glowMesh.renderOrder = 1;
-            worldGroup.add(glowMesh);
+            curbLevelGroup.add(glowMesh);
 
             const baseIntensity = NIGHT_THEME.streetLampDamagedIntensity;
             const lightEntry = { key: `st_${lx}_${lz}`, x: lx, y: 102, z: lz, color: NIGHT_THEME.streetLampColor, intensity: baseIntensity, distance: NIGHT_THEME.streetLampDistance, kind: "street", flicker: true };
@@ -6723,7 +6965,7 @@
             const haloSprite = new THREE.Sprite(bulbHaloMat);
             haloSprite.position.set(lx, 110, lz);
             haloSprite.scale.set(28, 28, 1);
-            worldGroup.add(haloSprite);
+            curbLevelGroup.add(haloSprite);
             // Persistent static ground light pool so distant streetlights never pop off
             queueStaticInstance("plane", streetGlowPoolMat, lx, 0.28, lz, NIGHT_THEME.streetGlowSize, NIGHT_THEME.streetGlowSize, 1, -Math.PI / 2, 0, 0, 1);
             animatedLights.push({ key: `st_${lx}_${lz}`, x: lx, y: 102, z: lz, color: NIGHT_THEME.streetLampColor, intensity: NIGHT_THEME.streetLampIntensity, distance: NIGHT_THEME.streetLampDistance, kind: "street" });
@@ -6755,7 +6997,7 @@
             sigHalo.position.set(9.2, 0, 0);
             sigHalo.scale.set(16, 16, 1);
             sigGroup.add(sigHalo);
-            worldGroup.add(sigGroup);
+            curbLevelGroup.add(sigGroup);
             signalHeads.push({ pr, mat: lensMat, haloMat: sigHaloMat });
           }
         } else if (pr.kind === "crosswalk_signal") {
@@ -6778,13 +7020,13 @@
           waitLens.rotation.y = ry + Math.PI / 2;
           waitLens.scale.set(5.2, 5.2, 1);
           waitLens.visible = true;
-          worldGroup.add(waitLens);
+          curbLevelGroup.add(waitLens);
           const walkLens = new THREE.Mesh(unitPlaneGeo, sigWalkDimMat);
           walkLens.position.set(pr.x + fx * lensOff, 53.5, pr.y + fz * lensOff);
           walkLens.rotation.y = ry + Math.PI / 2;
           walkLens.scale.set(5.2, 5.2, 1);
           walkLens.visible = true;
-          worldGroup.add(walkLens);
+          curbLevelGroup.add(walkLens);
           signalHeads.push({
             pr,
             isDual: true,
@@ -6823,7 +7065,7 @@
             sigHalo.position.set(8.2, 0, 0);
             sigHalo.scale.set(16, 16, 1);
             sigGroup.add(sigHalo);
-            worldGroup.add(sigGroup);
+            curbLevelGroup.add(sigGroup);
             signalHeads.push({ pr, mat: lensMat, haloMat: sigHaloMat });
           } else {
             addBox(worldGroup, pr.x - 4, 62, pr.y - 4, 8, 16, 8, getSimpleMat("sigBox", 0x1e293b));
@@ -7581,8 +7823,8 @@
       };
     }
 
-    function animateHuman(fig, entity, role, time) {
-      fig.root.position.set(entity.x, 0, entity.y);
+    function animateHuman(fig, entity, role, time, groundY = 0) {
+      fig.root.position.set(entity.x, groundY, entity.y);
       fig.root.rotation.y = -entity.angle;
 
       // Reset secondary pose rotations each frame
@@ -7876,19 +8118,21 @@
       coneMeshes.clear();
       playerThirdPerson = null;
       placementGhost = null;
+      curbEntityGroup = null;
     }
 
     let lastStateRef = null;
     let coneUpdateCursor = 0;
     let coneFrameQueue = [];
 
-    function syncVisionCone(key, originX, originY, angle, halfAngle, range, colorHex, opacity, bp, state, doRaycast) {
+    function syncVisionCone(key, originX, originY, angle, halfAngle, range, colorHex, opacity, bp, state, doRaycast, coneY = 1.6) {
       const { castVisionRay } = window.TF.geom;
       const steps = 14;
       let entry = coneMeshes.get(key);
       if (entry && !doRaycast) {
         entry.mat.color.setHex(colorHex);
         entry.mat.opacity = opacity;
+        entry.mesh.position.y = coneY - 1.6;
         entry.mesh.visible = true;
         return;
       }
@@ -7920,6 +8164,7 @@
           side: THREE.DoubleSide
         });
         const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.y = coneY - 1.6;
         mesh.renderOrder = 1;
         entityGroup.add(mesh);
         entry = { mesh, geo, mat };
@@ -7928,6 +8173,7 @@
         entry.geo.attributes.position.needsUpdate = true;
         entry.mat.color.setHex(colorHex);
         entry.mat.opacity = opacity;
+        entry.mesh.position.y = coneY - 1.6;
         entry.mesh.visible = true;
       }
     }
@@ -8406,7 +8652,7 @@
       cloneNode(lootGroup, outRoot);
       outRoot.position.copy(lootGroup.position);
       outRoot.rotation.copy(lootGroup.rotation);
-      entityGroup.add(outRoot);
+      (curbEntityGroup || entityGroup).add(outRoot);
       return outRoot;
     }
 
@@ -8607,6 +8853,8 @@
         entry.mesh.visible = false;
       }
       coneFrameQueue.length = 0;
+      const curbH = getCurbHeight(bp);
+      const cEnt = getCurbEntityGroup(curbH);
 
       // Cops
       const liveCopIds = new Set();
@@ -8626,12 +8874,15 @@
           entityGroup.add(fig.root);
           copMeshes.set(cop.id, fig);
         }
-        animateHuman(fig, cop, "cop", state.time);
+        const copTargetGY = getGroundHeightAt(bp, cop.x, cop.y);
+        if (cop._groundY == null) cop._groundY = copTargetGY;
+        else cop._groundY += (copTargetGY - cop._groundY) * Math.min(1, (dt || 0.016) * 14);
+        animateHuman(fig, cop, "cop", state.time, cop._groundY);
         if (!cop.dead) {
           const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
           if (distToCam < 950) {
             const col = cop.state === "chase" ? 0xef4444 : cop.state === "investigate" ? 0xf59e0b : 0x3b82f6;
-            coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || defCopHalfAngle, (cop.viewRange || defCopRange) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14]);
+            coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || defCopHalfAngle, (cop.viewRange || defCopRange) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14, cop._groundY + 1.6]);
           }
         }
       }
@@ -8655,7 +8906,10 @@
           entityGroup.add(fig.root);
           civMeshes.set(civ.id, fig);
         }
-        animateHuman(fig, civ, "civ", state.time);
+        const civTargetGY = getGroundHeightAt(bp, civ.x, civ.y);
+        if (civ._groundY == null) civ._groundY = civTargetGY;
+        else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
+        animateHuman(fig, civ, "civ", state.time, civ._groundY);
       }
 
       // Loot (instanced per geometry+material; pulsing halo rings instanced separately; targeted outline in entityGroup)
@@ -8664,7 +8918,7 @@
       const rarityCfg = (window.TF.config && window.TF.config.RARITY_INFO) || null;
       const lootList = state.loot || [];
       if (!lootBatch && lootList.length) {
-        lootBatch = createDynamicInstanceBatch(entityGroup);
+        lootBatch = createDynamicInstanceBatch(cEnt);
         const ringBuckets = new Map();
         for (let i = 0; i < lootList.length; i++) {
           const item = lootList[i];
@@ -8697,7 +8951,7 @@
             im.setMatrixAt(i, m);
           }
           im.instanceMatrix.needsUpdate = true;
-          entityGroup.add(im);
+          cEnt.add(im);
           lootRingBatches.push({ im, entries: rb.entries });
         }
       }
@@ -8760,7 +9014,7 @@
 
       // Shared breakable glass display case hoods (batched via InstancedMesh, hidden per case when smashed)
       if (!glassCaseBatch && glassCaseSpecs.length) {
-        glassCaseBatch = createDynamicInstanceBatch(entityGroup);
+        glassCaseBatch = createDynamicInstanceBatch(cEnt);
         for (const spec of glassCaseSpecs) {
           const caseGroup = new THREE.Group();
           const cx = spec.x + spec.w / 2;
@@ -8873,7 +9127,7 @@
             head.add(led);
           }
           pivot.add(head);
-          entityGroup.add(pivot);
+          cEnt.add(pivot);
           entry = { pivot, head, led };
           camMeshes.set(cam.id, entry);
         }
@@ -8886,7 +9140,7 @@
           const distToCam = Math.hypot(cam.x - camera.position.x, cam.y - camera.position.z);
           if (distToCam < 750) {
             const col = cam.alertTimer > 0 ? 0xef4444 : 0xf59e0b;
-            coneFrameQueue.push([`cam_${cam.id}`, cam.x, cam.y, cam.angle, cam.halfAngle || 0.34, cam.range || 200, col, cam.alertTimer > 0 ? 0.24 : 0.14]);
+            coneFrameQueue.push([`cam_${cam.id}`, cam.x, cam.y, cam.angle, cam.halfAngle || 0.34, cam.range || 200, col, cam.alertTimer > 0 ? 0.24 : 0.14, curbH + 1.6]);
           }
         }
       }
@@ -8902,7 +9156,7 @@
           const isNew = !coneMeshes.has(q[0]);
           const doRay = isNew || (i < 3 && raycastBudget > 0);
           if (doRay && !isNew) raycastBudget--;
-          syncVisionCone(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], bp, state, doRay);
+          syncVisionCone(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], bp, state, doRay, q[8] != null ? q[8] : 1.6);
         }
         coneUpdateCursor = (start + Math.min(3, qLen)) % qLen;
       }
@@ -8910,7 +9164,7 @@
       // Locked doors — static frame/leaf/hardware batched via InstancedMesh; exterior LED stays live
       const doorList = state.lockedDoors || [];
       if (!doorBatch && doorList.length) {
-        doorBatch = createDynamicInstanceBatch(entityGroup);
+        doorBatch = createDynamicInstanceBatch(cEnt);
         for (const d of doorList) {
           const g = new THREE.Group();
           const isVault = d.variant === "vault" || d.label === "VAULT";
@@ -8995,7 +9249,7 @@
             if (horiz) led.scale.z = thick * 0.44;
             else led.scale.x = thick * 0.44;
             ledGroup.add(led);
-            entityGroup.add(ledGroup);
+            cEnt.add(ledGroup);
           }
           doorBatch.addGroup(d.id, g, led ? new Set([led]) : null);
           doorMeshes.set(d.id, { g: ledGroup, led });
@@ -9020,7 +9274,7 @@
       // Security panels — static housing/bezel/faceplate batched via InstancedMesh; screen & LED stay live
       const panelList = state.securityPanels || [];
       if (!panelBatch && panelList.length) {
-        panelBatch = createDynamicInstanceBatch(entityGroup);
+        panelBatch = createDynamicInstanceBatch(cEnt);
         for (const sp of panelList) {
           const g = new THREE.Group();
           const sz = sp.size || 14;
@@ -9077,7 +9331,7 @@
           led.position.set(panelW / 2 - 3.6, y0 + panelH - 2.6, panelD + 0.25);
           led.scale.set(1.8, 1.8, 0.8);
           dynGroup.add(led);
-          entityGroup.add(dynGroup);
+          cEnt.add(dynGroup);
           panelMeshes.set(sp.id, { g: dynGroup, screen, led });
         }
         panelBatch.finalize();
@@ -9152,7 +9406,10 @@
           applyHumanoidVariant(playerThirdPerson, pVariant, "player");
         }
         playerThirdPerson.root.visible = true;
-        animateHuman(playerThirdPerson, p, "player", state.time);
+        const pTargetGY = getGroundHeightAt(bp, p.x, p.y);
+        if (p._groundY == null) p._groundY = pTargetGY;
+        else p._groundY += (pTargetGY - p._groundY) * Math.min(1, (dt || 0.016) * 14);
+        animateHuman(playerThirdPerson, p, "player", state.time, p._groundY);
       } else if (playerThirdPerson) {
         playerThirdPerson.root.visible = false;
       }
@@ -9173,7 +9430,7 @@
           const ratio = Math.min(1, s.life / Math.max(0.01, s.maxLife || 1));
           const r = s.r * (0.75 + (1 - ratio) * 0.25);
           const puff = new THREE.Mesh(lowPolySphereGeo, smokeMat);
-          puff.position.set(s.x, 30, s.y);
+          puff.position.set(s.x, getGroundHeightAt(bp, s.x, s.y) + 30, s.y);
           puff.scale.set(r, 42, r);
           fxGroup.add(puff);
         }
@@ -9245,7 +9502,7 @@
           const matIdx = Math.max(0, Math.min(7, Math.floor((1 - progress) * 7.99)));
           const ring = new THREE.Mesh(unitRingGeo, noiseRingMats[matIdx]);
           ring.rotation.x = -Math.PI / 2;
-          ring.position.set(nr.x, 1.2, nr.y);
+          ring.position.set(nr.x, getGroundHeightAt(bp, nr.x, nr.y) + 1.2, nr.y);
           ring.scale.set(r, r, 1);
           fxGroup.add(ring);
         }
@@ -9257,7 +9514,7 @@
         for (let i = 0; i < Math.min(state.glassShards.length, 160); i++) {
           const sh = state.glassShards[i];
           const sm = new THREE.Mesh(unitBoxGeo, shardMat);
-          sm.position.set(sh.x, 0.8, sh.y);
+          sm.position.set(sh.x, getGroundHeightAt(bp, sh.x, sh.y) + 0.8, sh.y);
           sm.rotation.y = sh.rot || 0;
           sm.scale.set(4.5, 0.5, 3.0);
           fxGroup.add(sm);
@@ -10105,9 +10362,13 @@
           else if (l.type === "pawn_shop") color = "#4f3a24";
           else if (l.type === "fence_alley") color = "#144234";
           else if (l.type === "extract_lot") color = "#3b3520";
-          if (l.rect) {
-            mctx.fillStyle = color;
-            mctx.fillRect(l.rect.x * scale, l.rect.y * scale, l.rect.w * scale, l.rect.h * scale);
+          const sRects = Array.isArray(l.sidewalkRects) && l.sidewalkRects.length
+            ? l.sidewalkRects
+            : (l.rect ? [l.rect] : []);
+          mctx.fillStyle = color;
+          for (const sr of sRects) {
+            if (!sr) continue;
+            mctx.fillRect(sr.x * scale, sr.y * scale, sr.w * scale, sr.h * scale);
           }
           if (l.walkwayRect) {
             mctx.fillStyle = "#475569";
@@ -10135,7 +10396,7 @@
 
         // Walls, windows, counters, pillars, hedges, fences
         for (const w of bp.walls || []) {
-          if (w.kind === "water" || w.kind === "vehicle") continue;
+          if (w.kind === "water" || w.kind === "vehicle" || w.kind === "prop_collider") continue;
           if (w.shape === "diagonal") {
             mctx.strokeStyle = "#475569";
             mctx.lineWidth = Math.max(1.5, (w.thickness || 20) * scale);
@@ -10623,8 +10884,13 @@
         camera.position.set(cx + Math.cos(ang) * rad, 360, cz + Math.sin(ang) * rad);
         camera.lookAt(cx, 20, cz);
       } else {
-        const targetEye = p.sneaking ? 28 : 46;
-        eyeHeightCurrent += (targetEye - eyeHeightCurrent) * Math.min(1, dt * 10);
+        const groundH = getGroundHeightAt(bp, p.x, p.y);
+        const targetEye = groundH + (p.sneaking ? 28 : 46);
+        if (eyeHeightCurrent < 0) {
+          eyeHeightCurrent = targetEye;
+        } else {
+          eyeHeightCurrent += (targetEye - eyeHeightCurrent) * Math.min(1, dt * 12);
+        }
 
         // Smooth low-frequency FPS walking/running head-bob + subtle side sway
         const isMoving = (p.strideAmp || 0) > 0.08;
@@ -10677,7 +10943,7 @@
     }
 
     function resetCamera() {
-      eyeHeightCurrent = 46;
+      eyeHeightCurrent = -1;
       fpsBobPhase = 0;
       fpsBobAmp = 0;
       fpsBobSpeed = 9.5;
