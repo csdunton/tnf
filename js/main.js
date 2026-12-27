@@ -11,7 +11,31 @@
   let safeModalOpen = false;
   let closetModalOpen = false;
   let activeSeed = save.lastSeed || "48219";
+  let activeCitySize = config.sanitizeCitySize(save.lastCitySize);
+  let activeCityShape = config.sanitizeCityShape(save.lastCityShape);
+  let activeCornerStyleMode = null;
   let activeDebug = false;
+
+  function applyCityOptions(opts) {
+    if (!opts) return;
+    if (opts.size != null) activeCitySize = config.sanitizeCitySize(opts.size);
+    if (opts.shape != null || opts.type != null) {
+      activeCityShape = config.sanitizeCityShape(opts.shape != null ? opts.shape : opts.type);
+    }
+    if (opts.cornerStyleMode != null) {
+      activeCornerStyleMode = config.sanitizeCornerStyleMode(opts.cornerStyleMode);
+    }
+  }
+
+  function getCityOptions() {
+    const out = {
+      size: activeCitySize,
+      type: activeCityShape,
+      shape: activeCityShape
+    };
+    if (activeCornerStyleMode) out.cornerStyleMode = activeCornerStyleMode;
+    return out;
+  }
   let runState = null;
   let cityPrepared = false;
   let assetViewerOpen = false;
@@ -144,7 +168,7 @@
     }
   });
 
-  function startHeistRun(seed) {
+  function startHeistRun(seed, opts) {
     audio.unlock();
     blueprintModalOpen = false;
     computerModalOpen = false;
@@ -155,10 +179,13 @@
     ui.setSafeModal(false);
     ui.setClosetModal(false);
     activeDebug = false;
+    applyCityOptions(opts);
     activeSeed = String(seed == null ? "" : seed).trim() || rng.randomSeedString();
     save.lastSeed = activeSeed;
+    save.lastCitySize = activeCitySize;
+    save.lastCityShape = activeCityShape;
     config.persistSave(save);
-    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
     renderer.resetCamera();
     syncFpsAnglesFromPlayer();
     smokePressed = false;
@@ -358,25 +385,31 @@
   }
 
   const ui = createUI({
-    onPreviewSeed(seed) {
+    onPreviewSeed(seed, opts) {
       activeDebug = false;
+      applyCityOptions(opts);
       activeSeed = seed;
       save.lastSeed = seed;
+      save.lastCitySize = activeCitySize;
+      save.lastCityShape = activeCityShape;
       config.persistSave(save);
-      runState = sim.createRunState(blueprint.buildCityBlueprint(seed), save);
+      runState = sim.createRunState(blueprint.buildCityBlueprint(seed, getCityOptions()), save);
       renderer.resetCamera();
     },
-    onSelectSeed(seed) {
+    onSelectSeed(seed, opts) {
       activeDebug = false;
+      applyCityOptions(opts);
       activeSeed = String(seed == null ? "" : seed).trim() || "48219";
       save.lastSeed = activeSeed;
+      save.lastCitySize = activeCitySize;
+      save.lastCityShape = activeCityShape;
       config.persistSave(save);
       if (screen === "hideout") {
         ui.updateHUD(runState, save, activeSeed);
       }
     },
-    onStartRun(seed) {
-      startHeistRun(seed);
+    onStartRun(seed, opts) {
+      startHeistRun(seed, opts);
     },
     onStartDebugCity(seed) {
       audio.unlock();
@@ -446,7 +479,7 @@
         ui.setClosetModal(false);
         keys.clear();
         exitPointerLockSafe();
-        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
         renderer.resetCamera();
         syncFpsAnglesFromPlayer();
         screen = "title";
@@ -695,7 +728,9 @@
     onRetrySeed() {
       audio.unlock();
       runState = sim.createRunState(
-        activeDebug ? blueprint.buildDebugCityBlueprint(activeSeed) : blueprint.buildCityBlueprint(activeSeed),
+        activeDebug
+          ? blueprint.buildDebugCityBlueprint(activeSeed)
+          : blueprint.buildCityBlueprint(activeSeed, getCityOptions()),
         save
       );
       renderer.resetCamera();
@@ -711,12 +746,15 @@
       activeDebug = false;
       save = config.defaultSave();
       activeSeed = save.lastSeed;
+      activeCitySize = config.sanitizeCitySize(save.lastCitySize);
+      activeCityShape = config.sanitizeCityShape(save.lastCityShape);
+      activeCornerStyleMode = null;
       config.persistSave(save);
       if (screen === "hideout") {
         runState = sim.createRunState(blueprint.buildHideoutBlueprint(activeSeed, save.hideoutUpgrades), save);
         ui.updateHUD(runState, save, activeSeed);
       } else {
-        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+        runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
       }
       renderer.resetCamera();
       syncFpsAnglesFromPlayer();
@@ -853,7 +891,7 @@
 
   async function ensureCityPrepared() {
     if (cityPrepared && runState) return;
-    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+    runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
     fpsYaw = runState.players[0].angle;
     await renderer.prepareScene(runState, { isTitleBackdrop: true });
     cityPrepared = true;
@@ -1202,8 +1240,22 @@
   }
 
   function checkInvariants() {
-    const cityBp = blueprint.buildCityBlueprint(activeSeed || "48219");
-    const roads = (cityBp.zones || []).filter((z) => z.kind === "road");
+    const cityBp = blueprint.buildCityBlueprint(activeSeed || "48219", getCityOptions());
+    const rw = (cityBp.world && cityBp.world.roadWidth) || 0;
+    const hw = rw * 0.5;
+    const pNodes = cityBp.patrolNodes || [];
+    const roads = [];
+    for (const [a, b] of (cityBp.patrolEdges || [])) {
+      const na = pNodes[a];
+      const nb = pNodes[b];
+      if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+      roads.push({
+        x: Math.min(na.x, nb.x) - hw,
+        y: Math.min(na.y, nb.y) - hw,
+        w: Math.abs(nb.x - na.x) + rw,
+        h: Math.abs(nb.y - na.y) + rw
+      });
+    }
     let lotRoadOverlaps = 0;
     const overlapPairs = [];
     for (const lot of cityBp.lots || []) {
@@ -1224,6 +1276,7 @@
     const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
     const decalStats = window.TF.LAST_DECAL_STATS || {};
     return {
+      roadCorridors: roads.length,
       lotRoadOverlaps,
       overlapPairs,
       hideoutWorld: { width: hideoutBp.world.width, height: hideoutBp.world.height },
@@ -1635,21 +1688,55 @@
         target = makeLootTarget(reg, ang);
       }
     } else if (key === "storefront") {
-      const unit = (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.inGlassCase && pr.roomKind !== "vault")
-        || (bp.props || []).find((pr) => pr.kind === "display_unit" && pr.slotCount >= 2 && pr.roomKind !== "vault")
-        || (bp.props || []).find((pr) => pr.kind === "display_unit");
-      if (unit) {
-        const cx = unit.x + unit.w / 2;
-        const cy = unit.y + unit.h / 2;
-        const room = (bp.rooms || []).find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h);
-        const prefAngle = room
-          ? Math.atan2((room.y + room.h / 2) - cy, (room.x + room.w / 2) - cx)
-          : (unit.orientation === "v" ? 0 : Math.PI / 2);
-        const item = pickItemForUnit(unit);
-        if (item) {
-          target = makeLootTarget(item, prefAngle);
-        } else {
-          target = { x: cx + (unit.orientation === "v" ? 38 : 0), y: cy + (unit.orientation === "h" ? 38 : 0), lookX: cx, lookY: cy };
+      const obstructingKinds = new Set(["tree", "streetlight", "street_clutter", "bench", "van", "dumpster"]);
+      const extProps = (bp.props || []).filter((pr) => obstructingKinds.has(pr.kind));
+      const isPropClear = (sx, sy) => {
+        for (let i = 0; i < extProps.length; i++) {
+          const pr = extProps[i];
+          const pcx = pr.x + (pr.w || 0) * 0.5;
+          const pcy = pr.y + (pr.h || 0) * 0.5;
+          if (Math.hypot(sx - pcx, sy - pcy) < 22) return false;
+        }
+        return true;
+      };
+      const candidateLots = (bp.lots || [])
+        .filter((l) => l.isIndoor && l.buildingRect && l.doors && l.doors.length)
+        .slice()
+        .sort((a, b) => {
+          const aScore = ((a.windows && a.windows.length) ? 2 : 0) + (a.doors.some((d) => d.variant === "double") ? 1 : 0);
+          const bScore = ((b.windows && b.windows.length) ? 2 : 0) + (b.doors.some((d) => d.variant === "double") ? 1 : 0);
+          return bScore - aScore;
+        });
+      const dists = [185, 160, 140, 210, 120];
+      const lateralOffsets = [0, 36, -36, 72, -72];
+      outer: for (const lot of candidateLots) {
+        const doors = lot.doors.slice().sort((a, b) => (b.variant === "double" ? 1 : 0) - (a.variant === "double" ? 1 : 0));
+        for (const door of doors) {
+          let nx = 0, ny = 1;
+          if (door.side === "N") { nx = 0; ny = -1; }
+          else if (door.side === "S") { nx = 0; ny = 1; }
+          else if (door.side === "W") { nx = -1; ny = 0; }
+          else if (door.side === "E") { nx = 1; ny = 0; }
+          const tx = -ny, ty = nx;
+          const lookProbeX = door.x + nx * 14;
+          const lookProbeY = door.y + ny * 14;
+          for (const dist of dists) {
+            for (const lat of lateralOffsets) {
+              const sx = door.x + nx * dist + tx * lat;
+              const sy = door.y + ny * dist + ty * lat;
+              if (isStandClear(sx, sy) && isPropClear(sx, sy) && hasClearLos(sx, sy, lookProbeX, lookProbeY)) {
+                target = { x: sx, y: sy, lookX: door.x, lookY: door.y, pitch: 0.04 };
+                break outer;
+              }
+            }
+          }
+        }
+      }
+      if (!target) {
+        const fallbackLot = (bp.lots || []).find((l) => l.isIndoor && l.buildingRect);
+        if (fallbackLot) {
+          const br = fallbackLot.buildingRect;
+          target = { x: br.x + br.w / 2, y: br.y + br.h + 160, lookX: br.x + br.w / 2, lookY: br.y + br.h, pitch: 0.04 };
         }
       }
     } else if (key === "singlecase" || key === "single_case") {
@@ -1811,9 +1898,24 @@
       const _assetViewerParam = _params.get("assetViewer") === "1";
       const _isAutorun = _params.get("perf") === "1" && _params.get("autorun") === "1";
       const _seedParam = _params.get("seed");
+      const _sizeParam = _params.get("size") || _params.get("citySize");
+      const _shapeParam = _params.get("shape") || _params.get("type") || _params.get("cityShape");
+      const _cornerStyleParam = _params.get("cornerStyle");
       if (_seedParam && _seedParam.trim()) {
         activeSeed = _seedParam.trim();
       }
+      if (_sizeParam && _sizeParam.trim()) {
+        activeCitySize = config.sanitizeCitySize(_sizeParam);
+        save.lastCitySize = activeCitySize;
+      }
+      if (_shapeParam && _shapeParam.trim()) {
+        activeCityShape = config.sanitizeCityShape(_shapeParam);
+        save.lastCityShape = activeCityShape;
+      }
+      if (_cornerStyleParam && _cornerStyleParam.trim()) {
+        activeCornerStyleMode = config.sanitizeCornerStyleMode(_cornerStyleParam);
+      }
+      if (ui && ui.refreshTitle) ui.refreshTitle(save);
 
       if (_assetViewerParam) {
         setLoading(40, "Initializing Asset Viewer...");
@@ -1828,7 +1930,7 @@
 
       setLoading(14, "Generating city blueprint...");
       await yieldPaint();
-      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed), save);
+      runState = sim.createRunState(blueprint.buildCityBlueprint(activeSeed, getCityOptions()), save);
       fpsYaw = runState.players[0].angle;
 
       setLoading(34, "Building procedural textures & decals...");

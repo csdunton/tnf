@@ -472,6 +472,8 @@
 
       titleOverlay: document.getElementById("titleOverlay"),
       seedInput: document.getElementById("seedInput"),
+      citySizeSelect: document.getElementById("citySizeSelect"),
+      cityShapeSelect: document.getElementById("cityShapeSelect"),
       titleBank: document.getElementById("titleBank"),
       titleRuns: document.getElementById("titleRuns"),
       titleBest: document.getElementById("titleBest"),
@@ -496,6 +498,8 @@
       shedUpgradeGrid: document.getElementById("shedUpgradeGrid"),
       btnRepositionShedFromTab: document.getElementById("btnRepositionShedFromTab"),
       hideoutSeedInput: document.getElementById("hideoutSeedInput"),
+      hideoutCitySizeSelect: document.getElementById("hideoutCitySizeSelect"),
+      hideoutCityShapeSelect: document.getElementById("hideoutCityShapeSelect"),
 
       safeOverlay: document.getElementById("safeOverlay"),
       safeCapacityBadge: document.getElementById("safeCapacityBadge"),
@@ -530,26 +534,68 @@
       btnAbort: document.getElementById("btnAbort")
     };
 
+    const getSelectedCityOpts = () => {
+      const cfg = window.TF.config;
+      const rawSize = els.citySizeSelect ? els.citySizeSelect.value : "medium";
+      const rawShape = els.cityShapeSelect ? els.cityShapeSelect.value : "grid";
+      return {
+        size: cfg.sanitizeCitySize(rawSize),
+        shape: cfg.sanitizeCityShape(rawShape)
+      };
+    };
+
+    const syncCityOptionSelects = (size, shape) => {
+      const cfg = window.TF.config;
+      const cleanSize = cfg.sanitizeCitySize(size);
+      const cleanShape = cfg.sanitizeCityShape(shape);
+      if (els.citySizeSelect) els.citySizeSelect.value = cleanSize;
+      if (els.hideoutCitySizeSelect) els.hideoutCitySizeSelect.value = cleanSize;
+      if (els.cityShapeSelect) els.cityShapeSelect.value = cleanShape;
+      if (els.hideoutCityShapeSelect) els.hideoutCityShapeSelect.value = cleanShape;
+      return { size: cleanSize, shape: cleanShape };
+    };
+
     // Wire buttons
     document.getElementById("btnRerollTitle").addEventListener("click", () => {
       const s = window.TF.rng.randomSeedString();
       els.seedInput.value = s;
       els.hideoutSeedInput.value = s;
-      callbacks.onPreviewSeed(s);
+      callbacks.onPreviewSeed(s, getSelectedCityOpts());
     });
     document.getElementById("btnRerollHideout").addEventListener("click", () => {
       const s = window.TF.rng.randomSeedString();
       els.seedInput.value = s;
       els.hideoutSeedInput.value = s;
-      if (callbacks.onSelectSeed) callbacks.onSelectSeed(s);
+      if (callbacks.onSelectSeed) callbacks.onSelectSeed(s, getSelectedCityOpts());
     });
     els.hideoutSeedInput.addEventListener("input", () => {
       const s = els.hideoutSeedInput.value.trim();
       els.seedInput.value = s;
-      if (callbacks.onSelectSeed && s) callbacks.onSelectSeed(s);
+      if (callbacks.onSelectSeed && s) callbacks.onSelectSeed(s, getSelectedCityOpts());
     });
+    const onTitleOptionChange = () => {
+      const opts = syncCityOptionSelects(
+        els.citySizeSelect ? els.citySizeSelect.value : "medium",
+        els.cityShapeSelect ? els.cityShapeSelect.value : "grid"
+      );
+      const s = els.seedInput.value.trim() || "48219";
+      callbacks.onPreviewSeed(s, opts);
+    };
+    const onHideoutOptionChange = () => {
+      const opts = syncCityOptionSelects(
+        els.hideoutCitySizeSelect ? els.hideoutCitySizeSelect.value : "medium",
+        els.hideoutCityShapeSelect ? els.hideoutCityShapeSelect.value : "grid"
+      );
+      const s = els.hideoutSeedInput.value.trim() || els.seedInput.value.trim() || "48219";
+      if (callbacks.onSelectSeed) callbacks.onSelectSeed(s, opts);
+    };
+    if (els.citySizeSelect) els.citySizeSelect.addEventListener("change", onTitleOptionChange);
+    if (els.cityShapeSelect) els.cityShapeSelect.addEventListener("change", onTitleOptionChange);
+    if (els.hideoutCitySizeSelect) els.hideoutCitySizeSelect.addEventListener("change", onHideoutOptionChange);
+    if (els.hideoutCityShapeSelect) els.hideoutCityShapeSelect.addEventListener("change", onHideoutOptionChange);
+
     document.getElementById("btnStartRun").addEventListener("click", () => {
-      callbacks.onStartRun(els.seedInput.value.trim() || window.TF.rng.randomSeedString());
+      callbacks.onStartRun(els.seedInput.value.trim() || window.TF.rng.randomSeedString(), getSelectedCityOpts());
     });
     document.getElementById("btnDebugCity").addEventListener("click", () => {
       callbacks.onStartDebugCity(els.seedInput.value.trim() || "48219");
@@ -1038,6 +1084,7 @@
     function refreshTitle(save) {
       els.seedInput.value = save.lastSeed || "48219";
       els.hideoutSeedInput.value = save.lastSeed || "48219";
+      syncCityOptionSelects(save.lastCitySize, save.lastCityShape);
       els.titleBank.textContent = money(save.bank);
       els.titleRuns.textContent = String(save.runs);
       els.titleBest.textContent = money(save.bestRun);
@@ -1074,6 +1121,7 @@
       }
       els.hideoutBank.textContent = money(save.bank);
       els.hideoutSeedInput.value = save.lastSeed || "48219";
+      syncCityOptionSelects(save.lastCitySize, save.lastCityShape);
       els.upgradeGrid.innerHTML = "";
 
       for (const def of UPGRADES) {
@@ -1577,7 +1625,8 @@
               : "Walk into RV for Computer & Safe · Exit North to Rob";
         }
         const nextSeed = activeSeed || bp.seed;
-        els.hudSeedTag.textContent = `HIDEOUT · NEXT SEED #${nextSeed}`;
+        const nextOpts = getSelectedCityOpts();
+        els.hudSeedTag.textContent = `HIDEOUT · NEXT #${nextSeed} · ${nextOpts.size.toUpperCase()} · ${nextOpts.shape.toUpperCase()}`;
         if (state.prompt) {
           els.hudPrompt.classList.remove("hidden");
           const text =
@@ -1619,7 +1668,9 @@
           : 0;
       els.hudEvadeBar.style.width = `${evadePct}%`;
 
-      els.hudSeedTag.textContent = bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed}`;
+      const sizeTag = ((bp.world && bp.world.citySize) || "medium").toUpperCase();
+      const shapeTag = ((bp.world && bp.world.cityShape) || "grid").toUpperCase();
+      els.hudSeedTag.textContent = bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed} · ${sizeTag} · ${shapeTag}`;
       els.hudSmokeCount.textContent = String(p.smokes);
       els.hudStealthPill.classList.toggle("active", p.sneaking);
       els.hudHotDemand.textContent = `Hot: ${bp.hotCategoryName} +40%`;

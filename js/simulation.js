@@ -21,7 +21,36 @@
     return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
   }
 
+  function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+    const sx = x2 - x1;
+    const sy = y2 - y1;
+    const len2 = sx * sx + sy * sy;
+    if (len2 < 1e-8) return { d: Math.hypot(px - x1, py - y1), cx: x1, cy: y1 };
+    const t = clamp(((px - x1) * sx + (py - y1) * sy) / len2, 0, 1);
+    const cx = x1 + sx * t;
+    const cy = y1 + sy * t;
+    return { d: Math.hypot(px - cx, py - cy), cx, cy };
+  }
+
   function resolveCircleRect(entity, rect) {
+    if (rect && rect.shape === "diagonal") {
+      const halfT = (rect.thickness || 20) * 0.5;
+      const minD = entity.radius + halfT;
+      const { d, cx, cy } = pointToSegmentDist(entity.x, entity.y, rect.x1, rect.y1, rect.x2, rect.y2);
+      if (d >= minD) return false;
+      if (d > 0.00001) {
+        const push = minD - d;
+        entity.x += ((entity.x - cx) / d) * push;
+        entity.y += ((entity.y - cy) / d) * push;
+      } else {
+        const nx = rect.inwardNx != null ? rect.inwardNx : 0;
+        const ny = rect.inwardNy != null ? rect.inwardNy : -1;
+        entity.x += nx * minD;
+        entity.y += ny * minD;
+      }
+      return true;
+    }
+
     const closestX = clamp(entity.x, rect.x, rect.x + rect.w);
     const closestY = clamp(entity.y, rect.y, rect.y + rect.h);
     const dx = entity.x - closestX;
@@ -52,6 +81,25 @@
 
   // Ray vs AABB slab intersection (returns t in [0, maxDist] or null)
   function rayRectIntersect(ox, oy, dx, dy, maxDist, r) {
+    if (r && r.shape === "diagonal") {
+      const sx = r.x2 - r.x1;
+      const sy = r.y2 - r.y1;
+      const len = Math.hypot(sx, sy);
+      if (len < 1e-6) return null;
+      const ux = sx / len;
+      const uy = sy / len;
+      const vx = -uy;
+      const vy = ux;
+      const rx = ox - r.x1;
+      const ry = oy - r.y1;
+      const lox = rx * ux + ry * uy;
+      const loy = rx * vx + ry * vy;
+      const ldx = dx * ux + dy * uy;
+      const ldy = dx * vx + dy * vy;
+      const halfT = (r.thickness || 20) * 0.5;
+      return rayRectIntersect(lox, loy, ldx, ldy, maxDist, { x: 0, y: -halfT, w: len, h: halfT * 2 });
+    }
+
     let tmin = 0;
     let tmax = maxDist;
 
@@ -437,31 +485,45 @@
     return best;
   }
 
-  function spawnCop(state, id, nodeIdx, isReinforcement) {
+  function spawnCop(state, id, nodeIdx, isReinforcement, roleOpts) {
+    const { TUNING } = window.TF.config;
     const bp = state.blueprint;
     const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
-    const node = nodes[nodeIdx % nodes.length];
+    const node = nodes[nodeIdx % nodes.length] || { x: 0, y: 0 };
+    const opts = roleOpts || {};
+    const spawnX = opts.spawnPos ? opts.spawnPos.x : node.x;
+    const spawnY = opts.spawnPos ? opts.spawnPos.y : node.y;
     const idStr = String(id == null ? nodeIdx : id);
     let variantHash = 0;
     for (let i = 0; i < idStr.length; i++) {
       variantHash = ((variantHash * 31) + idStr.charCodeAt(i)) | 0;
     }
+    const scanBaseSpeed = TUNING.copScanSpeed != null ? TUNING.copScanSpeed : 1.75;
+    const scanBaseAmp = TUNING.copScanAmp != null ? TUNING.copScanAmp : 0.58;
     return {
       id,
       variantIdx: Math.abs(variantHash),
-      x: node.x,
-      y: node.y,
+      role: opts.role || (isReinforcement ? "reinforcement" : "patrol"),
+      patrolRoute: opts.patrolRoute || null,
+      routeIndex: opts.routeIndex != null ? opts.routeIndex : 0,
+      roamWaypoints: opts.roamWaypoints || null,
+      roamIndex: opts.roamIndex != null ? opts.roamIndex : 0,
+      assignedLotIds: opts.assignedLotIds || [],
+      x: spawnX,
+      y: spawnY,
       angle: 0,
-      radius: window.TF.config.TUNING.copRadius,
+      radius: TUNING.copRadius,
       state: isReinforcement ? "investigate" : "patrol",
-      targetNode: nodeIdx,
+      targetNode: opts.targetNode != null ? opts.targetNode : nodeIdx,
       prevNode: -1,
-      lastSeenX: node.x,
-      lastSeenY: node.y,
+      lastSeenX: spawnX,
+      lastSeenY: spawnY,
       suspicion: 0,
       searchTimer: 0,
-      viewRange: isReinforcement ? 255 : 230,
-      viewHalfAngle: 0.56,
+      viewRange: isReinforcement
+        ? (TUNING.copReinforcementVisionRange || 375)
+        : (TUNING.copVisionRange || 340),
+      viewHalfAngle: TUNING.copVisionHalfAngle || 0.68,
       captureProgress: 0,
       isReinforcement: !!isReinforcement,
       dead: false,
@@ -478,12 +540,14 @@
       pathGoalX: 0,
       pathGoalY: 0,
       stuckTimer: 0,
-      prevX: node.x,
-      prevY: node.y,
+      stuckCount: 0,
+      prevX: spawnX,
+      prevY: spawnY,
       sirenPhase: Math.random() * Math.PI * 2,
       scanPhase: Math.random() * Math.PI * 2,
-      scanSpeed: 1.55 + Math.random() * 0.45,
-      scanAmp: 0.48,
+      scanSpeed: scanBaseSpeed + ((Math.abs(variantHash) % 10) / 10) * 0.35,
+      scanAmp: scanBaseAmp,
+      curScanAmp: scanBaseAmp,
       walkPhase: Math.random() * Math.PI * 2,
       strideAmp: 0
     };
@@ -599,24 +663,134 @@
       };
     });
 
-    // Choose well-distributed sidewalk patrol starting nodes far from player spawn (skip in Hideout)
+    // Assign deterministic patrol archetypes (inner_perimeter, free_roam, building_circuit) far from spawn
     const cops = [];
-    const startingCount = blueprint.isHideout ? 0 : TUNING.startingCops;
+    const copDelta = (blueprint.world && typeof blueprint.world.copDelta === "number")
+      ? blueprint.world.copDelta
+      : 0;
+    const startingCount = blueprint.isHideout ? 0 : Math.max(0, (TUNING.startingCops || 0) + copDelta);
+    const pickFarthestIdx = (pts, getXY, avoidPts) => {
+      let bestIdx = 0;
+      let bestScore = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const pt = getXY(pts[i]);
+        if (!pt) continue;
+        let score = dist(pt.x, pt.y, blueprint.spawn.x, blueprint.spawn.y);
+        if (avoidPts && avoidPts.length) {
+          let minAvoid = Infinity;
+          for (const ap of avoidPts) {
+            minAvoid = Math.min(minAvoid, dist(pt.x, pt.y, ap.x, ap.y));
+          }
+          score += Math.min(minAvoid, 900) * 0.35;
+        }
+        if (score > bestScore) { bestScore = score; bestIdx = i; }
+      }
+      return bestIdx;
+    };
+
     if (!blueprint.isHideout) {
-      const swList =
+      const swListRaw =
         blueprint.sidewalkNodes && blueprint.sidewalkNodes.length
           ? blueprint.sidewalkNodes
           : blueprint.patrolNodes.filter((n) => n.kind === "road");
-      const farNodes = swList
-        .map((n) => ({ id: n.id, d: dist(n.x, n.y, blueprint.spawn.x, blueprint.spawn.y) }))
-        .sort((a, b) => b.d - a.d);
+      const swList = swListRaw.filter((n) => !n.isPerimeterSidewalk);
+      const validSw = swList.length ? swList : swListRaw;
+      const placedPos = [];
 
-      for (let i = 0; i < startingCount; i++) {
-        const pick = farNodes[i * 8] || farNodes[i * 2] || farNodes[i] || { id: i };
-        cops.push(spawnCop({ blueprint }, `cop_${i}`, pick.id, false));
+      // 1) Inner-perimeter cop (always cop_0 when startingCount >= 1)
+      if (startingCount >= 1) {
+        const loop = blueprint.innerPerimeterLoop && blueprint.innerPerimeterLoop.length >= 2
+          ? blueprint.innerPerimeterLoop
+          : null;
+        if (loop) {
+          const sIdx = pickFarthestIdx(loop, (nid) => swListRaw[nid], placedPos);
+          const nextIdx = (sIdx + 1) % loop.length;
+          const cop0 = spawnCop({ blueprint }, `cop_0`, loop[sIdx], false, {
+            role: "inner_perimeter",
+            patrolRoute: loop,
+            routeIndex: nextIdx,
+            targetNode: loop[nextIdx]
+          });
+          cops.push(cop0);
+          placedPos.push({ x: cop0.x, y: cop0.y });
+        } else {
+          const sIdx = pickFarthestIdx(validSw, (n) => n, placedPos);
+          const cop0 = spawnCop({ blueprint }, `cop_0`, validSw[sIdx].id, false, { role: "inner_perimeter" });
+          cops.push(cop0);
+          placedPos.push({ x: cop0.x, y: cop0.y });
+        }
+      }
+
+      // 2) Free-roam / jaywalker cop (always cop_1 when startingCount >= 2)
+      if (startingCount >= 2) {
+        const wps = blueprint.freeRoamWaypoints && blueprint.freeRoamWaypoints.length >= 2
+          ? blueprint.freeRoamWaypoints
+          : null;
+        if (wps) {
+          const sIdx = pickFarthestIdx(wps, (pt) => pt, placedPos);
+          const nextIdx = (sIdx + 1) % wps.length;
+          const cop1 = spawnCop({ blueprint }, `cop_1`, validSw[0] ? validSw[0].id : 0, false, {
+            role: "free_roam",
+            roamWaypoints: wps,
+            roamIndex: nextIdx,
+            spawnPos: wps[sIdx]
+          });
+          cops.push(cop1);
+          placedPos.push({ x: cop1.x, y: cop1.y });
+        } else {
+          const sIdx = pickFarthestIdx(validSw, (n) => n, placedPos);
+          const cop1 = spawnCop({ blueprint }, `cop_1`, validSw[sIdx].id, false, { role: "free_roam" });
+          cops.push(cop1);
+          placedPos.push({ x: cop1.x, y: cop1.y });
+        }
+      }
+
+      // 3) Building-circuit cops (all remaining cops)
+      const circuits = blueprint.buildingCircuits || [];
+      for (let i = 2; i < startingCount; i++) {
+        const circ = circuits[i - 2];
+        if (circ && circ.routeNodes && circ.routeNodes.length >= 2) {
+          const rNodes = circ.routeNodes;
+          const sIdx = pickFarthestIdx(rNodes, (nid) => swListRaw[nid], placedPos);
+          const nextIdx = (sIdx + 1) % rNodes.length;
+          const copC = spawnCop({ blueprint }, `cop_${i}`, rNodes[sIdx], false, {
+            role: "building_circuit",
+            patrolRoute: rNodes,
+            routeIndex: nextIdx,
+            targetNode: rNodes[nextIdx],
+            assignedLotIds: circ.lotIds || []
+          });
+          cops.push(copC);
+          placedPos.push({ x: copC.x, y: copC.y });
+        } else {
+          const sIdx = pickFarthestIdx(validSw, (n) => n, placedPos);
+          const copC = spawnCop({ blueprint }, `cop_${i}`, validSw[sIdx].id, false, {
+            role: "building_circuit"
+          });
+          cops.push(copC);
+          placedPos.push({ x: copC.x, y: copC.y });
+        }
       }
     } else {
       players[0].angle = Math.PI / 2;
+    }
+
+    // Precompute street-scanning hotspots (intersections, alley mouths, indoor storefronts)
+    const scanHotspots = [];
+    if (!blueprint.isHideout) {
+      for (const pn of blueprint.patrolNodes || []) {
+        if (pn.kind === "road") scanHotspots.push({ x: pn.x, y: pn.y });
+      }
+      for (const al of blueprint.alleyLinks || []) {
+        scanHotspots.push({ x: al.x1, y: al.y1 });
+        scanHotspots.push({ x: al.x2, y: al.y2 });
+      }
+      for (const lot of blueprint.lots || []) {
+        if (!lot.isIndoor) continue;
+        for (const d of lot.doors || []) {
+          scanHotspots.push({ x: d.x, y: d.y });
+        }
+      }
     }
 
     const preRevealRooms = Boolean(blueprint.isDebug || blueprint.isHideout);
@@ -646,6 +820,7 @@
       lockedDoors,
       cops,
       nextCopId: startingCount,
+      scanHotspots,
       revealedRooms: preRevealRooms
         ? new Set((blueprint.rooms || []).map((r) => r.id))
         : new Set(),
@@ -755,7 +930,7 @@
     const doorGrid = new Int16Array(size);
     doorGrid.fill(-1);
     const doorSnap = new Map();
-    const inflate = 13;
+    const inflate = 15;
 
     // Mark outer world border margin as solid
     for (let r = 0; r < rows; r++) {
@@ -775,6 +950,19 @@
       const c1 = clamp(Math.floor((w.x + w.w + inflate) / cell), 0, cols - 1);
       const r0 = clamp(Math.floor((w.y - inflate) / cell), 0, rows - 1);
       const r1 = clamp(Math.floor((w.y + w.h + inflate) / cell), 0, rows - 1);
+      if (w.shape === "diagonal") {
+        const maxD = (w.thickness || 20) * 0.5 + inflate;
+        for (let r = r0; r <= r1; r++) {
+          const wy = (r + 0.5) * cell;
+          for (let c = c0; c <= c1; c++) {
+            const wx = (c + 0.5) * cell;
+            if (pointToSegmentDist(wx, wy, w.x1, w.y1, w.x2, w.y2).d <= maxD) {
+              solid[r * cols + c] = 1;
+            }
+          }
+        }
+        continue;
+      }
       for (let r = r0; r <= r1; r++) {
         const wy = (r + 0.5) * cell;
         if (wy < w.y - inflate || wy > w.y + w.h + inflate) continue;
@@ -948,14 +1136,15 @@
     }
   }
 
-  function hasClearWalkLine(state, ax, ay, bx, by) {
+  function hasClearWalkLine(state, ax, ay, bx, by, clearance) {
     const bp = state.blueprint;
     const d = dist(ax, ay, bx, by);
     if (d < 1) return true;
     const dx = (bx - ax) / d;
     const dy = (by - ay) / d;
-    const px = -dy * 11;
-    const py = dx * 11;
+    const clr = clearance != null ? clearance : 15;
+    const px = -dy * clr;
+    const py = dx * clr;
     const offsets = [0, 1, -1];
     const walls = bp.walls;
     const lockedDoors = state.lockedDoors;
@@ -3065,24 +3254,56 @@
     const bp = state.blueprint;
     const p = state.players[0];
 
-    // Spawn reinforcement officers based on heat level
+    // Spawn reinforcement officers based on heat level (matching map copDelta)
+    const baseCops = Math.max(
+      0,
+      (TUNING.startingCops || 0) +
+        ((bp.world && typeof bp.world.copDelta === "number") ? bp.world.copDelta : 0)
+    );
     const desiredCops =
-      TUNING.startingCops +
+      baseCops +
       (state.heatLevel >= 2 ? 1 : 0) +
       (state.heatLevel >= 3 ? 1 : 0) +
       (state.heatLevel >= 4 ? 1 : 0);
     if (state.cops.length < desiredCops) {
-      const swNodes =
+      const swNodesRaw =
         bp.sidewalkNodes && bp.sidewalkNodes.length
           ? bp.sidewalkNodes
           : bp.patrolNodes.filter((n) => n.kind === "road");
-      const farNode = [...swNodes]
+      const swNodes = swNodesRaw.filter((n) => !n.isPerimeterSidewalk);
+      const validSw = swNodes.length ? swNodes : swNodesRaw;
+      const farNode = [...validSw]
         .sort((a, b) => dist(b.x, b.y, p.x, p.y) - dist(a.x, a.y, p.x, p.y))[0];
       const newCop = spawnCop(state, `cop_${state.nextCopId++}`, farNode.id, true);
       setCopInvestigate(state, newCop, p.x, p.y, 18.0, true);
       state.cops.push(newCop);
       addPopup(state, newCop.x, newCop.y - 18, "BACKUP!", "#60a5fa");
     }
+
+    const peripheralR = TUNING.copPeripheralRadius || 54;
+    const scanBaseAmp = TUNING.copScanAmp != null ? TUNING.copScanAmp : 0.58;
+    const scanJunctionAmp = TUNING.copScanJunctionAmp != null ? TUNING.copScanJunctionAmp : 0.88;
+    const scanJunctionMult = TUNING.copScanJunctionSpeedMult != null ? TUNING.copScanJunctionSpeedMult : 1.35;
+    const hotspots = state.scanHotspots || [];
+    const advancePatrolRoute = (cop) => {
+      if (cop.role === "free_roam" && cop.roamWaypoints && cop.roamWaypoints.length >= 2) {
+        cop.roamIndex = (cop.roamIndex + 1) % cop.roamWaypoints.length;
+        return;
+      }
+      if (
+        (cop.role === "inner_perimeter" || cop.role === "building_circuit") &&
+        cop.patrolRoute &&
+        cop.patrolRoute.length >= 2
+      ) {
+        cop.prevNode = cop.targetNode;
+        cop.routeIndex = (cop.routeIndex + 1) % cop.patrolRoute.length;
+        cop.targetNode = cop.patrolRoute[cop.routeIndex];
+        return;
+      }
+      const next = pickNextPatrolNode(state, cop);
+      cop.prevNode = cop.targetNode;
+      cop.targetNode = next;
+    };
 
     for (const cop of state.cops) {
       if (cop.dead) continue;
@@ -3094,7 +3315,7 @@
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
       const inCone = dToP <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
-      const seesPlayer = (inCone || dToP <= 32) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+      const seesPlayer = (inCone || dToP <= peripheralR) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
 
       // Doing a visible crime in front of a cop flags you immediately; otherwise clean players can walk right past!
       const caughtRedHanded =
@@ -3139,15 +3360,69 @@
 
       if (cop.state === "patrol") {
         const swNodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
-        const node = swNodes[cop.targetNode];
-        cop.scanPhase += dt * cop.scanSpeed;
-        if (node) {
-          targetX = node.x;
-          targetY = node.y;
-          if (dist(cop.x, cop.y, node.x, node.y) < 14) {
-            const next = pickNextPatrolNode(state, cop);
-            cop.prevNode = cop.targetNode;
-            cop.targetNode = next;
+        let nearHotspot = false;
+        for (let hi = 0; hi < hotspots.length; hi++) {
+          const hs = hotspots[hi];
+          if (Math.abs(cop.x - hs.x) < 140 && Math.abs(cop.y - hs.y) < 140 && dist(cop.x, cop.y, hs.x, hs.y) < 140) {
+            nearHotspot = true;
+            break;
+          }
+        }
+        const targetScanAmp = nearHotspot ? scanJunctionAmp : scanBaseAmp;
+        const curAmp = cop.curScanAmp != null ? cop.curScanAmp : scanBaseAmp;
+        cop.curScanAmp = curAmp + (targetScanAmp - curAmp) * clamp(dt * 4, 0, 1);
+        cop.scanPhase += dt * cop.scanSpeed * (nearHotspot ? scanJunctionMult : 1);
+
+        if (cop.role === "free_roam" && cop.roamWaypoints && cop.roamWaypoints.length >= 2) {
+          const wp = cop.roamWaypoints[cop.roamIndex % cop.roamWaypoints.length];
+          if (wp) {
+            targetX = wp.x;
+            targetY = wp.y;
+            if (dist(cop.x, cop.y, wp.x, wp.y) < 28) {
+              advancePatrolRoute(cop);
+              const nextWp = cop.roamWaypoints[cop.roamIndex % cop.roamWaypoints.length];
+              if (nextWp) {
+                targetX = nextWp.x;
+                targetY = nextWp.y;
+              }
+            }
+          }
+        } else if (
+          (cop.role === "inner_perimeter" || cop.role === "building_circuit") &&
+          cop.patrolRoute &&
+          cop.patrolRoute.length >= 2
+        ) {
+          const rIdx = cop.routeIndex % cop.patrolRoute.length;
+          const nodeId = cop.patrolRoute[rIdx];
+          const node = swNodes[nodeId];
+          if (node) {
+            targetX = node.x;
+            targetY = node.y;
+            const nextNodeId = cop.patrolRoute[(rIdx + 1) % cop.patrolRoute.length];
+            const nextNode = swNodes[nextNodeId];
+            let arrivalR = 24;
+            if (nextNode) {
+              const a1 = Math.atan2(node.y - cop.y, node.x - cop.x);
+              const a2 = Math.atan2(nextNode.y - node.y, nextNode.x - node.x);
+              if (Math.abs(angleDiff(a1, a2)) > 0.61) arrivalR = 28;
+            }
+            if (dist(cop.x, cop.y, node.x, node.y) < arrivalR) {
+              advancePatrolRoute(cop);
+              const n2 = swNodes[cop.patrolRoute[cop.routeIndex % cop.patrolRoute.length]];
+              if (n2) {
+                targetX = n2.x;
+                targetY = n2.y;
+              }
+            }
+          }
+        } else {
+          const node = swNodes[cop.targetNode];
+          if (node) {
+            targetX = node.x;
+            targetY = node.y;
+            if (dist(cop.x, cop.y, node.x, node.y) < 24) {
+              advancePatrolRoute(cop);
+            }
           }
         }
         speed = getCopSpeed(state, "patrol");
@@ -3181,9 +3456,37 @@
         if (cop.searchTimer <= 0) {
           cop.state = "patrol";
           cop.openedFire = false;
-          cop.targetNode = nearestSidewalkNode(bp, cop.x, cop.y);
           cop.prevNode = -1;
           cop.pathTimer = 0;
+          cop.stuckTimer = 0;
+          cop.stuckCount = 0;
+          if (cop.role === "free_roam" && cop.roamWaypoints && cop.roamWaypoints.length >= 2) {
+            let bestI = 0;
+            let bestD = Infinity;
+            for (let ri = 0; ri < cop.roamWaypoints.length; ri++) {
+              const d = dist(cop.x, cop.y, cop.roamWaypoints[ri].x, cop.roamWaypoints[ri].y);
+              if (d < bestD) { bestD = d; bestI = ri; }
+            }
+            cop.roamIndex = bestI;
+          } else if (
+            (cop.role === "inner_perimeter" || cop.role === "building_circuit") &&
+            cop.patrolRoute &&
+            cop.patrolRoute.length >= 2
+          ) {
+            const swNodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
+            let bestI = 0;
+            let bestD = Infinity;
+            for (let ri = 0; ri < cop.patrolRoute.length; ri++) {
+              const sn = swNodes[cop.patrolRoute[ri]];
+              if (!sn) continue;
+              const d = dist(cop.x, cop.y, sn.x, sn.y);
+              if (d < bestD) { bestD = d; bestI = ri; }
+            }
+            cop.routeIndex = bestI;
+            cop.targetNode = cop.patrolRoute[bestI];
+          } else {
+            cop.targetNode = nearestSidewalkNode(bp, cop.x, cop.y);
+          }
         }
       }
 
@@ -3298,42 +3601,59 @@
         cop.aimWindup = Math.max(0, cop.aimWindup - dt * 1.5);
       }
 
+      let moveAng = cop.angle;
       if (speed > 0) {
         const dx = moveX - cop.x;
         const dy = moveY - cop.y;
         const d = Math.hypot(dx, dy);
         if (d > 2) {
-          const scanOffset = cop.state === "patrol" ? Math.sin(cop.scanPhase) * cop.scanAmp : 0;
-          const desiredAng = Math.atan2(dy, dx) + scanOffset;
+          moveAng = Math.atan2(dy, dx);
+          const scanAmp = cop.curScanAmp != null ? cop.curScanAmp : scanBaseAmp;
+          const scanOffset = cop.state === "patrol" ? Math.sin(cop.scanPhase) * scanAmp : 0;
+          const desiredAng = moveAng + scanOffset;
           cop.angle += angleDiff(cop.angle, desiredAng) * clamp(dt * 8, 0, 1);
           moveEntityWithCollisions(cop, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
         }
       }
 
-      // Simple unstuck nudge + replan if a wall corner catches a cop
-      const moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+      // Corner-clearance slide nudge + stuck recovery fallback so cops never stall on corners
+      let moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+      if (speed > 0 && moved < speed * dt * 0.45) {
+        const lx = -Math.sin(moveAng);
+        const ly = Math.cos(moveAng);
+        const leftClear = hasClearWalkLine(state, cop.x, cop.y, cop.x + lx * 26, cop.y + ly * 26, cop.radius);
+        const rightClear = hasClearWalkLine(state, cop.x, cop.y, cop.x - lx * 26, cop.y - ly * 26, cop.radius);
+        const sign = leftClear && !rightClear ? 1 : !leftClear && rightClear ? -1 : ((cop.variantIdx & 1) ? 1 : -1);
+        moveEntityWithCollisions(cop, lx * sign * speed * 0.65, ly * sign * speed * 0.65, dt, bp, state.lockedDoors);
+        moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+      }
+
       if (speed > 0 && moved < speed * dt * 0.18) {
         cop.stuckTimer += dt;
-        if (cop.stuckTimer > 0.65) {
+        if (cop.stuckTimer > 0.5) {
           cop.stuckTimer = 0;
+          cop.path = null;
           cop.pathTimer = 0;
-          if (cop.state === "patrol") {
-            cop.targetNode = pickNextPatrolNode(state, cop);
-          } else {
-            // Sidestep perpendicular
-            const side = Math.random() < 0.5 ? Math.PI / 2 : -Math.PI / 2;
-            moveEntityWithCollisions(
-              cop,
-              Math.cos(cop.angle + side) * speed * 1.4,
-              Math.sin(cop.angle + side) * speed * 1.4,
-              0.2,
-              bp,
-              state.lockedDoors
-            );
+          cop.stuckCount = (cop.stuckCount || 0) + 1;
+          const lx = -Math.sin(moveAng);
+          const ly = Math.cos(moveAng);
+          const sideSign = cop.stuckCount % 2 === 1 ? 1 : -1;
+          moveEntityWithCollisions(
+            cop,
+            lx * sideSign * speed * 1.4,
+            ly * sideSign * speed * 1.4,
+            0.2,
+            bp,
+            state.lockedDoors
+          );
+          if (cop.stuckCount >= 2 && cop.state === "patrol") {
+            advancePatrolRoute(cop);
+            cop.stuckCount = 0;
           }
         }
-      } else {
+      } else if (moved >= speed * dt * 0.35) {
         cop.stuckTimer = 0;
+        cop.stuckCount = 0;
       }
       cop.prevX = cop.x;
       cop.prevY = cop.y;

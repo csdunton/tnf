@@ -2820,6 +2820,67 @@
       );
     }
 
+    function queueWorldPolyFloor(pts, yElev, mat, tileSize = 64, renderOrder = 0) {
+      if (!Array.isArray(pts) || pts.length < 3) return;
+      const ts = tileSize || 64;
+      const key = `${mat.uuid}_${renderOrder}`;
+      let b = worldBatches.get(key);
+      if (!b) {
+        b = { mat, renderOrder, pos: [], norm: [], uv: [], idx: [] };
+        worldBatches.set(key, b);
+      }
+      const p0 = pts[0];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const p1 = pts[i];
+        const p2 = pts[i + 1];
+        const dx1 = p1[0] - p0[0], dz1 = p1[1] - p0[1];
+        const dx2 = p2[0] - p0[0], dz2 = p2[1] - p0[1];
+        const ny = dz1 * dx2 - dx1 * dz2;
+        const tri = ny >= 0 ? [p0, p1, p2] : [p0, p2, p1];
+        const base = b.pos.length / 3;
+        for (let k = 0; k < 3; k++) {
+          const px = tri[k][0];
+          const pz = tri[k][1];
+          b.pos.push(px, yElev, pz);
+          b.norm.push(0, 1, 0);
+          b.uv.push(px / ts, pz / ts);
+        }
+        b.idx.push(base, base + 1, base + 2);
+      }
+    }
+
+    function queueOrientedBox(x1, z1, x2, z2, y0, h, thick, mat, tileU = 96, tileV = 96, renderOrder = 0) {
+      const dx = x2 - x1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-4 || h <= 0 || thick <= 0) return;
+      const tx = dx / len;
+      const tz = dz / len;
+      // (t) x (n) = +Y when n = (tz, -tx)
+      const nx = tz;
+      const nz = -tx;
+      const ht = thick * 0.5;
+      const y1 = y0 + h;
+      const tu = tileU || 96;
+      const tv = tileV || 96;
+
+      const aFx = x1 - nx * ht, aFz = z1 - nz * ht;
+      const bFx = x2 - nx * ht, bFz = z2 - nz * ht;
+      const aBx = x1 + nx * ht, aBz = z1 + nz * ht;
+      const bBx = x2 + nx * ht, bBz = z2 + nz * ht;
+
+      // -n side
+      pushWorldQuad(mat, [aFx, y0, aFz], [bFx, y0, bFz], [bFx, y1, bFz], [aFx, y1, aFz], -nx, 0, -nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      // +n side
+      pushWorldQuad(mat, [bBx, y0, bBz], [aBx, y0, aBz], [aBx, y1, aBz], [bBx, y1, bBz], nx, 0, nz, 0, y0 / tv, len / tu, y0 / tv, len / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      // -t cap
+      pushWorldQuad(mat, [aBx, y0, aBz], [aFx, y0, aFz], [aFx, y1, aFz], [aBx, y1, aBz], -tx, 0, -tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      // +t cap
+      pushWorldQuad(mat, [bFx, y0, bFz], [bBx, y0, bBz], [bBx, y1, bBz], [bFx, y1, bFz], tx, 0, tz, 0, y0 / tv, thick / tu, y0 / tv, thick / tu, y1 / tv, 0, y1 / tv, renderOrder);
+      // +Y top
+      pushWorldQuad(mat, [aFx, y1, aFz], [bFx, y1, bFz], [bBx, y1, bBz], [aBx, y1, aBz], 0, 1, 0, 0, 0, len / tu, 0, len / tu, thick / tv, 0, thick / tv, renderOrder);
+    }
+
     // Batched merged decal geometry builder (renders all decals in ~2 draw calls)
     const decalBatches = new Map();
     const _decVec = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -2855,28 +2916,6 @@
       }
       b.uv.push(uv.u0, uv.v0, uv.u1, uv.v0, uv.u1, uv.v1, uv.u0, uv.v1);
       b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-
-    function flushDecalBatches() {
-      let drawCalls = 0;
-      for (const b of decalBatches.values()) {
-        if (!b.idx.length) continue;
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
-        geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
-        geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
-        geo.setAttribute("color", new THREE.Float32BufferAttribute(b.col, 3));
-        geo.setIndex(b.idx);
-        geo.computeBoundingSphere();
-        const mesh = new THREE.Mesh(geo, b.mat);
-        mesh.renderOrder = b.renderOrder;
-        mesh.frustumCulled = false;
-        worldGroup.add(mesh);
-        trackDisposable(geo);
-        drawCalls++;
-      }
-      decalBatches.clear();
-      return drawCalls;
     }
 
     function flushWorldBatches() {
@@ -3261,11 +3300,16 @@
           ctx.stroke();
         }
       });
+      const isFreeformCity = Boolean(bp.world && bp.world.cityShape === "freeform");
       const asphaltAlbedo = trackDisposable(asphaltAlbedoBase.clone());
       asphaltAlbedo.needsUpdate = true;
       asphaltAlbedo.wrapS = THREE.RepeatWrapping;
       asphaltAlbedo.wrapT = THREE.RepeatWrapping;
-      asphaltAlbedo.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
+      if (isFreeformCity) {
+        asphaltAlbedo.repeat.set(1, 1);
+      } else {
+        asphaltAlbedo.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
+      }
 
       // Companion roughness map: bright = dry matte asphalt, dark patches = damp reflective sheen
       const asphaltRoughBase = makeCanvasTex("asphalt_rough_256", 256, (ctx, s) => {
@@ -3302,7 +3346,11 @@
       asphaltRough.needsUpdate = true;
       asphaltRough.wrapS = THREE.RepeatWrapping;
       asphaltRough.wrapT = THREE.RepeatWrapping;
-      asphaltRough.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
+      if (isFreeformCity) {
+        asphaltRough.repeat.set(1, 1);
+      } else {
+        asphaltRough.repeat.set(Math.max(1, roadRepeatW / 144), Math.max(1, roadRepeatH / 144));
+      }
 
       // Use MeshStandardMaterial ONLY on the road so streetlights stretch into subtle damp reflections cheaply
       const asphaltTexMat = trackDisposable(
@@ -3354,6 +3402,32 @@
       );
       const perimWalkMat = trackDisposable(
         getTiledMaterial("perim_slab", "#282e3a", (ctx, s) => drawConcreteSlabs(ctx, s, true), 128, 128, 128)
+      );
+      const deadGrassMat = trackDisposable(
+        getTiledMaterial("corner_dead_grass", "#3e402b", (ctx, s) => {
+          const gr = makeLcg(77213);
+          // Dry olive-brown patches & exposed dirt
+          for (let i = 0; i < 8; i++) {
+            const px = gr() * s;
+            const py = gr() * s;
+            const pr = 12 + gr() * 22;
+            const g = ctx.createRadialGradient(px, py, 2, px, py, pr);
+            g.addColorStop(0, "rgba(74, 58, 38, 0.45)");
+            g.addColorStop(1, "rgba(74, 58, 38, 0.0)");
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Sparse dry grass blades & dust grit
+          for (let i = 0; i < 240; i++) {
+            ctx.fillStyle = i % 3 === 0 ? "rgba(122, 118, 66, 0.28)" : "rgba(28, 24, 16, 0.22)";
+            ctx.fillRect(gr() * s, gr() * s, 2, 3);
+          }
+        }, 96, 96, 96)
+      );
+      const blankConcreteMat = trackDisposable(
+        getTiledMaterial("corner_blank_concrete", "#2c3340", (ctx, s) => drawConcreteSlabs(ctx, s, true), 96, 96, 96)
       );
       const parkMat = getSimpleMat("park_grass_mat", 0xffffff, { map: parkGrassTex });
       const alleyGrungeTex = makeCanvasTex("alley_grunge_tex", 128, (ctx, s) => {
@@ -3465,7 +3539,18 @@
 
       for (const z of bp.zones || []) {
         if (z.kind === "road") {
-          addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.08, asphaltTexMat);
+          if (isFreeformCity) {
+            queueWorldFloor(z.x, z.y, z.w, z.h, 0.08, asphaltTexMat, 144);
+          } else {
+            addFlatRect(worldGroup, z.x, z.y, z.w, z.h, 0.08, asphaltTexMat);
+          }
+        } else if (z.kind === "dead_grass" || z.kind === "blank_concrete") {
+          const cornerMat = z.kind === "dead_grass" ? deadGrassMat : blankConcreteMat;
+          if (Array.isArray(z.polygon) && z.polygon.length >= 3) {
+            queueWorldPolyFloor(z.polygon, 0.21, cornerMat, 96);
+          } else {
+            queueWorldFloor(z.x, z.y, z.w, z.h, 0.21, cornerMat, 96);
+          }
         } else if (z.kind === "sidewalk") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.22, sidewalkMat, 96);
         } else if (z.kind === "perimeter_sidewalk") {
@@ -3687,7 +3772,15 @@
           }
         }
         const isIntersection = nodes.map((_, i) => hasH[i] && hasV[i]);
-        const trimDist = rw / 2 + cwSetback + cwLen + 10;
+        const cwList = Array.isArray(bp.crosswalks) ? bp.crosswalks : null;
+        const cwArmSet = new Set();
+        if (cwList) {
+          for (let i = 0; i < cwList.length; i++) {
+            cwArmSet.add(`${cwList[i].nodeId}_${cwList[i].arm}`);
+          }
+        }
+        const trimDistCw = rw / 2 + cwSetback + cwLen + 10;
+        const trimDistPlain = rw / 2 + 12;
         const cwCenter = rw / 2 + cwSetback + cwLen / 2;
         const curbMargin = 10;
         const stripeThick = 7;
@@ -3695,6 +3788,9 @@
         const stripeCount = Math.max(5, Math.round(usableSpan / 14) | 1);
         const step = stripeCount > 1 ? (usableSpan - stripeThick) / (stripeCount - 1) : 0;
         const startOff = -usableSpan / 2 + stripeThick / 2;
+
+        const armNameFromDir = (ux0, uy0) =>
+          Math.abs(ux0) > Math.abs(uy0) ? (ux0 > 0 ? "E" : "W") : (uy0 > 0 ? "S" : "N");
 
         for (const [a, b] of edges) {
           const na = nodes[a];
@@ -3708,8 +3804,10 @@
           const uy = dy / len;
 
           // Trimmed dashed yellow center lines (+ subtle white lane dividers on widened roads)
-          const trimA = isIntersection[a] ? trimDist : 0;
-          const trimB = isIntersection[b] ? trimDist : 0;
+          const hasCwA = cwList ? cwArmSet.has(`${a}_${armNameFromDir(ux, uy)}`) : isIntersection[a];
+          const hasCwB = cwList ? cwArmSet.has(`${b}_${armNameFromDir(-ux, -uy)}`) : isIntersection[b];
+          const trimA = isIntersection[a] ? (hasCwA ? trimDistCw : trimDistPlain) : 0;
+          const trimB = isIntersection[b] ? (hasCwB ? trimDistCw : trimDistPlain) : 0;
           if (len > trimA + trimB + 4) {
             const segLen = len - trimA - trimB;
             for (let s = 0; s < segLen; s += 34) {
@@ -3742,8 +3840,8 @@
             }
           }
 
-          // White zebra crosswalk stripes
-          if (len >= cwCenter * 2 + cwLen) {
+          // Legacy fallback if blueprint lacks selective crosswalks array
+          if (!cwList && len >= cwCenter * 2 + cwLen) {
             if (Math.abs(dx) > Math.abs(dy)) {
               const dir = dx > 0 ? 1 : -1;
               if (isIntersection[a]) {
@@ -3787,6 +3885,28 @@
                     addFlatRect(worldGroup, sx, sy, stripeThick, cwLen, 0.14, cwMat);
                   }
                 }
+              }
+            }
+          }
+        }
+
+        // Selective white zebra crosswalk stripes from bp.crosswalks only
+        if (cwList) {
+          for (let ci = 0; ci < cwList.length; ci++) {
+            const cw = cwList[ci];
+            if (cw.axis === "v") {
+              for (let i = 0; i < stripeCount; i++) {
+                const off = startOff + i * step;
+                const sx = cw.cx - cwLen / 2;
+                const sy = cw.cy + off - stripeThick / 2;
+                addFlatRect(worldGroup, sx, sy, cwLen, stripeThick, 0.14, cwMat);
+              }
+            } else {
+              for (let i = 0; i < stripeCount; i++) {
+                const off = startOff + i * step;
+                const sx = cw.cx + off - stripeThick / 2;
+                const sy = cw.cy - cwLen / 2;
+                addFlatRect(worldGroup, sx, sy, stripeThick, cwLen, 0.14, cwMat);
               }
             }
           }
@@ -5235,10 +5355,59 @@
             addBox(worldGroup, w.x, 0, w.y, w.w, 38, w.h, fenceMat);
           }
         } else if (w.kind === "perimeter") {
+          if (w.shape === "diagonal") {
+            const thick = w.thickness || 20;
+            const segLen = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+            queueOrientedBox(w.x1, w.y1, w.x2, w.y2, 0, 110, thick, perimMat, 96, 96);
+            // Mitered coping cap & inward base plinth
+            const dx = (w.x2 - w.x1) / (segLen || 1);
+            const dz = (w.y2 - w.y1) / (segLen || 1);
+            const capExt = thick * 0.18;
+            queueOrientedBox(
+              w.x1 - dx * capExt,
+              w.y1 - dz * capExt,
+              w.x2 + dx * capExt,
+              w.y2 + dz * capExt,
+              110,
+              5,
+              thick + 4,
+              perimCopingMat,
+              96,
+              96
+            );
+            const inNx = w.inwardNx || 0;
+            const inNz = w.inwardNy || 0;
+            queueOrientedBox(
+              w.x1 + inNx * (thick * 0.5 + 1),
+              w.y1 + inNz * (thick * 0.5 + 1),
+              w.x2 + inNx * (thick * 0.5 + 1),
+              w.y2 + inNz * (thick * 0.5 + 1),
+              0,
+              8,
+              2,
+              perimCopingMat,
+              96,
+              96
+            );
+            // Subtle batched graffiti/street decal on the inward diagonal face
+            if (segLen >= 108) {
+              const pHash = Math.abs(Math.round((w.x1 + w.x2) * 7 + (w.y1 + w.y2) * 11));
+              const pool = (pHash % 4 === 0) ? EXT_DECAL_POOL : EXT_DECAL_POOL_STREET;
+              const dec = pool[(pHash >>> 3) % pool.length];
+              const sc = Math.min(1.0, (segLen - 28) / Math.max(1, dec.w));
+              const midX = (w.x1 + w.x2) * 0.5 + inNx * (thick * 0.5 + 0.45);
+              const midZ = (w.y1 + w.y2) * 0.5 + inNz * (thick * 0.5 + 0.45);
+              const ry = Math.atan2(inNx, inNz);
+              const tint = dec.tintable ? GRAFFITI_TINTS[(pHash >>> 5) % GRAFFITI_TINTS.length] : 0xffffff;
+              pushDecalQuad(wallDecalMat, dec.key, midX, 42, midZ, dec.w * sc, dec.h * sc, 0, ry, 0, tint, 1);
+              _perimeterDecalCount++;
+            }
+            continue;
+          }
           queueWorldBox(w.x, 0, w.y, w.w, 110, w.h, perimMat, 96, 96);
           const perimChance = Math.round(WORLD_POLISH.perimeterDecalChance * 100);
           if (w.w > w.h) {
-            const isNorth = w.y < worldH / 2;
+            const isNorth = w.inwardSide ? w.inwardSide === "S" : (w.y < worldH / 2);
             const inZ = isNorth ? w.y + w.h : w.y - 6;
             const capZ = isNorth ? w.y + w.h : w.y - 8;
             const plinthZ = isNorth ? w.y + w.h : w.y - 2;
@@ -5295,7 +5464,7 @@
               }
             }
           } else {
-            const isWest = w.x < worldW / 2;
+            const isWest = w.inwardSide ? w.inwardSide === "E" : (w.x < worldW / 2);
             const inX = isWest ? w.x + w.w : w.x - 6;
             const capX = isWest ? w.x + w.w : w.x - 8;
             const plinthX = isWest ? w.x + w.w : w.x - 2;
@@ -5370,51 +5539,107 @@
       if (!bp.isHideout && bp.roadCentersX && bp.roadCentersY) {
         const roadW = bp.world.roadWidth || 288;
         const cwLen = bp.world.crosswalkWidth || 68;
-        const interClear = Math.max(roadW * WORLD_POLISH.stormGrateInterMult, roadW / 2 + cwLen + 20);
+        const cwListForClear = Array.isArray(bp.crosswalks) ? bp.crosswalks : null;
+        const interClear = cwListForClear
+          ? (roadW / 2 + 14)
+          : Math.max(roadW * WORLD_POLISH.stormGrateInterMult, roadW / 2 + cwLen + 20);
         const nearInter = (x, y) => {
           for (let iy = 0; iy < bp.roadCentersY.length; iy++) {
             for (let ix = 0; ix < bp.roadCentersX.length; ix++) {
               if (Math.hypot(x - bp.roadCentersX[ix], y - bp.roadCentersY[iy]) < interClear) return true;
             }
           }
+          if (cwListForClear) {
+            for (let i = 0; i < cwListForClear.length; i++) {
+              const r = cwListForClear[i].rect;
+              if (r && x >= r.x - 16 && x <= r.x + r.w + 16 && y >= r.y - 16 && y <= r.y + r.h + 16) return true;
+            }
+          }
           return false;
         };
-        const minC = (bp.world.borderWall || 20) + (bp.world.sidewalkWidth || 96) + 20;
-        const maxWX = worldW - minC;
-        const maxWY = worldH - minC;
         const manholeLaneOff = Math.round(roadW * 0.22);
-        for (const ry of bp.roadCentersY) {
-          for (let x = minC + 100; x < maxWX; x += 260) {
-            if (nearInter(x, ry)) continue;
-            const h = Math.abs(Math.round(x * 7 + ry * 13));
-            const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
-            pushDecalQuad(roadDecalMat, "road_manhole", x, 0.16, ry + laneOff, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
-            _roadDecalCount++;
+        if (isFreeformCity && bp.patrolNodes && bp.patrolEdges) {
+          for (const [a, b] of bp.patrolEdges) {
+            const na = bp.patrolNodes[a];
+            const nb = bp.patrolNodes[b];
+            if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+            if (Math.abs(na.y - nb.y) < 1) {
+              const xMin = Math.min(na.x, nb.x);
+              const xMax = Math.max(na.x, nb.x);
+              const ry = na.y;
+              for (let x = xMin + 140; x < xMax - 120; x += 260) {
+                if (nearInter(x, ry)) continue;
+                const h = Math.abs(Math.round(x * 7 + ry * 13));
+                const laneOff = (h % 2) ? manholeLaneOff : -manholeLaneOff;
+                pushDecalQuad(roadDecalMat, "road_manhole", x, 0.16, ry + laneOff, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+                _roadDecalCount++;
+              }
+              for (let x = xMin + 100; x < xMax - 100; x += 230) {
+                if (nearInter(x, ry)) continue;
+                const h = Math.abs(Math.round(x * 11 + ry * 17));
+                if (h % 3 === 0) continue;
+                const side = (h % 2) ? 1 : -1;
+                pushDecalQuad(roadDecalMat, "road_storm_grate", x, 0.16, ry + side * (roadW / 2 - 10), 24, 14, -Math.PI / 2, 0, 0, 0xffffff, 1);
+                _roadDecalCount++;
+              }
+            } else {
+              const yMin = Math.min(na.y, nb.y);
+              const yMax = Math.max(na.y, nb.y);
+              const rx = na.x;
+              for (let y = yMin + 140; y < yMax - 120; y += 260) {
+                if (nearInter(rx, y)) continue;
+                const h = Math.abs(Math.round(rx * 13 + y * 7));
+                const laneOff = (h % 2) ? manholeLaneOff : -manholeLaneOff;
+                pushDecalQuad(roadDecalMat, "road_manhole", rx + laneOff, 0.16, y, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+                _roadDecalCount++;
+              }
+              for (let y = yMin + 100; y < yMax - 100; y += 230) {
+                if (nearInter(rx, y)) continue;
+                const h = Math.abs(Math.round(rx * 19 + y * 11));
+                if (h % 3 === 0) continue;
+                const side = (h % 2) ? 1 : -1;
+                pushDecalQuad(roadDecalMat, "road_storm_grate", rx + side * (roadW / 2 - 10), 0.16, y, 24, 14, -Math.PI / 2, 0, Math.PI / 2, 0xffffff, 1);
+                _roadDecalCount++;
+              }
+            }
           }
-          for (let x = minC + 60; x < maxWX; x += 230) {
-            if (nearInter(x, ry)) continue;
-            const h = Math.abs(Math.round(x * 11 + ry * 17));
-            if (h % 3 === 0) continue;
-            const side = (h % 2) ? 1 : -1;
-            pushDecalQuad(roadDecalMat, "road_storm_grate", x, 0.16, ry + side * (roadW / 2 - 10), 24, 14, -Math.PI / 2, 0, 0, 0xffffff, 1);
-            _roadDecalCount++;
+        } else {
+          const minC = (bp.world.borderWall || 20) + (bp.world.sidewalkWidth || 96) + 20;
+          const maxWX = worldW - minC;
+          const maxWY = worldH - minC;
+          for (const ry of bp.roadCentersY) {
+            for (let x = minC + 100; x < maxWX; x += 260) {
+              if (nearInter(x, ry)) continue;
+              const h = Math.abs(Math.round(x * 7 + ry * 13));
+              const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
+              pushDecalQuad(roadDecalMat, "road_manhole", x, 0.16, ry + laneOff, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+              _roadDecalCount++;
+            }
+            for (let x = minC + 60; x < maxWX; x += 230) {
+              if (nearInter(x, ry)) continue;
+              const h = Math.abs(Math.round(x * 11 + ry * 17));
+              if (h % 3 === 0) continue;
+              const side = (h % 2) ? 1 : -1;
+              pushDecalQuad(roadDecalMat, "road_storm_grate", x, 0.16, ry + side * (roadW / 2 - 10), 24, 14, -Math.PI / 2, 0, 0, 0xffffff, 1);
+              _roadDecalCount++;
+            }
           }
-        }
-        for (const rx of bp.roadCentersX) {
-          for (let y = minC + 120; y < maxWY; y += 260) {
-            if (nearInter(rx, y)) continue;
-            const h = Math.abs(Math.round(rx * 13 + y * 7));
-            const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
-            pushDecalQuad(roadDecalMat, "road_manhole", rx + laneOff, 0.16, y, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
-            _roadDecalCount++;
-          }
-          for (let y = minC + 70; y < maxWY; y += 230) {
-            if (nearInter(rx, y)) continue;
-            const h = Math.abs(Math.round(rx * 19 + y * 11));
-            if (h % 3 === 0) continue;
-            const side = (h % 2) ? 1 : -1;
-            pushDecalQuad(roadDecalMat, "road_storm_grate", rx + side * (roadW / 2 - 10), 0.16, y, 24, 14, -Math.PI / 2, 0, Math.PI / 2, 0xffffff, 1);
-            _roadDecalCount++;
+          for (const rx of bp.roadCentersX) {
+            for (let y = minC + 120; y < maxWY; y += 260) {
+              if (nearInter(rx, y)) continue;
+              const h = Math.abs(Math.round(rx * 13 + y * 7));
+              const laneOff = ((h % 2) ? manholeLaneOff : -manholeLaneOff);
+              pushDecalQuad(roadDecalMat, "road_manhole", rx + laneOff, 0.16, y, 26, 26, -Math.PI / 2, 0, (h % 6) * 0.5, 0xffffff, 1);
+              _roadDecalCount++;
+            }
+            for (let y = minC + 70; y < maxWY; y += 230) {
+              if (nearInter(rx, y)) continue;
+              const h = Math.abs(Math.round(rx * 19 + y * 11));
+              if (h % 3 === 0) continue;
+              const side = (h % 2) ? 1 : -1;
+              pushDecalQuad(roadDecalMat, "road_storm_grate", rx + side * (roadW / 2 - 10), 0.16, y, 24, 14, -Math.PI / 2, 0, Math.PI / 2, 0xffffff, 1);
+              _roadDecalCount++;
+            }
           }
         }
       }
@@ -5999,6 +6224,43 @@
             worldGroup.add(sigGroup);
             signalHeads.push({ pr, mat: lensMat, haloMat: sigHaloMat });
           }
+        } else if (pr.kind === "crosswalk_signal") {
+          const sigHousingMat = getSimpleMat("sigHousing", 0x0f172a);
+          const sigWalkLitMat = getBasicMat("sigWalkLit", 0x67e8f9);
+          const sigWalkDimMat = getBasicMat("sigWalkDim", 0x162630);
+          const sigWaitLitMat = getBasicMat("sigWaitLit", 0xfb923c);
+          const sigWaitDimMat = getBasicMat("sigWaitDim", 0x2b1810);
+          const ang = pr.signalAngle || 0;
+          const ry = -ang;
+          const fx = Math.cos(ang);
+          const fz = Math.sin(ang);
+          // Slim non-blocking curb pole & vertical dual-lens housing (shared instanced geometry/materials)
+          queueStaticInstance("cyl", metalMat, pr.x, 34, pr.y, 1.8, 68, 1.8);
+          queueStaticInstance("box", sigHousingMat, pr.x + fx * 3.0, 58, pr.y + fz * 3.0, 6, 18, 9, 0, ry, 0);
+          // Both physical lenses always visible (swap lit/unlit shared materials per frame)
+          const lensOff = 6.2;
+          const waitLens = new THREE.Mesh(unitPlaneGeo, sigWaitLitMat);
+          waitLens.position.set(pr.x + fx * lensOff, 62.5, pr.y + fz * lensOff);
+          waitLens.rotation.y = ry + Math.PI / 2;
+          waitLens.scale.set(5.2, 5.2, 1);
+          waitLens.visible = true;
+          worldGroup.add(waitLens);
+          const walkLens = new THREE.Mesh(unitPlaneGeo, sigWalkDimMat);
+          walkLens.position.set(pr.x + fx * lensOff, 53.5, pr.y + fz * lensOff);
+          walkLens.rotation.y = ry + Math.PI / 2;
+          walkLens.scale.set(5.2, 5.2, 1);
+          walkLens.visible = true;
+          worldGroup.add(walkLens);
+          signalHeads.push({
+            pr,
+            isDual: true,
+            walkLens,
+            waitLens,
+            walkLitMat: sigWalkLitMat,
+            walkDimMat: sigWalkDimMat,
+            waitLitMat: sigWaitLitMat,
+            waitDimMat: sigWaitDimMat
+          });
         } else if (pr.kind === "crosswalk_pole") {
           queueStaticInstance("cyl", metalMat, pr.x, 40, pr.y, 2.5, 80, 2.5);
           if (pr.signalAngle != null) {
@@ -7710,6 +7972,15 @@
         const isWalk = localT < half - 2.2;
         const isFlash = !isWalk && localT < half;
         const flashOn = isFlash && Math.floor(sigTime * 4) % 2 === 0;
+        if (sh.isDual) {
+          const targetWalk = isWalk ? sh.walkLitMat : sh.walkDimMat;
+          const targetWait = (!isWalk && (!isFlash || flashOn)) ? sh.waitLitMat : sh.waitDimMat;
+          if (sh.walkLens.material !== targetWalk) sh.walkLens.material = targetWalk;
+          if (sh.waitLens.material !== targetWait) sh.waitLens.material = targetWait;
+          sh.walkLens.visible = true;
+          sh.waitLens.visible = true;
+          continue;
+        }
         const targetTex = isWalk ? sigTexWalk : isFlash ? (flashOn ? sigTexWait : sigTexWaitDim) : sigTexWait;
         if (sh.mat.map !== targetTex) {
           sh.mat.map = targetTex;
@@ -7802,6 +8073,9 @@
       // Cops
       const liveCopIds = new Set();
       const rangeMult = state.heatLevel >= 3 ? 1.12 : 1;
+      const { TUNING } = window.TF.config;
+      const defCopRange = TUNING.copVisionRange || 340;
+      const defCopHalfAngle = TUNING.copVisionHalfAngle || 0.68;
       for (const cop of state.cops || []) {
         liveCopIds.add(cop.id);
         let fig = copMeshes.get(cop.id);
@@ -7817,9 +8091,9 @@
         animateHuman(fig, cop, "cop", state.time);
         if (!cop.dead) {
           const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
-          if (distToCam < 750) {
+          if (distToCam < 950) {
             const col = cop.state === "chase" ? 0xef4444 : cop.state === "investigate" ? 0xf59e0b : 0x3b82f6;
-            coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || 0.56, (cop.viewRange || 230) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14]);
+            coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || defCopHalfAngle, (cop.viewRange || defCopRange) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14]);
           }
         }
       }
@@ -9036,11 +9310,25 @@
 
     function buildMinimapStaticCanvas(bp, size) {
       const isDebug = Boolean(bp.isDebug);
-      const scale = isDebug
-        ? size / bp.world.width
-        : size / Math.max(bp.world.width, bp.world.height);
-      const canvasW = size;
-      const canvasH = Math.max(size, Math.ceil(bp.world.height * scale));
+      const ab = !isDebug && !bp.isHideout && bp.world && bp.world.activeBounds ? bp.world.activeBounds : null;
+      let scale;
+      let offsetX = 0;
+      let offsetY = 0;
+      let canvasW = size;
+      let canvasH;
+      if (ab && ab.width > 0 && ab.height > 0) {
+        const margin = 6;
+        const inner = Math.max(16, size - margin * 2);
+        scale = inner / Math.max(1, ab.width, ab.height);
+        offsetX = margin + (inner - ab.width * scale) * 0.5 - ab.minX * scale;
+        offsetY = margin + (inner - ab.height * scale) * 0.5 - ab.minY * scale;
+        canvasH = size;
+      } else {
+        scale = isDebug
+          ? size / bp.world.width
+          : size / Math.max(bp.world.width, bp.world.height);
+        canvasH = Math.max(size, Math.ceil(bp.world.height * scale));
+      }
       const mc = document.createElement("canvas");
       mc.width = canvasW;
       mc.height = canvasH;
@@ -9048,6 +9336,8 @@
 
       mctx.fillStyle = bp.isHideout ? "#141d17" : "#0b0f17";
       mctx.fillRect(0, 0, canvasW, canvasH);
+      mctx.save();
+      mctx.translate(offsetX, offsetY);
 
       if (bp.isHideout) {
         if (bp.yardRect) {
@@ -9123,6 +9413,19 @@
           } else if (z.kind === "pond" || z.kind === "water") {
             mctx.fillStyle = "#1e4e79";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "dead_grass" || z.kind === "blank_concrete") {
+            mctx.fillStyle = z.kind === "dead_grass" ? "#2c3324" : "#333a46";
+            if (Array.isArray(z.polygon) && z.polygon.length >= 3) {
+              mctx.beginPath();
+              mctx.moveTo(z.polygon[0][0] * scale, z.polygon[0][1] * scale);
+              for (let pi = 1; pi < z.polygon.length; pi++) {
+                mctx.lineTo(z.polygon[pi][0] * scale, z.polygon[pi][1] * scale);
+              }
+              mctx.closePath();
+              mctx.fill();
+            } else {
+              mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+            }
           }
         }
 
@@ -9165,6 +9468,15 @@
         // Walls, windows, counters, pillars, hedges, fences
         for (const w of bp.walls || []) {
           if (w.kind === "water" || w.kind === "vehicle") continue;
+          if (w.shape === "diagonal") {
+            mctx.strokeStyle = "#475569";
+            mctx.lineWidth = Math.max(1.5, (w.thickness || 20) * scale);
+            mctx.beginPath();
+            mctx.moveTo(w.x1 * scale, w.y1 * scale);
+            mctx.lineTo(w.x2 * scale, w.y2 * scale);
+            mctx.stroke();
+            continue;
+          }
           let col = "#64748b";
           if (w.kind === "window") col = "#38bdf8";
           else if (w.kind === "counter") col = "#8b6f47";
@@ -9192,8 +9504,9 @@
         }
         mctx.setLineDash([]);
       }
+      mctx.restore();
 
-      return { bp, canvas: mc, scale };
+      return { bp, canvas: mc, scale, offsetX, offsetY };
     }
 
     function isPointHiddenOnMinimap(state, x, y) {
@@ -9245,6 +9558,7 @@
 
       // Static cached roads, sidewalks, lots, interiors, walls
       hctx.drawImage(minimapCache.canvas, 0, 0);
+      hctx.translate(minimapCache.offsetX || 0, minimapCache.offsetY || 0);
 
       if (bp.isHideout) {
         if (bp.computerPoint) {
@@ -9306,11 +9620,30 @@
           hctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(3.5, d.w * scale), Math.max(2, d.h * scale));
         }
 
+        const { TUNING } = window.TF.config;
+        const mmRangeMult = state.heatLevel >= 3 ? 1.12 : 1;
+        const mmDefRange = TUNING.copVisionRange || 340;
+        const mmDefHalf = TUNING.copVisionHalfAngle || 0.68;
         for (const cop of state.cops || []) {
           if (cop.dead) continue;
+          const cx = cop.x * scale;
+          const cy = cop.y * scale;
+          const half = cop.viewHalfAngle || mmDefHalf;
+          const wedgeR = Math.min(44, (cop.viewRange || mmDefRange) * mmRangeMult * scale);
+          hctx.fillStyle =
+            cop.state === "chase"
+              ? "rgba(239, 68, 68, 0.28)"
+              : cop.state === "investigate"
+              ? "rgba(245, 158, 11, 0.24)"
+              : "rgba(96, 165, 250, 0.22)";
+          hctx.beginPath();
+          hctx.moveTo(cx, cy);
+          hctx.arc(cx, cy, wedgeR, cop.angle - half, cop.angle + half);
+          hctx.closePath();
+          hctx.fill();
           hctx.fillStyle = cop.state === "chase" ? "#ef4444" : "#60a5fa";
           hctx.beginPath();
-          hctx.arc(cop.x * scale, cop.y * scale, cop.state === "chase" ? 3.2 : 2.5, 0, Math.PI * 2);
+          hctx.arc(cx, cy, cop.state === "chase" ? 3.2 : 2.5, 0, Math.PI * 2);
           hctx.fill();
         }
       }

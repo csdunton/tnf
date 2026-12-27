@@ -198,14 +198,23 @@
 
   function buildCityBlueprint(seedInput, options) {
     const { createRng } = window.TF.rng;
-    const { TUNING, HOT_CATEGORIES, ITEMS, RARITY_INFO } = window.TF.config;
+    const cfg = window.TF.config;
+    const { TUNING, HOT_CATEGORIES, ITEMS, RARITY_INFO } = cfg;
 
     const isDebug = Boolean(options && options.debug);
     const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
     const rng = createRng(seed);
 
-    const cols = isDebug ? 6 : TUNING.gridCols;
-    const rows = isDebug ? 33 : TUNING.gridRows;
+    const citySize = isDebug ? "medium" : cfg.sanitizeCitySize(options && options.size);
+    const cityShape = isDebug ? "grid" : cfg.sanitizeCityShape(options && (options.type || options.shape));
+    const preset = cfg.CITY_PRESETS[citySize] || cfg.CITY_PRESETS.medium;
+    const cornerStyleMode = cfg.sanitizeCornerStyleMode(
+      options && options.cornerStyleMode != null ? options.cornerStyleMode : TUNING.cornerStyleMode
+    );
+
+    const cols = isDebug ? 6 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
+    const rows = isDebug ? 33 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
+    const targetTiles = isDebug ? cols * rows : preset.tileCount;
     const roadScale = TUNING.roadScale || 1;
     const sidewalkScale = TUNING.sidewalkScale || 1;
     const baseRoadW = TUNING.baseRoadWidth || 144;
@@ -231,9 +240,198 @@
     const worldW = borderOffset * 2 + roadGridW;
     const worldH = borderOffset * 2 + roadGridH;
 
+    const roadX0 = (ix) => borderOffset + ix * (lotSize + roadW);
+    const roadX1 = (ix) => roadX0(ix) + roadW;
+    const roadY0 = (iy) => borderOffset + iy * (lotSize + roadW);
+    const roadY1 = (iy) => roadY0(iy) + roadW;
+    const cellX = (gx) => roadX1(gx);
+    const cellY = (gy) => roadY1(gy);
+
+    // Build active tile mask (all true for grid/debug, connected N^2 cluster inside (N+1)x(N+1) for freeform)
+    const active = Array.from({ length: rows }, () => Array(cols).fill(cityShape !== "freeform" || isDebug));
+    const inBounds = (gx, gy) => gx >= 0 && gx < cols && gy >= 0 && gy < rows;
+    const isActive = (gx, gy) => inBounds(gx, gy) && active[gy][gx];
+
+    function countActiveComponents(mask) {
+      const seen = Array.from({ length: rows }, () => Array(cols).fill(false));
+      let comps = 0;
+      let total = 0;
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (!mask[gy][gx]) continue;
+          total++;
+          if (seen[gy][gx]) continue;
+          comps++;
+          const q = [[gx, gy]];
+          seen[gy][gx] = true;
+          while (q.length) {
+            const [cx, cy] = q.shift();
+            for (const [dx, dy] of dirs) {
+              const nx = cx + dx;
+              const ny = cy + dy;
+              if (inBounds(nx, ny) && mask[ny][nx] && !seen[ny][nx]) {
+                seen[ny][nx] = true;
+                q.push([nx, ny]);
+              }
+            }
+          }
+        }
+      }
+      return { components: comps, count: total };
+    }
+
+    function countConcaveExteriorCorners(mask) {
+      let c = 0;
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (mask[gy][gx]) continue;
+          const n = gy > 0 && mask[gy - 1][gx];
+          const s = gy < rows - 1 && mask[gy + 1][gx];
+          const w = gx > 0 && mask[gy][gx - 1];
+          const e = gx < cols - 1 && mask[gy][gx + 1];
+          if (n && w) c++;
+          if (n && e) c++;
+          if (s && w) c++;
+          if (s && e) c++;
+        }
+      }
+      return c;
+    }
+
+    function isMaskValidFreeform(mask, requireConcave) {
+      const stats = countActiveComponents(mask);
+      if (stats.count !== targetTiles || stats.components !== 1) return false;
+      // Avoid isolated 1-cell interior holes enclosed on all 4 sides
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (mask[gy][gx]) continue;
+          const n = gy > 0 && mask[gy - 1][gx];
+          const s = gy < rows - 1 && mask[gy + 1][gx];
+          const w = gx > 0 && mask[gy][gx - 1];
+          const e = gx < cols - 1 && mask[gy][gx + 1];
+          if (n && s && w && e) return false;
+        }
+      }
+      if (requireConcave && countConcaveExteriorCorners(mask) < 1) return false;
+      return true;
+    }
+
+    if (cityShape === "freeform" && !isDebug) {
+      const freeformRng = createRng(`${seed}_freeform_${citySize}`);
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      let chosenMask = null;
+
+      for (let attempt = 0; attempt < 10 && !chosenMask; attempt++) {
+        const mask = Array.from({ length: rows }, () => Array(cols).fill(false));
+        const innerCoords = [];
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            if (cols >= 3 && rows >= 3 && gx >= 1 && gx <= cols - 2 && gy >= 1 && gy <= rows - 2) {
+              innerCoords.push([gx, gy]);
+            }
+          }
+        }
+        const seedCell = innerCoords.length ? freeformRng.pick(innerCoords) : [Math.floor(cols / 2), Math.floor(rows / 2)];
+        mask[seedCell[1]][seedCell[0]] = true;
+        let placed = 1;
+        let minX = seedCell[0], maxX = seedCell[0], minY = seedCell[1], maxY = seedCell[1];
+
+        while (placed < targetTiles) {
+          const frontier = [];
+          const seen = new Set();
+          for (let gy = 0; gy < rows; gy++) {
+            for (let gx = 0; gx < cols; gx++) {
+              if (!mask[gy][gx]) continue;
+              for (const [dx, dy] of dirs) {
+                const nx = gx + dx;
+                const ny = gy + dy;
+                if (!inBounds(nx, ny) || mask[ny][nx]) continue;
+                const k = `${nx},${ny}`;
+                if (seen.has(k)) continue;
+                seen.add(k);
+                let adj = 0;
+                for (const [ax, ay] of dirs) {
+                  if (inBounds(nx + ax, ny + ay) && mask[ny + ay][nx + ax]) adj++;
+                }
+                const expandsX = nx < minX || nx > maxX;
+                const expandsY = ny < minY || ny > maxY;
+                let weight = adj === 2 ? 3.0 : adj === 1 ? 2.2 : adj === 3 ? 1.4 : 0.45;
+                if (expandsX || expandsY) weight += 1.6;
+                // Slightly bias against filling straight into a plain (N x N) corner block
+                const nextSpanX = Math.max(maxX, nx) - Math.min(minX, nx) + 1;
+                const nextSpanY = Math.max(maxY, ny) - Math.min(minY, ny) + 1;
+                if (nextSpanX === cols || nextSpanY === rows) weight += 0.35;
+                frontier.push({ gx: nx, gy: ny, weight });
+              }
+            }
+          }
+          if (!frontier.length) break;
+          let sumW = 0;
+          for (const f of frontier) sumW += f.weight;
+          let pick = freeformRng.next() * sumW;
+          let chosen = frontier[frontier.length - 1];
+          for (const f of frontier) {
+            pick -= f.weight;
+            if (pick <= 0) {
+              chosen = f;
+              break;
+            }
+          }
+          mask[chosen.gy][chosen.gx] = true;
+          placed++;
+          if (chosen.gx < minX) minX = chosen.gx;
+          if (chosen.gx > maxX) maxX = chosen.gx;
+          if (chosen.gy < minY) minY = chosen.gy;
+          if (chosen.gy > maxY) maxY = chosen.gy;
+        }
+
+        if (isMaskValidFreeform(mask, true)) {
+          chosenMask = mask;
+        }
+      }
+
+      if (!chosenMask) {
+        // Clean deterministic L-stepped fallback verified by BFS
+        const fb = Array.from({ length: rows }, () => Array(cols).fill(false));
+        const nBase = Math.max(1, cols - 1);
+        let placed = 0;
+        for (let gy = 0; gy < nBase && placed < targetTiles; gy++) {
+          for (let gx = 0; gx < nBase && placed < targetTiles; gx++) {
+            if (gy === nBase - 1 && gx === nBase - 1) continue;
+            fb[gy][gx] = true;
+            placed++;
+          }
+        }
+        // Step one tile into the outer margin so the silhouette always has a concave exterior corner
+        const extras = [[nBase, 0], [0, nBase], [nBase, 1], [1, nBase], [nBase - 1, nBase - 1]];
+        for (const [ex, ey] of extras) {
+          if (placed >= targetTiles) break;
+          if (inBounds(ex, ey) && !fb[ey][ex]) {
+            fb[ey][ex] = true;
+            placed++;
+          }
+        }
+        for (let gy = 0; gy < rows && placed < targetTiles; gy++) {
+          for (let gx = 0; gx < cols && placed < targetTiles; gx++) {
+            if (!fb[gy][gx]) {
+              fb[gy][gx] = true;
+              placed++;
+            }
+          }
+        }
+        chosenMask = fb;
+      }
+
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) active[gy][gx] = chosenMask[gy][gx];
+      }
+    }
+
     const zones = [];
     const walls = [];
     const lots = [];
+    const cornerTransitionLots = [];
     const lootSockets = [];
     const cameras = [];
     const civilians = [];
@@ -243,26 +441,405 @@
     const windows = [];
     const props = [];
 
-    // 1. Perimeter sidewalk, road network background, and outer city wall
-    zones.push({
-      kind: "perimeter_sidewalk",
-      x: borderWall,
-      y: borderWall,
-      w: worldW - borderWall * 2,
-      h: worldH - borderWall * 2
-    });
-    zones.push({
-      kind: "road",
-      x: borderOffset,
-      y: borderOffset,
-      w: roadGridW,
-      h: roadGridH
-    });
+    // Active road node/edge topology
+    const nodeActive = (ix, iy) =>
+      isActive(ix - 1, iy - 1) || isActive(ix, iy - 1) || isActive(ix - 1, iy) || isActive(ix, iy);
+    const hEdgeStructActive = (ix, iy) => isActive(ix, iy - 1) || isActive(ix, iy);
+    const vEdgeStructActive = (ix, iy) => isActive(ix - 1, iy) || isActive(ix, iy);
 
-    walls.push({ x: 0, y: 0, w: worldW, h: borderWall, kind: "perimeter" });
-    walls.push({ x: 0, y: worldH - borderWall, w: worldW, h: borderWall, kind: "perimeter" });
-    walls.push({ x: 0, y: borderWall, w: borderWall, h: worldH - borderWall * 2, kind: "perimeter" });
-    walls.push({ x: worldW - borderWall, y: borderWall, w: borderWall, h: worldH - borderWall * 2, kind: "perimeter" });
+    // 1. Perimeter sidewalk, road network background, corner transitions, and outer city wall
+    if (cityShape !== "freeform" || isDebug) {
+      zones.push({
+        kind: "perimeter_sidewalk",
+        x: borderWall,
+        y: borderWall,
+        w: worldW - borderWall * 2,
+        h: worldH - borderWall * 2
+      });
+      zones.push({
+        kind: "road",
+        x: borderOffset,
+        y: borderOffset,
+        w: roadGridW,
+        h: roadGridH
+      });
+
+      walls.push({ x: 0, y: 0, w: worldW, h: borderWall, kind: "perimeter", inwardSide: "S" });
+      walls.push({ x: 0, y: worldH - borderWall, w: worldW, h: borderWall, kind: "perimeter", inwardSide: "N" });
+      walls.push({ x: 0, y: borderWall, w: borderWall, h: worldH - borderWall * 2, kind: "perimeter", inwardSide: "E" });
+      walls.push({ x: worldW - borderWall, y: borderWall, w: borderWall, h: worldH - borderWall * 2, kind: "perimeter", inwardSide: "W" });
+    } else {
+      // Non-overlapping road geometry covering every active road node and active road segment
+      for (let iy = 0; iy <= rows; iy++) {
+        for (let ix = 0; ix <= cols; ix++) {
+          if (nodeActive(ix, iy)) {
+            zones.push({
+              kind: "road",
+              x: roadX0(ix),
+              y: roadY0(iy),
+              w: roadW,
+              h: roadW
+            });
+          }
+          if (ix < cols && hEdgeStructActive(ix, iy)) {
+            zones.push({
+              kind: "road",
+              x: cellX(ix),
+              y: roadY0(iy),
+              w: lotSize,
+              h: roadW
+            });
+          }
+          if (iy < rows && vEdgeStructActive(ix, iy)) {
+            zones.push({
+              kind: "road",
+              x: roadX0(ix),
+              y: cellY(iy),
+              w: roadW,
+              h: lotSize
+            });
+          }
+        }
+      }
+
+      // Compute exact union of expanded active envelopes E(gx, gy) on a tiny breakpoint grid
+      const xSet = new Set();
+      const ySet = new Set();
+      const envelopes = [];
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (!isActive(gx, gy)) continue;
+          const env = {
+            x0: roadX0(gx) - pad,
+            y0: roadY0(gy) - pad,
+            x1: roadX1(gx + 1) + pad,
+            y1: roadY1(gy + 1) + pad
+          };
+          envelopes.push(env);
+          xSet.add(env.x0);
+          xSet.add(env.x1);
+          ySet.add(env.y0);
+          ySet.add(env.y1);
+        }
+      }
+      const xs = Array.from(xSet).sort((a, b) => a - b);
+      const ys = Array.from(ySet).sort((a, b) => a - b);
+      const nxCells = xs.length - 1;
+      const nyCells = ys.length - 1;
+      const inside = Array.from({ length: nyCells }, () => Array(nxCells).fill(false));
+      for (let j = 0; j < nyCells; j++) {
+        const my = (ys[j] + ys[j + 1]) * 0.5;
+        for (let i = 0; i < nxCells; i++) {
+          const mx = (xs[i] + xs[i + 1]) * 0.5;
+          for (let k = 0; k < envelopes.length; k++) {
+            const e = envelopes[k];
+            if (mx >= e.x0 && mx <= e.x1 && my >= e.y0 && my <= e.y1) {
+              inside[j][i] = true;
+              break;
+            }
+          }
+        }
+      }
+      const isIn = (i, j) => i >= 0 && i < nxCells && j >= 0 && j < nyCells && inside[j][i];
+
+      // Continuous perimeter sidewalk beneath roads (y = 0.0 < road 0.08)
+      for (let j = 0; j < nyCells; j++) {
+        for (let i = 0; i < nxCells; i++) {
+          if (!inside[j][i]) continue;
+          zones.push({
+            kind: "perimeter_sidewalk",
+            x: xs[i],
+            y: ys[j],
+            w: xs[i + 1] - xs[i],
+            h: ys[j + 1] - ys[j]
+          });
+        }
+      }
+
+      // Collect unit outer boundary edges
+      const hRaw = []; // { y, x0, x1, inwardSide: "S"|"N" }
+      const vRaw = []; // { x, y0, y1, inwardSide: "E"|"W" }
+      for (let j = 0; j < nyCells; j++) {
+        for (let i = 0; i < nxCells; i++) {
+          if (!inside[j][i]) continue;
+          if (!isIn(i, j - 1)) hRaw.push({ y: ys[j], x0: xs[i], x1: xs[i + 1], inwardSide: "S" });
+          if (!isIn(i, j + 1)) hRaw.push({ y: ys[j + 1], x0: xs[i], x1: xs[i + 1], inwardSide: "N" });
+          if (!isIn(i - 1, j)) vRaw.push({ x: xs[i], y0: ys[j], y1: ys[j + 1], inwardSide: "E" });
+          if (!isIn(i + 1, j)) vRaw.push({ x: xs[i + 1], y0: ys[j], y1: ys[j + 1], inwardSide: "W" });
+        }
+      }
+
+      // Merge collinear boundary segments with matching coord & inwardSide
+      const mergeSegs = (arr, coordKey, aKey, bKey) => {
+        const groups = new Map();
+        for (const s of arr) {
+          const gk = `${s[coordKey]}_${s.inwardSide}`;
+          if (!groups.has(gk)) groups.set(gk, []);
+          groups.get(gk).push(s);
+        }
+        const merged = [];
+        for (const list of groups.values()) {
+          list.sort((u, v) => u[aKey] - v[aKey]);
+          let cur = { ...list[0] };
+          for (let k = 1; k < list.length; k++) {
+            if (Math.abs(list[k][aKey] - cur[bKey]) < 0.01) {
+              cur[bKey] = list[k][bKey];
+            } else {
+              merged.push(cur);
+              cur = { ...list[k] };
+            }
+          }
+          merged.push(cur);
+        }
+        return merged;
+      };
+      const hSegs = mergeSegs(hRaw, "y", "x0", "x1");
+      const vSegs = mergeSegs(vRaw, "x", "y0", "y1");
+
+      // Detect concave (3/4 inside) and convex (1/4 inside) vertices
+      const concaveMap = new Map(); // "x,y" -> descriptor
+      const convexSet = new Set();
+      const vKey = (x, y) => `${x},${y}`;
+      const rawCorners = [];
+      for (let j = 0; j < ys.length; j++) {
+        for (let i = 0; i < xs.length; i++) {
+          const nw = isIn(i - 1, j - 1);
+          const ne = isIn(i, j - 1);
+          const sw = isIn(i - 1, j);
+          const se = isIn(i, j);
+          const count = (nw ? 1 : 0) + (ne ? 1 : 0) + (sw ? 1 : 0) + (se ? 1 : 0);
+          const cx = xs[i];
+          const cy = ys[j];
+          if (count === 1) {
+            convexSet.add(vKey(cx, cy));
+          } else if (count === 3) {
+            let cornerId, dx, dy;
+            if (!se) { cornerId = "NW"; dx = 1; dy = 1; }
+            else if (!sw) { cornerId = "NE"; dx = -1; dy = 1; }
+            else if (!ne) { cornerId = "SW"; dx = 1; dy = -1; }
+            else { cornerId = "SE"; dx = -1; dy = -1; }
+            // Find owning inactive grid cell for metadata
+            const gx = Math.max(0, Math.min(cols - 1, Math.floor((cx + dx * 24 - roadX1(0)) / (lotSize + roadW))));
+            const gy = Math.max(0, Math.min(rows - 1, Math.floor((cy + dy * 24 - roadY1(0)) / (lotSize + roadW))));
+            rawCorners.push({ cx, cy, dx, dy, cornerId, gx, gy, key: vKey(cx, cy) });
+          }
+        }
+      }
+
+      // Deterministic corner surface & style assignment
+      const cornerRng = createRng(`${seed}_corners_${citySize}`);
+      const cornerStyles = rawCorners.map(() => {
+        if (cornerStyleMode === "diagonal") return "diagonal";
+        if (cornerStyleMode === "square_90") return "square_90";
+        return cornerRng.next() < 0.5 ? "diagonal" : "square_90";
+      });
+      if (cornerStyleMode === "mixed" && cornerStyles.length >= 2) {
+        const allSame = cornerStyles.every((st) => st === cornerStyles[0]);
+        if (allSame) {
+          const flipIdx = Math.floor(cornerRng.next() * cornerStyles.length);
+          cornerStyles[flipIdx] = cornerStyles[0] === "diagonal" ? "square_90" : "diagonal";
+        }
+      }
+
+      const maxDiag = Math.max(48, Math.floor((lotSize - 2 * pad) * 0.42));
+      const maxSq = Math.max(40, Math.floor((lotSize - 2 * pad) * 0.36));
+      const diagBase = Math.min(TUNING.cornerDiagonalChamfer || 148, maxDiag);
+      const sqBase = Math.min(TUNING.cornerSquareStep || 112, maxSq);
+
+      // Compute safe transition size clamped to adjoining segment lengths
+      const findAdjSegLen = (cx, cy, axis) => {
+        if (axis === "h") {
+          for (const s of hSegs) {
+            if (Math.abs(s.y - cy) < 0.5 && (Math.abs(s.x0 - cx) < 0.5 || Math.abs(s.x1 - cx) < 0.5)) {
+              return s.x1 - s.x0;
+            }
+          }
+        } else {
+          for (const s of vSegs) {
+            if (Math.abs(s.x - cx) < 0.5 && (Math.abs(s.y0 - cy) < 0.5 || Math.abs(s.y1 - cy) < 0.5)) {
+              return s.y1 - s.y0;
+            }
+          }
+        }
+        return lotSize - 2 * pad;
+      };
+
+      rawCorners.forEach((c, idx) => {
+        const style = cornerStyles[idx];
+        const surfaceKind = cornerRng.next() < 0.5 ? "dead_grass" : "blank_concrete";
+        const minAdj = Math.min(findAdjSegLen(c.cx, c.cy, "h"), findAdjSegLen(c.cx, c.cy, "v"));
+        const safeCap = Math.max(36, Math.floor((minAdj - 24) * 0.5));
+        const trim = Math.min(style === "diagonal" ? diagBase : sqBase, safeCap);
+        const desc = { ...c, style, surfaceKind, trim };
+        concaveMap.set(c.key, desc);
+
+        const xA = c.cx;
+        const yA = c.cy;
+        const xB = c.cx + c.dx * trim;
+        const yB = c.cy + c.dy * trim;
+        const minX = Math.min(xA, xB);
+        const minY = Math.min(yA, yB);
+
+        if (style === "diagonal") {
+          const polygon = [[xA, yA], [xB, yA], [xA, yB]];
+          zones.push({
+            kind: surfaceKind,
+            isCornerTransition: true,
+            cornerStyle: "diagonal",
+            cornerId: c.cornerId,
+            gx: c.gx,
+            gy: c.gy,
+            polygon,
+            x: minX,
+            y: minY,
+            w: trim,
+            h: trim
+          });
+
+          // Outward unit normal pointing away from playable city into void
+          const nx = c.dx / Math.SQRT2;
+          const ny = c.dy / Math.SQRT2;
+          const halfT = borderWall * 0.5;
+          // Base hypotenuse centerline shifted outward by half wall thickness
+          let px1 = xB + nx * halfT;
+          let py1 = yA + ny * halfT;
+          let px2 = xA + nx * halfT;
+          let py2 = yB + ny * halfT;
+          // Extend both ends along segment tangent to miter-seal with orthogonal wall ends
+          const segLen = Math.hypot(px2 - px1, py2 - py1) || 1;
+          const ux = (px2 - px1) / segLen;
+          const uy = (py2 - py1) / segLen;
+          const miterExt = borderWall * 0.72;
+          px1 -= ux * miterExt;
+          py1 -= uy * miterExt;
+          px2 += ux * miterExt;
+          py2 += uy * miterExt;
+          const bbMinX = Math.min(px1, px2) - halfT;
+          const bbMinY = Math.min(py1, py2) - halfT;
+          const bbMaxX = Math.max(px1, px2) + halfT;
+          const bbMaxY = Math.max(py1, py2) + halfT;
+          walls.push({
+            kind: "perimeter",
+            shape: "diagonal",
+            x1: px1,
+            y1: py1,
+            x2: px2,
+            y2: py2,
+            thickness: borderWall,
+            inwardNx: -nx,
+            inwardNy: -ny,
+            x: bbMinX,
+            y: bbMinY,
+            w: bbMaxX - bbMinX,
+            h: bbMaxY - bbMinY
+          });
+
+          cornerTransitionLots.push({
+            id: `corner_${idx}`,
+            gx: c.gx,
+            gy: c.gy,
+            cornerId: c.cornerId,
+            cornerStyle: "diagonal",
+            surfaceKind,
+            size: trim,
+            rect: { x: minX, y: minY, w: trim, h: trim },
+            polygon
+          });
+        } else {
+          // square_90 stepped corner transition & crisp 90-degree wall bend
+          zones.push({
+            kind: surfaceKind,
+            isCornerTransition: true,
+            cornerStyle: "square_90",
+            cornerId: c.cornerId,
+            gx: c.gx,
+            gy: c.gy,
+            x: minX,
+            y: minY,
+            w: trim,
+            h: trim
+          });
+          // Outer horizontal leg along y = yB (from xA to xB), extending borderWall at corner bend
+          const hx0 = Math.min(xA, xB);
+          const hw = Math.abs(xB - xA) + borderWall;
+          const hy = c.dy > 0 ? yB : yB - borderWall;
+          const hStartX = c.dx > 0 ? hx0 : hx0 - borderWall;
+          walls.push({
+            kind: "perimeter",
+            x: hStartX,
+            y: hy,
+            w: hw,
+            h: borderWall,
+            inwardSide: c.dy > 0 ? "N" : "S"
+          });
+          // Outer vertical leg along x = xB (from yA to yB)
+          const vy0 = Math.min(yA, yB);
+          const vh = Math.abs(yB - yA);
+          const vx = c.dx > 0 ? xB : xB - borderWall;
+          walls.push({
+            kind: "perimeter",
+            x: vx,
+            y: vy0,
+            w: borderWall,
+            h: vh,
+            inwardSide: c.dx > 0 ? "W" : "E"
+          });
+
+          cornerTransitionLots.push({
+            id: `corner_${idx}`,
+            gx: c.gx,
+            gy: c.gy,
+            cornerId: c.cornerId,
+            cornerStyle: "square_90",
+            surfaceKind,
+            size: trim,
+            rect: { x: minX, y: minY, w: trim, h: trim }
+          });
+        }
+      });
+
+      // Emit trimmed/extended axis-aligned outer perimeter walls
+      for (const s of hSegs) {
+        let sx0 = s.x0;
+        let sx1 = s.x1;
+        const leftConcave = concaveMap.get(vKey(s.x0, s.y));
+        const rightConcave = concaveMap.get(vKey(s.x1, s.y));
+        if (leftConcave) sx0 += leftConcave.trim;
+        else if (convexSet.has(vKey(s.x0, s.y))) sx0 -= borderWall;
+        if (rightConcave) sx1 -= rightConcave.trim;
+        else if (convexSet.has(vKey(s.x1, s.y))) sx1 += borderWall;
+        if (sx1 - sx0 < 2) continue;
+        const wy = s.inwardSide === "S" ? s.y - borderWall : s.y;
+        walls.push({
+          x: sx0,
+          y: wy,
+          w: sx1 - sx0,
+          h: borderWall,
+          kind: "perimeter",
+          inwardSide: s.inwardSide
+        });
+      }
+      for (const s of vSegs) {
+        let sy0 = s.y0;
+        let sy1 = s.y1;
+        const topConcave = concaveMap.get(vKey(s.x, s.y0));
+        const botConcave = concaveMap.get(vKey(s.x, s.y1));
+        if (topConcave) sy0 += topConcave.trim;
+        else if (convexSet.has(vKey(s.x, s.y0))) sy0 -= borderWall;
+        if (botConcave) sy1 -= botConcave.trim;
+        else if (convexSet.has(vKey(s.x, s.y1))) sy1 += borderWall;
+        if (sy1 - sy0 < 2) continue;
+        const wx = s.inwardSide === "E" ? s.x - borderWall : s.x;
+        walls.push({
+          x: wx,
+          y: sy0,
+          w: borderWall,
+          h: sy1 - sy0,
+          kind: "perimeter",
+          inwardSide: s.inwardSide
+        });
+      }
+    }
 
     const roadCentersX = [];
     for (let i = 0; i <= cols; i++) roadCentersX.push(borderOffset + i * (lotSize + roadW) + roadW / 2);
@@ -280,7 +857,7 @@
           id: patrolNodes.length,
           x: roadCentersX[ix],
           y: roadCentersY[iy],
-          kind: "road"
+          kind: nodeActive(ix, iy) ? "road" : "inactive"
         });
       }
     }
@@ -288,17 +865,19 @@
     const totalRoadNodes = patrolNodes.length;
     function isRoadGraphConnected(blockedSet) {
       const adj = Array.from({ length: totalRoadNodes }, () => []);
+      const activeIds = [];
       for (let iy = 0; iy <= rows; iy++) {
         for (let ix = 0; ix <= cols; ix++) {
           const u = nodeIndex(ix, iy);
-          if (ix < cols) {
+          if (nodeActive(ix, iy)) activeIds.push(u);
+          if (ix < cols && hEdgeStructActive(ix, iy)) {
             const v = nodeIndex(ix + 1, iy);
             if (!blockedSet.has(edgeKey(u, v))) {
               adj[u].push(v);
               adj[v].push(u);
             }
           }
-          if (iy < rows) {
+          if (iy < rows && vEdgeStructActive(ix, iy)) {
             const v = nodeIndex(ix, iy + 1);
             if (!blockedSet.has(edgeKey(u, v))) {
               adj[u].push(v);
@@ -307,11 +886,12 @@
           }
         }
       }
-      for (let i = 0; i < totalRoadNodes; i++) {
-        if (adj[i].length < 2) return false;
+      if (!activeIds.length) return false;
+      for (const id of activeIds) {
+        if (adj[id].length < 2) return false;
       }
-      const visited = new Set([0]);
-      const queue = [0];
+      const visited = new Set([activeIds[0]]);
+      const queue = [activeIds[0]];
       while (queue.length > 0) {
         const cur = queue.shift();
         for (const nxt of adj[cur]) {
@@ -321,11 +901,13 @@
           }
         }
       }
-      return visited.size === totalRoadNodes;
+      return visited.size === activeIds.length;
     }
 
-    // 3. Footprint planning: extract + fence + 3 multi-tile footprints (2x1 & 1x2, walkway & merged)
-    const occupied = Array.from({ length: rows }, () => Array(cols).fill(false));
+    // 3. Footprint planning: extract + fence + multi-tile footprints (size-aware)
+    const occupied = Array.from({ length: rows }, (_, gy) =>
+      Array.from({ length: cols }, (_, gx) => !isActive(gx, gy))
+    );
     const blockedEdges = new Set();
     const footprints = [];
     const debugRowLabels = [];
@@ -449,14 +1031,33 @@
         });
       });
     } else {
-      // Reserve Extract on one outer corner lot
-      const cornerCoords = [
-        { gx: 0, gy: 0 },
-        { gx: cols - 1, gy: 0 },
-        { gx: 0, gy: rows - 1 },
-        { gx: cols - 1, gy: rows - 1 }
-      ];
-      extractCoord = rng.pick(cornerCoords);
+      // Reserve Extract on one outer corner lot (grid) or active boundary lot (freeform)
+      let extractCandidates = [];
+      if (cityShape === "freeform") {
+        const cornerish = [];
+        const boundary = [];
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            if (!isActive(gx, gy)) continue;
+            const activeNeighbors =
+              (isActive(gx - 1, gy) ? 1 : 0) +
+              (isActive(gx + 1, gy) ? 1 : 0) +
+              (isActive(gx, gy - 1) ? 1 : 0) +
+              (isActive(gx, gy + 1) ? 1 : 0);
+            if (activeNeighbors <= 2) cornerish.push({ gx, gy });
+            if (activeNeighbors <= 3) boundary.push({ gx, gy });
+          }
+        }
+        extractCandidates = cornerish.length ? cornerish : boundary;
+      } else {
+        extractCandidates = [
+          { gx: 0, gy: 0 },
+          { gx: cols - 1, gy: 0 },
+          { gx: 0, gy: rows - 1 },
+          { gx: cols - 1, gy: rows - 1 }
+        ].filter((c) => isActive(c.gx, c.gy));
+      }
+      extractCoord = rng.pick(extractCandidates);
       occupied[extractCoord.gy][extractCoord.gx] = true;
       footprints.push({
         gx: extractCoord.gx,
@@ -544,24 +1145,47 @@
         return true;
       }
 
-      // Guarantee at least one 2x1 wide, one 1x2 tall, one walkway, one merged, and one 96-unit alley pair
-      const firstGap = rng.next() < 0.5 ? "walkway" : "merged";
-      const secondGap = firstGap === "walkway" ? "merged" : "walkway";
-      placeMultiTile("h", firstGap);
-      placeMultiTile("v", secondGap);
+      // Size-scaled multi-tile building placement (never straddling void or corner transition lots)
+      if (preset.multiTileMode === "small") {
+        const orient = rng.next() < 0.5 ? "h" : "v";
+        const gapChoices = ["walkway", "merged", "alley"];
+        const gapMode = gapChoices[Math.floor(rng.next() * gapChoices.length)];
+        if (!placeMultiTile(orient, gapMode)) {
+          placeMultiTile(orient === "h" ? "v" : "h", gapMode);
+        }
+      } else {
+        // Medium (and baseline for Large): guarantee at least one 2x1 wide, one 1x2 tall, one walkway, one merged, and one 96-unit alley pair
+        const firstGap = rng.next() < 0.5 ? "walkway" : "merged";
+        const secondGap = firstGap === "walkway" ? "merged" : "walkway";
+        if (!placeMultiTile("h", firstGap)) placeMultiTile("v", firstGap);
+        if (!placeMultiTile("v", secondGap)) placeMultiTile("h", secondGap);
 
-      // Pair 3: always an alley pair (preserve original main rng stream alignment)
-      const thirdOrient = rng.next() < 0.5 ? "h" : "v";
-      rng.next(); // preserve original thirdGap draw
-      if (!placeMultiTile(thirdOrient, "alley")) {
-        placeMultiTile(thirdOrient === "h" ? "v" : "h", "alley");
-      }
+        // Pair 3: always an alley pair (preserve original main rng stream alignment)
+        const thirdOrient = rng.next() < 0.5 ? "h" : "v";
+        rng.next(); // preserve original thirdGap draw
+        if (!placeMultiTile(thirdOrient, "alley")) {
+          placeMultiTile(thirdOrient === "h" ? "v" : "h", "alley");
+        }
 
-      // Optional Pair 4: extra alley pair using decoupled alleyRng
-      if (alleyRng.next() < alleyPairChance) {
-        const fourthOrient = alleyRng.next() < 0.5 ? "h" : "v";
-        if (!placeMultiTile(fourthOrient, "alley")) {
-          placeMultiTile(fourthOrient === "h" ? "v" : "h", "alley");
+        // Optional Pair 4: extra alley pair using decoupled alleyRng
+        if (alleyRng.next() < alleyPairChance) {
+          const fourthOrient = alleyRng.next() < 0.5 ? "h" : "v";
+          if (!placeMultiTile(fourthOrient, "alley")) {
+            placeMultiTile(fourthOrient === "h" ? "v" : "h", "alley");
+          }
+        }
+
+        // Large preset: +2 extra 2x1 / 1x2 buildings
+        if (preset.multiTileMode === "large") {
+          const extraMultiRng = createRng(`${seed}_extra_multi_${citySize}`);
+          const gapModes = ["walkway", "merged", "alley"];
+          for (let ex = 0; ex < 2; ex++) {
+            const prefOrient = ex % 2 === 0 ? "h" : "v";
+            const gapMode = gapModes[Math.floor(extraMultiRng.next() * gapModes.length)];
+            if (!placeMultiTile(prefOrient, gapMode)) {
+              placeMultiTile(prefOrient === "h" ? "v" : "h", gapMode);
+            }
+          }
         }
       }
 
@@ -584,16 +1208,16 @@
       }
     }
 
-    // Populate patrolEdges omitting blocked interior road edges
+    // Populate patrolEdges omitting inactive edges and blocked interior road edges
     const patrolEdges = [];
     for (let iy = 0; iy <= rows; iy++) {
       for (let ix = 0; ix <= cols; ix++) {
         const u = nodeIndex(ix, iy);
-        if (ix < cols) {
+        if (ix < cols && hEdgeStructActive(ix, iy)) {
           const v = nodeIndex(ix + 1, iy);
           if (!blockedEdges.has(edgeKey(u, v))) patrolEdges.push([u, v]);
         }
-        if (iy < rows) {
+        if (iy < rows && vEdgeStructActive(ix, iy)) {
           const v = nodeIndex(ix, iy + 1);
           if (!blockedEdges.has(edgeKey(u, v))) patrolEdges.push([u, v]);
         }
@@ -617,72 +1241,7 @@
     }
     const isIntersection = patrolNodes.map((_, i) => hasH[i] && hasV[i]);
 
-    // Build sidewalk patrol graph (4 corner nodes around each road intersection/node, centered on 40px sidewalks)
-    const sidewalkNodes = [];
-    const sidewalkEdges = [];
-    const swOff = roadW / 2 + pad / 2;
-    const cornerOffsets = [
-      { sx: -1, sy: -1 }, // 0: NW
-      { sx: 1, sy: -1 },  // 1: NE
-      { sx: 1, sy: 1 },   // 2: SE
-      { sx: -1, sy: 1 }   // 3: SW
-    ];
-    const swIdx = (ix, iy, ci) => (iy * (cols + 1) + ix) * 4 + ci;
-    for (let iy = 0; iy <= rows; iy++) {
-      for (let ix = 0; ix <= cols; ix++) {
-        for (let ci = 0; ci < 4; ci++) {
-          const { sx, sy } = cornerOffsets[ci];
-          sidewalkNodes.push({
-            id: sidewalkNodes.length,
-            x: roadCentersX[ix] + sx * swOff,
-            y: roadCentersY[iy] + sy * swOff,
-            ix,
-            iy,
-            sx,
-            sy
-          });
-        }
-      }
-    }
-
-    // Connect sidewalks along every active road segment
-    for (const [a, b] of patrolEdges) {
-      const na = patrolNodes[a];
-      const nb = patrolNodes[b];
-      if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
-      const ax = a % (cols + 1);
-      const ay = Math.floor(a / (cols + 1));
-      const bx = b % (cols + 1);
-      const by = Math.floor(b / (cols + 1));
-      if (na.y === nb.y) {
-        const lix = ax < bx ? ax : bx;
-        const rix = ax < bx ? bx : ax;
-        sidewalkEdges.push([swIdx(lix, ay, 1), swIdx(rix, ay, 0)]); // North sidewalk: NE -> NW
-        sidewalkEdges.push([swIdx(lix, ay, 2), swIdx(rix, ay, 3)]); // South sidewalk: SE -> SW
-      } else {
-        const tiy = ay < by ? ay : by;
-        const biy = ay < by ? by : ay;
-        sidewalkEdges.push([swIdx(ax, tiy, 3), swIdx(ax, biy, 0)]); // West sidewalk: SW -> NW
-        sidewalkEdges.push([swIdx(ax, tiy, 2), swIdx(ax, biy, 1)]); // East sidewalk: SE -> NE
-      }
-    }
-
-    // Connect crosswalks around road nodes (only along directions with active road segments)
-    for (let iy = 0; iy <= rows; iy++) {
-      for (let ix = 0; ix <= cols; ix++) {
-        const u = nodeIndex(ix, iy);
-        if (hasH[u]) {
-          sidewalkEdges.push([swIdx(ix, iy, 0), swIdx(ix, iy, 1)]); // NW <-> NE
-          sidewalkEdges.push([swIdx(ix, iy, 3), swIdx(ix, iy, 2)]); // SW <-> SE
-        }
-        if (hasV[u]) {
-          sidewalkEdges.push([swIdx(ix, iy, 0), swIdx(ix, iy, 3)]); // NW <-> SW
-          sidewalkEdges.push([swIdx(ix, iy, 1), swIdx(ix, iy, 2)]); // NE <-> SE
-        }
-      }
-    }
-
-    // Place 1 streetlight + 3 crosswalk poles at every intersection, each with a Walk/Don't Walk indicator
+    // Place 1 streetlight per active intersection (crosswalk signals are placed per selected crosswalk after lot/alley generation)
     const cornerOff = roadW / 2 + 7;
     for (let iy = 0; iy <= rows; iy++) {
       for (let ix = 0; ix <= cols; ix++) {
@@ -691,77 +1250,31 @@
 
         const nx = roadCentersX[ix];
         const ny = roadCentersY[iy];
-        const armN = iy > 0 && !blockedEdges.has(edgeKey(u, nodeIndex(ix, iy - 1)));
-        const armS = iy < rows && !blockedEdges.has(edgeKey(u, nodeIndex(ix, iy + 1)));
-        const armW = ix > 0 && !blockedEdges.has(edgeKey(u, nodeIndex(ix - 1, iy)));
-        const armE = ix < cols && !blockedEdges.has(edgeKey(u, nodeIndex(ix + 1, iy)));
-
         const lightCornerIdx = Math.floor(rng.next() * 4);
-        const clockwise = rng.next() < 0.5;
-        const signalPhase = rng.range(0, 22);
-        const signalCycle = rng.range(18, 24);
+        rng.next(); // preserve original clockwise draw alignment
+        rng.range(0, 22); // preserve original signalPhase draw alignment
+        rng.range(18, 24); // preserve original signalCycle draw alignment
 
-        const corners = [
-          {
-            id: "NW", sx: -1, sy: -1,
-            cw: { active: armN, angle: 0, axis: "h" },
-            ccw: { active: armW, angle: Math.PI / 2, axis: "v" }
-          },
-          {
-            id: "NE", sx: 1, sy: -1,
-            cw: { active: armE, angle: Math.PI / 2, axis: "v" },
-            ccw: { active: armN, angle: Math.PI, axis: "h" }
-          },
-          {
-            id: "SE", sx: 1, sy: 1,
-            cw: { active: armS, angle: Math.PI, axis: "h" },
-            ccw: { active: armE, angle: -Math.PI / 2, axis: "v" }
-          },
-          {
-            id: "SW", sx: -1, sy: 1,
-            cw: { active: armW, angle: -Math.PI / 2, axis: "v" },
-            ccw: { active: armS, angle: 0, axis: "h" }
-          }
+        const cornerOffsetsLight = [
+          { sx: -1, sy: -1 },
+          { sx: 1, sy: -1 },
+          { sx: 1, sy: 1 },
+          { sx: -1, sy: 1 }
         ];
-
-        const lightCornerId = corners[lightCornerIdx].id;
-
-        for (const c of corners) {
-          const px = nx + c.sx * cornerOff;
-          const py = ny + c.sy * cornerOff;
-          const primary = clockwise ? c.cw : c.ccw;
-          const secondary = clockwise ? c.ccw : c.cw;
-          const chosen = primary.active ? primary : secondary.active ? secondary : primary;
-          const isLight = c.id === lightCornerId;
-
-          if (isLight) {
-            const lightRoll = rng.next();
-            const lightState = lightRoll < 0.10 ? "broken" : lightRoll < 0.20 ? "damaged" : "normal";
-            props.push({
-              kind: "streetlight",
-              x: px,
-              y: py,
-              lampX: px - c.sx * 24,
-              lampY: py - c.sy * 24,
-              lightState,
-              flickerSeed: rng.range(0, 1000),
-              signalAngle: chosen.angle,
-              signalAxis: chosen.axis,
-              signalPhase,
-              signalCycle
-            });
-          } else {
-            props.push({
-              kind: "crosswalk_pole",
-              x: px,
-              y: py,
-              signalAngle: chosen.angle,
-              signalAxis: chosen.axis,
-              signalPhase,
-              signalCycle
-            });
-          }
-        }
+        const c = cornerOffsetsLight[lightCornerIdx];
+        const px = nx + c.sx * cornerOff;
+        const py = ny + c.sy * cornerOff;
+        const lightRoll = rng.next();
+        const lightState = lightRoll < 0.10 ? "broken" : lightRoll < 0.20 ? "damaged" : "normal";
+        props.push({
+          kind: "streetlight",
+          x: px,
+          y: py,
+          lampX: px - c.sx * 24,
+          lampY: py - c.sy * 24,
+          lightState,
+          flickerSeed: rng.range(0, 1000)
+        });
       }
     }
 
@@ -804,7 +1317,8 @@
       // Strict no-orthogonally-adjacent same-type solver (seeded backtracking)
       const multiDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza"];
       const singleDomain = ["corner_store", "electronics", "jewelry", "pawn_shop", "atm_plaza", "park"];
-      const quotas = { corner_store: 2, electronics: 2, jewelry: 2, pawn_shop: 2, atm_plaza: 2, park: 2 };
+      const qVal = citySize === "small" ? 1 : citySize === "large" ? 3 : 2;
+      const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal };
       const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0 };
 
       const unassigned = [];
@@ -4332,7 +4846,7 @@
     const pointInApron = (px, py, r, margin) =>
       px >= r.x - margin && px <= r.x + r.w + margin && py >= r.y - margin && py <= r.y + r.h + margin;
 
-    // Suppress crosswalk_pole signals inside alley mouths or flank driveway aprons
+    // Suppress any legacy crosswalk_pole signals inside alley mouths or flank driveway aprons
     for (let i = props.length - 1; i >= 0; i--) {
       const pr = props[i];
       if (pr.kind !== "crosswalk_pole") continue;
@@ -4344,21 +4858,803 @@
       }
     }
 
+    // --- Alley-aware sidewalk patrol graph + selective graph-connected crosswalks ---
+    const rawSidewalkNodes = [];
+    const baseEdges = [];
+    const alleyLinks = [];
+    const swOff = roadW / 2 + pad / 2;
+    const cornerOffsets = [
+      { sx: -1, sy: -1 }, // 0: NW
+      { sx: 1, sy: -1 },  // 1: NE
+      { sx: 1, sy: 1 },   // 2: SE
+      { sx: -1, sy: 1 }   // 3: SW
+    ];
+    const swIdx = (ix, iy, ci) => (iy * (cols + 1) + ix) * 4 + ci;
+    for (let iy = 0; iy <= rows; iy++) {
+      for (let ix = 0; ix <= cols; ix++) {
+        for (let ci = 0; ci < 4; ci++) {
+          const { sx, sy } = cornerOffsets[ci];
+          const tileGx = sx < 0 ? ix - 1 : ix;
+          const tileGy = sy < 0 ? iy - 1 : iy;
+          const onActiveTile = isActive(tileGx, tileGy);
+          rawSidewalkNodes.push({
+            id: rawSidewalkNodes.length,
+            x: roadCentersX[ix] + sx * swOff,
+            y: roadCentersY[iy] + sy * swOff,
+            ix,
+            iy,
+            sx,
+            sy,
+            tileGx,
+            tileGy,
+            isPerimeterSidewalk: !onActiveTile,
+            kind: "sidewalk"
+          });
+        }
+      }
+    }
+    const isActiveSw = (id) => Boolean(rawSidewalkNodes[id] && !rawSidewalkNodes[id].isPerimeterSidewalk);
+
+    // Active edge adjacency per road node (from patrolEdges only)
+    const activeEdgeSet = new Set();
+    for (const [a, b] of patrolEdges) {
+      activeEdgeSet.add(edgeKey(a, b));
+    }
+    const hasArm = (ix, iy, dx, dy) => {
+      const nx = ix + dx;
+      const ny = iy + dy;
+      if (nx < 0 || nx > cols || ny < 0 || ny > rows) return false;
+      return activeEdgeSet.has(edgeKey(nodeIndex(ix, iy), nodeIndex(nx, ny)));
+    };
+
+    // 1) Sidewalks along every active road segment (lot-facing active tiles only)
+    for (const [a, b] of patrolEdges) {
+      const na = patrolNodes[a];
+      const nb = patrolNodes[b];
+      if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+      const ax = a % (cols + 1);
+      const ay = Math.floor(a / (cols + 1));
+      const bx = b % (cols + 1);
+      const by = Math.floor(b / (cols + 1));
+      if (na.y === nb.y) {
+        const lix = ax < bx ? ax : bx;
+        const rix = ax < bx ? bx : ax;
+        const nA = swIdx(lix, ay, 1), nB = swIdx(rix, ay, 0);
+        const sA = swIdx(lix, ay, 2), sB = swIdx(rix, ay, 3);
+        if (isActiveSw(nA) && isActiveSw(nB)) baseEdges.push([nA, nB]); // North sidewalk
+        if (isActiveSw(sA) && isActiveSw(sB)) baseEdges.push([sA, sB]); // South sidewalk
+      } else {
+        const tiy = ay < by ? ay : by;
+        const biy = ay < by ? by : ay;
+        const wA = swIdx(ax, tiy, 3), wB = swIdx(ax, biy, 0);
+        const eA = swIdx(ax, tiy, 2), eB = swIdx(ax, biy, 1);
+        if (isActiveSw(wA) && isActiveSw(wB)) baseEdges.push([wA, wB]); // West sidewalk
+        if (isActiveSw(eA) && isActiveSw(eB)) baseEdges.push([eA, eB]); // East sidewalk
+      }
+    }
+
+    // 2) Continuous non-crossing sidewalk bends at T-junctions & L-corners (lot-facing only)
+    for (let iy = 0; iy <= rows; iy++) {
+      for (let ix = 0; ix <= cols; ix++) {
+        const u = nodeIndex(ix, iy);
+        if (!hasH[u] && !hasV[u]) continue;
+        const armN = hasArm(ix, iy, 0, -1);
+        const armS = hasArm(ix, iy, 0, 1);
+        const armW = hasArm(ix, iy, -1, 0);
+        const armE = hasArm(ix, iy, 1, 0);
+        if (!armN && hasH[u]) {
+          const a = swIdx(ix, iy, 0), b = swIdx(ix, iy, 1);
+          if (isActiveSw(a) && isActiveSw(b)) baseEdges.push([a, b]); // NW <-> NE
+        }
+        if (!armS && hasH[u]) {
+          const a = swIdx(ix, iy, 3), b = swIdx(ix, iy, 2);
+          if (isActiveSw(a) && isActiveSw(b)) baseEdges.push([a, b]); // SW <-> SE
+        }
+        if (!armW && hasV[u]) {
+          const a = swIdx(ix, iy, 0), b = swIdx(ix, iy, 3);
+          if (isActiveSw(a) && isActiveSw(b)) baseEdges.push([a, b]); // NW <-> SW
+        }
+        if (!armE && hasV[u]) {
+          const a = swIdx(ix, iy, 1), b = swIdx(ix, iy, 2);
+          if (isActiveSw(a) && isActiveSw(b)) baseEdges.push([a, b]); // NE <-> SE
+        }
+      }
+    }
+
+    // 3) First-class alleyway & walkway transit links connecting opposite sidewalks
+    const findNearestIdx = (arr, val) => {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < arr.length; i++) {
+        const d = Math.abs(arr[i] - val);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    };
+    const walkwayZonesForGraph = zones.filter((z) => z.kind === "walkway");
+    const transitZones = [
+      ...alleyZones.filter((z) => z.isPairedAlley).map((z) => ({ z, kind: "alley" })),
+      ...walkwayZonesForGraph.map((z) => ({ z, kind: "walkway" }))
+    ];
+    for (const item of transitZones) {
+      const z = item.z;
+      const isVert = z.orientation === "v" || (!z.orientation && z.h > z.w);
+      if (isVert) {
+        const ax = z.x + z.w * 0.5;
+        const ix = findNearestIdx(roadCentersX, ax);
+        let iyTop = -1;
+        let iyBot = -1;
+        for (let iy = 0; iy < roadCentersY.length; iy++) {
+          if (roadCentersY[iy] < z.y + 4) iyTop = iy;
+          if (iyBot < 0 && roadCentersY[iy] > z.y + z.h - 4) iyBot = iy;
+        }
+        if (iyTop < 0 || iyBot < 0 || iyTop === iyBot) continue;
+        const topOk = hasH[nodeIndex(ix, iyTop)];
+        const botOk = hasH[nodeIndex(ix, iyBot)];
+        if (!topOk || !botOk) continue;
+        const topCorners = [swIdx(ix, iyTop, 3), swIdx(ix, iyTop, 2)].filter(isActiveSw);
+        const botCorners = [swIdx(ix, iyBot, 0), swIdx(ix, iyBot, 1)].filter(isActiveSw);
+        if (!topCorners.length || !botCorners.length) continue;
+        const nTop = rawSidewalkNodes.length;
+        rawSidewalkNodes.push({ id: nTop, x: ax, y: roadCentersY[iyTop] + swOff, isPerimeterSidewalk: false, kind: item.kind });
+        const nBot = rawSidewalkNodes.length;
+        rawSidewalkNodes.push({ id: nBot, x: ax, y: roadCentersY[iyBot] - swOff, isPerimeterSidewalk: false, kind: item.kind });
+        baseEdges.push([nTop, nBot]);
+        for (const c of topCorners) baseEdges.push([nTop, c]);
+        for (const c of botCorners) baseEdges.push([nBot, c]);
+        alleyLinks.push({
+          kind: item.kind,
+          orientation: "v",
+          midX: ax,
+          midY: z.y + z.h * 0.5,
+          x1: ax,
+          y1: roadCentersY[iyTop] + swOff,
+          x2: ax,
+          y2: roadCentersY[iyBot] - swOff
+        });
+      } else {
+        const ay = z.y + z.h * 0.5;
+        const iy = findNearestIdx(roadCentersY, ay);
+        let ixLeft = -1;
+        let ixRight = -1;
+        for (let ix = 0; ix < roadCentersX.length; ix++) {
+          if (roadCentersX[ix] < z.x + 4) ixLeft = ix;
+          if (ixRight < 0 && roadCentersX[ix] > z.x + z.w - 4) ixRight = ix;
+        }
+        if (ixLeft < 0 || ixRight < 0 || ixLeft === ixRight) continue;
+        const leftOk = hasV[nodeIndex(ixLeft, iy)];
+        const rightOk = hasV[nodeIndex(ixRight, iy)];
+        if (!leftOk || !rightOk) continue;
+        const leftCorners = [swIdx(ixLeft, iy, 1), swIdx(ixLeft, iy, 2)].filter(isActiveSw);
+        const rightCorners = [swIdx(ixRight, iy, 0), swIdx(ixRight, iy, 3)].filter(isActiveSw);
+        if (!leftCorners.length || !rightCorners.length) continue;
+        const nLeft = rawSidewalkNodes.length;
+        rawSidewalkNodes.push({ id: nLeft, x: roadCentersX[ixLeft] + swOff, y: ay, isPerimeterSidewalk: false, kind: item.kind });
+        const nRight = rawSidewalkNodes.length;
+        rawSidewalkNodes.push({ id: nRight, x: roadCentersX[ixRight] - swOff, y: ay, isPerimeterSidewalk: false, kind: item.kind });
+        baseEdges.push([nLeft, nRight]);
+        for (const c of leftCorners) baseEdges.push([nLeft, c]);
+        for (const c of rightCorners) baseEdges.push([nRight, c]);
+        alleyLinks.push({
+          kind: item.kind,
+          orientation: "h",
+          midX: z.x + z.w * 0.5,
+          midY: ay,
+          x1: roadCentersX[ixLeft] + swOff,
+          y1: ay,
+          x2: roadCentersX[ixRight] - swOff,
+          y2: ay
+        });
+      }
+    }
+
+    // 4) Collect candidate crosswalks at active intersections (lot-to-lot crossings only)
+    const cwRng = createRng(`${seed}_crosswalks_${citySize}_${cityShape}`);
+    const cwSetback = 6;
+    const cwCenter = roadW / 2 + cwSetback + cwWidth / 2;
+    const rectsOverlapSimple = (a, b, padAmt = 0) =>
+      a.x < b.x + b.w + padAmt &&
+      a.x + a.w + padAmt > b.x &&
+      a.y < b.y + b.h + padAmt &&
+      a.y + a.h + padAmt > b.y;
+    const candidateCrosswalks = [];
+    const fallbackBlockedCrosswalks = [];
+    const interSignals = new Map();
+
+    for (let iy = 0; iy <= rows; iy++) {
+      for (let ix = 0; ix <= cols; ix++) {
+        const u = nodeIndex(ix, iy);
+        if (!isIntersection[u]) continue;
+        const nx = roadCentersX[ix];
+        const ny = roadCentersY[iy];
+        interSignals.set(u, {
+          phase: cwRng.range(0, 22),
+          cycle: cwRng.range(18, 24)
+        });
+        const armDefs = [
+          hasArm(ix, iy, 0, -1) ? {
+            arm: "N", axis: "h", nodeId: u, ix, iy,
+            swA: swIdx(ix, iy, 0), swB: swIdx(ix, iy, 1),
+            cx: nx, cy: ny - cwCenter,
+            rect: { x: nx - roadW / 2 + 10, y: ny - cwCenter - cwWidth / 2, w: roadW - 20, h: cwWidth }
+          } : null,
+          hasArm(ix, iy, 0, 1) ? {
+            arm: "S", axis: "h", nodeId: u, ix, iy,
+            swA: swIdx(ix, iy, 3), swB: swIdx(ix, iy, 2),
+            cx: nx, cy: ny + cwCenter,
+            rect: { x: nx - roadW / 2 + 10, y: ny + cwCenter - cwWidth / 2, w: roadW - 20, h: cwWidth }
+          } : null,
+          hasArm(ix, iy, -1, 0) ? {
+            arm: "W", axis: "v", nodeId: u, ix, iy,
+            swA: swIdx(ix, iy, 0), swB: swIdx(ix, iy, 3),
+            cx: nx - cwCenter, cy: ny,
+            rect: { x: nx - cwCenter - cwWidth / 2, y: ny - roadW / 2 + 10, w: cwWidth, h: roadW - 20 }
+          } : null,
+          hasArm(ix, iy, 1, 0) ? {
+            arm: "E", axis: "v", nodeId: u, ix, iy,
+            swA: swIdx(ix, iy, 1), swB: swIdx(ix, iy, 2),
+            cx: nx + cwCenter, cy: ny,
+            rect: { x: nx + cwCenter - cwWidth / 2, y: ny - roadW / 2 + 10, w: cwWidth, h: roadW - 20 }
+          } : null
+        ];
+        for (const cand of armDefs) {
+          if (!cand) continue;
+          if (!isActiveSw(cand.swA) || !isActiveSw(cand.swB)) continue;
+          const blockedByApron =
+            alleyZones.some((z) => rectsOverlapSimple(cand.rect, z, 0)) ||
+            driveAprons.some((r) => rectsOverlapSimple(cand.rect, r, 0));
+          cand.nearAlley = alleyLinks.some((al) => Math.hypot(cand.cx - al.midX, cand.cy - al.midY) < lotSize * 0.85);
+          cand.blockedByApron = blockedByApron;
+          if (blockedByApron) fallbackBlockedCrosswalks.push(cand);
+          else candidateCrosswalks.push(cand);
+        }
+      }
+    }
+
+    // Union-Find starting with sidewalks + alleyways/walkways
+    const ufParent = new Int32Array(rawSidewalkNodes.length);
+    for (let i = 0; i < ufParent.length; i++) ufParent[i] = i;
+    const ufFind = (x) => {
+      while (ufParent[x] !== x) {
+        ufParent[x] = ufParent[ufParent[x]];
+        x = ufParent[x];
+      }
+      return x;
+    };
+    const ufUnion = (a, b) => {
+      const ra = ufFind(a);
+      const rb = ufFind(b);
+      if (ra === rb) return false;
+      ufParent[ra] = rb;
+      return true;
+    };
+    const baseEdgeSet = new Set();
+    const pairKey = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
+    for (const [a, b] of baseEdges) {
+      ufUnion(a, b);
+      baseEdgeSet.add(pairKey(a, b));
+    }
+
+    const selectedCrosswalks = [];
+    const selectedSet = new Set();
+    const cwCountByNode = new Map();
+    const addCw = (c) => {
+      if (!c || selectedSet.has(c)) return;
+      selectedSet.add(c);
+      selectedCrosswalks.push(c);
+      ufUnion(c.swA, c.swB);
+      cwCountByNode.set(c.nodeId, (cwCountByNode.get(c.nodeId) || 0) + 1);
+    };
+
+    const findCandForPair = (a, b) => {
+      for (const c of candidateCrosswalks) {
+        if ((c.swA === a && c.swB === b) || (c.swA === b && c.swB === a)) return c;
+      }
+      for (const c of fallbackBlockedCrosswalks) {
+        if ((c.swA === a && c.swB === b) || (c.swA === b && c.swB === a)) return c;
+      }
+      return null;
+    };
+
+    // Trace closed clockwise inner-perimeter ring along the lot-facing outer border & force its required crosswalks
+    const rawInnerLoop = [];
+    const pushLoopNode = (id) => {
+      if (id == null || !isActiveSw(id)) return;
+      if (rawInnerLoop.length === 0 || rawInnerLoop[rawInnerLoop.length - 1] !== id) {
+        rawInnerLoop.push(id);
+      }
+    };
+    let startGx = -1;
+    let startGy = -1;
+    for (let gy = 0; gy < rows && startGx < 0; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        if (isActive(gx, gy)) {
+          startGx = gx;
+          startGy = gy;
+          break;
+        }
+      }
+    }
+    if (startGx >= 0) {
+      const DX = [1, 0, -1, 0];
+      const DY = [0, 1, 0, -1];
+      const edgeCorners = (gx, gy, dir) => {
+        if (dir === 0) return [swIdx(gx, gy, 2), swIdx(gx + 1, gy, 3)];
+        if (dir === 1) return [swIdx(gx + 1, gy, 3), swIdx(gx + 1, gy + 1, 0)];
+        if (dir === 2) return [swIdx(gx + 1, gy + 1, 0), swIdx(gx, gy + 1, 1)];
+        return [swIdx(gx, gy + 1, 1), swIdx(gx, gy, 2)];
+      };
+      const concaveMidSw = (gx, gy, dir) => {
+        if (dir === 0) return swIdx(gx + 1, gy, 2);
+        if (dir === 1) return swIdx(gx + 1, gy + 1, 3);
+        if (dir === 2) return swIdx(gx, gy + 1, 0);
+        return swIdx(gx, gy, 1);
+      };
+      let gx = startGx;
+      let gy = startGy;
+      let dir = 0;
+      const maxSteps = Math.max(32, cols * rows * 8);
+      for (let step = 0; step < maxSteps; step++) {
+        const [startSw, endSw] = edgeCorners(gx, gy, dir);
+        pushLoopNode(startSw);
+        pushLoopNode(endSw);
+        const leftDir = (dir + 3) % 4;
+        const rightDir = (dir + 1) % 4;
+        const ax = gx + DX[dir];
+        const ay = gy + DY[dir];
+        const alx = ax + DX[leftDir];
+        const aly = ay + DY[leftDir];
+        let ngx = gx;
+        let ngy = gy;
+        let ndir = dir;
+        if (isActive(ax, ay) && isActive(alx, aly)) {
+          // Case 1: Concave turn LEFT
+          ngx = alx;
+          ngy = aly;
+          ndir = leftDir;
+          const midSw = concaveMidSw(gx, gy, dir);
+          const nextStartSw = edgeCorners(ngx, ngy, ndir)[0];
+          if (!baseEdgeSet.has(pairKey(endSw, midSw))) {
+            addCw(findCandForPair(endSw, midSw));
+          }
+          if (!baseEdgeSet.has(pairKey(midSw, nextStartSw))) {
+            addCw(findCandForPair(midSw, nextStartSw));
+          }
+          pushLoopNode(midSw);
+        } else if (isActive(ax, ay) && !isActive(alx, aly)) {
+          // Case 2: Straight
+          ngx = ax;
+          ngy = ay;
+          ndir = dir;
+          const nextStartSw = edgeCorners(ngx, ngy, ndir)[0];
+          if (!baseEdgeSet.has(pairKey(endSw, nextStartSw))) {
+            addCw(findCandForPair(endSw, nextStartSw));
+          }
+        } else {
+          // Case 3: Convex turn RIGHT
+          ngx = gx;
+          ngy = gy;
+          ndir = rightDir;
+        }
+        gx = ngx;
+        gy = ngy;
+        dir = ndir;
+        if (gx === startGx && gy === startGy && dir === 0) break;
+      }
+      if (rawInnerLoop.length > 1 && rawInnerLoop[rawInnerLoop.length - 1] === rawInnerLoop[0]) {
+        rawInnerLoop.pop();
+      }
+    }
+
+    // Shuffle candidates deterministically, preferring crossings away from alley shortcuts
+    const shuffledCands = candidateCrosswalks.slice();
+    for (let i = shuffledCands.length - 1; i > 0; i--) {
+      const j = Math.floor(cwRng.next() * (i + 1));
+      const tmp = shuffledCands[i];
+      shuffledCands[i] = shuffledCands[j];
+      shuffledCands[j] = tmp;
+    }
+    shuffledCands.sort((a, b) => (a.nearAlley === b.nearAlley ? 0 : a.nearAlley ? 1 : -1));
+
+    // Spanning-tree pass across sidewalk/alley components
+    for (const cand of shuffledCands) {
+      if (ufFind(cand.swA) !== ufFind(cand.swB)) {
+        addCw(cand);
+      }
+    }
+
+    // Fallback bridge pass if apron exclusions isolated a component
+    for (const cand of fallbackBlockedCrosswalks) {
+      if (ufFind(cand.swA) !== ufFind(cand.swB)) {
+        addCw(cand);
+      }
+    }
+
+    // Loop pass: add tunable extra crosswalks for natural patrol loops
+    const extraRatio = TUNING.extraCrosswalkRatio != null ? TUNING.extraCrosswalkRatio : 0.25;
+    const remaining = shuffledCands.filter((c) => !selectedSet.has(c));
+    const extraTarget = Math.max(0, Math.round(remaining.length * extraRatio));
+    for (let e = 0; e < extraTarget && remaining.length > 0; e++) {
+      remaining.sort((a, b) => {
+        if (a.nearAlley !== b.nearAlley) return a.nearAlley ? 1 : -1;
+        const ca = cwCountByNode.get(a.nodeId) || 0;
+        const cb = cwCountByNode.get(b.nodeId) || 0;
+        return ca - cb;
+      });
+      const pick = remaining.shift();
+      addCw(pick);
+    }
+
+    // Assign final IDs and build compacted sidewalkNodes/sidewalkEdges
+    const crosswalks = selectedCrosswalks.map((c, idx) => ({
+      id: `cw_${idx}`,
+      nodeId: c.nodeId,
+      ix: c.ix,
+      iy: c.iy,
+      arm: c.arm,
+      axis: c.axis,
+      cx: c.cx,
+      cy: c.cy,
+      rect: c.rect,
+      nearAlley: Boolean(c.nearAlley),
+      swA: c.swA,
+      swB: c.swB
+    }));
+
+    const rawSidewalkEdges = baseEdges.slice();
+    for (const cw of crosswalks) rawSidewalkEdges.push([cw.swA, cw.swB]);
+
+    const usedSw = new Set();
+    for (const [a, b] of rawSidewalkEdges) {
+      usedSw.add(a);
+      usedSw.add(b);
+    }
+    const swRemap = new Map();
+    const sidewalkNodes = [];
+    for (let i = 0; i < rawSidewalkNodes.length; i++) {
+      if (!usedSw.has(i)) continue;
+      swRemap.set(i, sidewalkNodes.length);
+      sidewalkNodes.push({ ...rawSidewalkNodes[i], id: sidewalkNodes.length });
+    }
+    const sidewalkEdges = rawSidewalkEdges.map(([a, b]) => [swRemap.get(a), swRemap.get(b)]);
+
+    // Remap closed inner-perimeter loop to compacted sidewalk node IDs
+    const innerPerimeterLoop = [];
+    for (const rawId of rawInnerLoop) {
+      const mapped = swRemap.get(rawId);
+      if (mapped == null) continue;
+      if (innerPerimeterLoop.length === 0 || innerPerimeterLoop[innerPerimeterLoop.length - 1] !== mapped) {
+        innerPerimeterLoop.push(mapped);
+      }
+    }
+    if (innerPerimeterLoop.length > 1 && innerPerimeterLoop[innerPerimeterLoop.length - 1] === innerPerimeterLoop[0]) {
+      innerPerimeterLoop.pop();
+    }
+
+    // Local adjacency list over compacted sidewalkEdges
+    const swAdj = sidewalkNodes.map(() => []);
+    for (const [a, b] of sidewalkEdges) {
+      if (a == null || b == null) continue;
+      swAdj[a].push(b);
+      swAdj[b].push(a);
+    }
+    const findNearestSidewalkId = (px, py) => {
+      let best = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < sidewalkNodes.length; i++) {
+        const sn = sidewalkNodes[i];
+        const d = Math.hypot(px - sn.x, py - sn.y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    };
+
+    // Deterministic free-roam / jaywalker waypoints cutting across roads & interior blocks
+    const roamRng = createRng(`${seed}_free_roam_${citySize}_${cityShape}`);
+    const roamCandidates = [];
+    const indoorLots = lots.filter((l) => l.isIndoor);
+    for (const [a, b] of patrolEdges) {
+      const na = patrolNodes[a];
+      const nb = patrolNodes[b];
+      if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+      roamCandidates.push({ x: (na.x + nb.x) * 0.5, y: (na.y + nb.y) * 0.5, prio: 1 });
+    }
+    for (let i = 0; i < patrolNodes.length; i++) {
+      const pn = patrolNodes[i];
+      if (pn.kind === "road" && (hasH[i] || hasV[i])) {
+        roamCandidates.push({ x: pn.x, y: pn.y, prio: 2 });
+      }
+    }
+    const indoorFrontage = [];
+    for (const lot of indoorLots) {
+      const lr = lot.rect;
+      const cxLot = lr ? lr.x + lr.w * 0.5 : spawn.x;
+      const cyLot = lr ? lr.y + lr.h * 0.5 : spawn.y;
+      const d0 = lot.doors && lot.doors[0];
+      const snId = findNearestSidewalkId(d0 ? d0.x : cxLot, d0 ? d0.y : cyLot);
+      const sn = sidewalkNodes[snId];
+      if (sn) {
+        indoorFrontage.push({ x: sn.x, y: sn.y, lotId: lot.id, prio: 0 });
+      }
+    }
+    if (citySize === "small") {
+      for (const fp of indoorFrontage) roamCandidates.push({ x: fp.x, y: fp.y, prio: 0 });
+    } else if (indoorFrontage.length > 0) {
+      const orderedFront = indoorFrontage.slice().sort((a, b) => a.lotId.localeCompare(b.lotId));
+      const pickN = Math.min(4, orderedFront.length);
+      for (let i = 0; i < pickN; i++) {
+        const fp = orderedFront[Math.floor((i * orderedFront.length) / pickN)];
+        roamCandidates.push({ x: fp.x, y: fp.y, prio: 0 });
+      }
+    }
+    // Filter clear of walls and deduplicate within 80px
+    const dedupRoam = [];
+    for (let i = roamCandidates.length - 1; i > 0; i--) {
+      const j = Math.floor(roamRng.next() * (i + 1));
+      const tmp = roamCandidates[i];
+      roamCandidates[i] = roamCandidates[j];
+      roamCandidates[j] = tmp;
+    }
+    roamCandidates.sort((a, b) => a.prio - b.prio);
+    for (const c of roamCandidates) {
+      if (hitsAnyWall(c.x, c.y, 18)) continue;
+      if (dedupRoam.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 80)) continue;
+      dedupRoam.push({ x: c.x, y: c.y, prio: c.prio });
+    }
+    // Order into a cross-city weaving tour so the free-roamer crosses roads mid-block off-crosswalk
+    const freeRoamWaypoints = [];
+    if (dedupRoam.length > 0) {
+      const cap = citySize === "small" ? Math.min(10, dedupRoam.length) : citySize === "medium" ? Math.min(12, dedupRoam.length) : Math.min(16, dedupRoam.length);
+      const pool = dedupRoam.slice();
+      const selected = [];
+      for (let i = pool.length - 1; i >= 0; i--) {
+        if (pool[i].prio === 0 && selected.length < cap) {
+          selected.push(pool.splice(i, 1)[0]);
+        }
+      }
+      const midBlocks = pool.filter((p) => p.prio === 1);
+      const inters = pool.filter((p) => p.prio !== 1);
+      for (const p of midBlocks) {
+        if (selected.length >= cap) break;
+        selected.push(p);
+      }
+      for (const p of inters) {
+        if (selected.length >= cap) break;
+        selected.push(p);
+      }
+      const remainingTour = selected.slice(1);
+      freeRoamWaypoints.push({ x: selected[0].x, y: selected[0].y });
+      while (remainingTour.length > 0) {
+        const last = freeRoamWaypoints[freeRoamWaypoints.length - 1];
+        remainingTour.sort((a, b) => {
+          const da = Math.hypot(a.x - last.x, a.y - last.y);
+          const db = Math.hypot(b.x - last.x, b.y - last.y);
+          const target = lotSize * 1.45;
+          return Math.abs(da - target) - Math.abs(db - target);
+        });
+        const nextWp = remainingTour.shift();
+        freeRoamWaypoints.push({ x: nextWp.x, y: nextWp.y });
+      }
+    }
+
+    // Deterministic closed-loop building circuits covering 100% of indoor buildings
+    const baseCopCount = Math.max(0, (TUNING.startingCops || 0) + (isDebug ? 0 : preset.copDelta));
+    const circuitCount = Math.max(0, baseCopCount - 2);
+    const buildingCircuits = [];
+    const indoorTargets = indoorLots.map((lot) => {
+      const lr = lot.rect;
+      const cxLot = lr ? lr.x + lr.w * 0.5 : spawn.x;
+      const cyLot = lr ? lr.y + lr.h * 0.5 : spawn.y;
+      const d0 = lot.doors && lot.doors[0];
+      const nodeId = findNearestSidewalkId(d0 ? d0.x : cxLot, d0 ? d0.y : cyLot);
+      return { lotId: lot.id, nodeId, cx: cxLot, cy: cyLot };
+    });
+
+    const swBfsDists = (startId) => {
+      const dists = new Int32Array(sidewalkNodes.length);
+      dists.fill(-1);
+      if (startId < 0 || startId >= sidewalkNodes.length) return dists;
+      const q = [startId];
+      dists[startId] = 0;
+      for (let qi = 0; qi < q.length; qi++) {
+        const u = q[qi];
+        const du = dists[u] + 1;
+        const nbrs = swAdj[u] || [];
+        for (let k = 0; k < nbrs.length; k++) {
+          const v = nbrs[k];
+          if (dists[v] < 0) {
+            dists[v] = du;
+            q.push(v);
+          }
+        }
+      }
+      return dists;
+    };
+
+    const swShortestPathSmooth = (startId, goalId, avoidPrev) => {
+      if (startId === goalId) return [startId];
+      const n = sidewalkNodes.length;
+      const bestCost = new Float32Array(n);
+      bestCost.fill(Infinity);
+      const prev = new Int32Array(n);
+      prev.fill(-1);
+      bestCost[startId] = 0;
+      const queue = [{ id: startId, cost: 0, from: avoidPrev != null ? avoidPrev : -1 }];
+      while (queue.length > 0) {
+        let bestI = 0;
+        for (let i = 1; i < queue.length; i++) {
+          if (queue[i].cost < queue[bestI].cost) bestI = i;
+        }
+        const cur = queue.splice(bestI, 1)[0];
+        if (cur.cost > bestCost[cur.id] + 1e-6) continue;
+        if (cur.id === goalId) break;
+        const nbrs = swAdj[cur.id] || [];
+        for (let k = 0; k < nbrs.length; k++) {
+          const v = nbrs[k];
+          const stepCost = 1 + (v === cur.from ? 1.5 : 0);
+          const nc = cur.cost + stepCost;
+          if (nc < bestCost[v]) {
+            bestCost[v] = nc;
+            prev[v] = cur.id;
+            queue.push({ id: v, cost: nc, from: cur.id });
+          }
+        }
+      }
+      if (prev[goalId] < 0) return [startId, goalId];
+      const path = [];
+      let cur = goalId;
+      let guard = n + 4;
+      while (cur >= 0 && guard-- > 0) {
+        path.push(cur);
+        if (cur === startId) break;
+        cur = prev[cur];
+      }
+      path.reverse();
+      return path;
+    };
+
+    if (circuitCount > 0 && indoorTargets.length > 0 && sidewalkNodes.length > 0) {
+      let groups = [];
+      if (circuitCount === 1 || indoorTargets.length <= 1) {
+        groups = [indoorTargets];
+      } else {
+        let mx = 0;
+        let my = 0;
+        for (const t of indoorTargets) { mx += t.cx; my += t.cy; }
+        mx /= indoorTargets.length;
+        my /= indoorTargets.length;
+        const sortedTargets = indoorTargets.slice().sort((a, b) => {
+          const aa = Math.atan2(a.cy - my, a.cx - mx);
+          const ab = Math.atan2(b.cy - my, b.cx - mx);
+          return aa - ab || a.lotId.localeCompare(b.lotId);
+        });
+        const effCount = Math.min(circuitCount, sortedTargets.length);
+        for (let i = 0; i < effCount; i++) {
+          const sIdx = Math.floor((i * sortedTargets.length) / effCount);
+          const eIdx = Math.floor(((i + 1) * sortedTargets.length) / effCount);
+          if (eIdx > sIdx) groups.push(sortedTargets.slice(sIdx, eIdx));
+        }
+      }
+
+      for (const group of groups) {
+        const uniqueNodes = [];
+        const seenNodes = new Set();
+        for (const t of group) {
+          if (!seenNodes.has(t.nodeId)) {
+            seenNodes.add(t.nodeId);
+            uniqueNodes.push(t.nodeId);
+          }
+        }
+        uniqueNodes.sort((a, b) => {
+          const da = Math.hypot(sidewalkNodes[b].x - spawn.x, sidewalkNodes[b].y - spawn.y);
+          const db = Math.hypot(sidewalkNodes[a].x - spawn.x, sidewalkNodes[a].y - spawn.y);
+          return da - db;
+        });
+        const tourNodes = [uniqueNodes.shift()];
+        while (uniqueNodes.length > 0) {
+          const curId = tourNodes[tourNodes.length - 1];
+          const dMap = swBfsDists(curId);
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let i = 0; i < uniqueNodes.length; i++) {
+            const d = dMap[uniqueNodes[i]];
+            const val = d >= 0 ? d : 999999;
+            if (val < bestDist) { bestDist = val; bestIdx = i; }
+          }
+          tourNodes.push(uniqueNodes.splice(bestIdx, 1)[0]);
+        }
+        const routeNodes = [];
+        if (tourNodes.length === 1) {
+          const base = tourNodes[0];
+          routeNodes.push(base);
+          const nbrs = swAdj[base] || [];
+          if (nbrs.length > 0) routeNodes.push(nbrs[0]);
+        } else {
+          let prevStep = -1;
+          for (let i = 0; i < tourNodes.length; i++) {
+            const a = tourNodes[i];
+            const b = tourNodes[(i + 1) % tourNodes.length];
+            const seg = swShortestPathSmooth(a, b, prevStep);
+            for (let s = 0; s < seg.length; s++) {
+              if (s === 0 && routeNodes.length > 0 && routeNodes[routeNodes.length - 1] === seg[0]) continue;
+              routeNodes.push(seg[s]);
+            }
+            if (seg.length >= 2) prevStep = seg[seg.length - 2];
+          }
+          if (routeNodes.length > 1 && routeNodes[routeNodes.length - 1] === routeNodes[0]) {
+            routeNodes.pop();
+          }
+        }
+        buildingCircuits.push({
+          routeNodes,
+          lotIds: group.map((g) => g.lotId)
+        });
+      }
+    }
+
+    // Place dual-end animated pedestrian signal posts for every selected crosswalk
+    const curbOff = roadW / 2 + 7;
+    const streetlightsList = props.filter((p) => p.kind === "streetlight");
+    const nudgeFromStreetlight = (px, py, dx, dy) => {
+      let rx = px;
+      let ry = py;
+      for (const sl of streetlightsList) {
+        if (Math.hypot(rx - sl.x, ry - sl.y) < 12) {
+          rx += dx * 14;
+          ry += dy * 14;
+        }
+      }
+      return { x: rx, y: ry };
+    };
+    for (const cw of crosswalks) {
+      const sig = interSignals.get(cw.nodeId) || { phase: 0, cycle: 20 };
+      const nx = roadCentersX[cw.ix];
+      const ny = roadCentersY[cw.iy];
+      const ends =
+        cw.axis === "h"
+          ? [
+              { end: "A", ...nudgeFromStreetlight(nx - curbOff, cw.cy, 0, cw.arm === "N" ? -1 : 1), angle: 0 },
+              { end: "B", ...nudgeFromStreetlight(nx + curbOff, cw.cy, 0, cw.arm === "N" ? -1 : 1), angle: Math.PI }
+            ]
+          : [
+              { end: "A", ...nudgeFromStreetlight(cw.cx, ny - curbOff, cw.arm === "W" ? -1 : 1, 0), angle: Math.PI / 2 },
+              { end: "B", ...nudgeFromStreetlight(cw.cx, ny + curbOff, cw.arm === "W" ? -1 : 1, 0), angle: -Math.PI / 2 }
+            ];
+      for (const e of ends) {
+        props.push({
+          kind: "crosswalk_signal",
+          crosswalkId: cw.id,
+          end: e.end,
+          x: e.x,
+          y: e.y,
+          signalAngle: e.angle,
+          signalAxis: cw.axis,
+          signalPhase: sig.phase,
+          signalCycle: sig.cycle
+        });
+      }
+    }
+
     // Non-blocking exterior sidewalk street clutter (trash cans, newspaper boxes, fire hydrants)
     const placedClutter = [];
     const walkwayZones = zones.filter((z) => z.kind === "walkway");
     const streetPropObst = props.filter((pr) =>
-      pr.kind === "streetlight" || pr.kind === "crosswalk_pole" || pr.kind === "bollard" ||
+      pr.kind === "streetlight" || pr.kind === "crosswalk_pole" || pr.kind === "crosswalk_signal" || pr.kind === "bollard" ||
       pr.kind === "bench" || pr.kind === "tree" || pr.kind === "flowerbed" || pr.kind === "fountain" || pr.kind === "statue" ||
       pr.kind === "dumpster" || pr.kind === "wheel_stop" || pr.kind === "yard_gate_post" || pr.kind === "utility_crate"
     );
     const clutterClearOfZones = (px, py) => {
-      // Crosswalk / intersection corner clearance
-      const cwClear = roadW / 2 + cwWidth + 14;
+      // Tight intersection curb clearance
+      const interClear = roadW / 2 + 16;
       for (let iy = 0; iy < roadCentersY.length; iy++) {
         for (let ix = 0; ix < roadCentersX.length; ix++) {
-          if (Math.abs(px - roadCentersX[ix]) < cwClear && Math.abs(py - roadCentersY[iy]) < cwClear) return false;
+          if (Math.abs(px - roadCentersX[ix]) < interClear && Math.abs(py - roadCentersY[iy]) < interClear) return false;
         }
+      }
+      // Selected crosswalk clearance only
+      for (let i = 0; i < crosswalks.length; i++) {
+        const cr = crosswalks[i].rect;
+        if (px >= cr.x - 18 && px <= cr.x + cr.w + 18 && py >= cr.y - 18 && py <= cr.y + cr.h + 18) return false;
       }
       // Two-tile shop walkway clearance
       for (let i = 0; i < walkwayZones.length; i++) {
@@ -4432,6 +5728,46 @@
       }
     }
 
+    // Compute tight activeBounds wrapping all active tiles, perimeter walls, roads, and corner transition lots
+    let abMinX = Infinity;
+    let abMinY = Infinity;
+    let abMaxX = -Infinity;
+    let abMaxY = -Infinity;
+    const expandBounds = (r) => {
+      if (!r) return;
+      if (r.shape === "diagonal") {
+        const ht = (r.thickness || borderWall) * 0.5;
+        abMinX = Math.min(abMinX, r.x1 - ht, r.x2 - ht);
+        abMaxX = Math.max(abMaxX, r.x1 + ht, r.x2 + ht);
+        abMinY = Math.min(abMinY, r.y1 - ht, r.y2 - ht);
+        abMaxY = Math.max(abMaxY, r.y1 + ht, r.y2 + ht);
+      } else if (r.x != null && r.y != null && r.w != null && r.h != null) {
+        abMinX = Math.min(abMinX, r.x);
+        abMinY = Math.min(abMinY, r.y);
+        abMaxX = Math.max(abMaxX, r.x + r.w);
+        abMaxY = Math.max(abMaxY, r.y + r.h);
+      }
+    };
+    for (const w of walls) {
+      if (w.kind === "perimeter") expandBounds(w);
+    }
+    for (const lot of lots) expandBounds(lot.rect);
+    for (const cl of cornerTransitionLots) expandBounds(cl.rect);
+    for (const z of zones) {
+      if (z.kind === "road" || z.kind === "perimeter_sidewalk") expandBounds(z);
+    }
+    const activeBounds =
+      Number.isFinite(abMinX) && Number.isFinite(abMaxX)
+        ? {
+            minX: abMinX,
+            minY: abMinY,
+            maxX: abMaxX,
+            maxY: abMaxY,
+            width: Math.max(1, abMaxX - abMinX),
+            height: Math.max(1, abMaxY - abMinY)
+          }
+        : { minX: 0, minY: 0, maxX: worldW, maxY: worldH, width: worldW, height: worldH };
+
     return {
       version: 2,
       seed,
@@ -4440,8 +5776,15 @@
       world: {
         width: worldW,
         height: worldH,
+        activeBounds,
         gridCols: cols,
         gridRows: rows,
+        citySize,
+        cityShape,
+        tileCount: targetTiles,
+        copDelta: isDebug ? 0 : preset.copDelta,
+        cornerStyleMode,
+        activeGrid: active,
         roadScale,
         sidewalkScale,
         buildingSize,
@@ -4456,6 +5799,10 @@
         borderWall
       },
       lots,
+      cornerTransitionLots,
+      crosswalks,
+      alleyLinks,
+      candidateCrosswalkCount: candidateCrosswalks.length + fallbackBlockedCrosswalks.length,
       zones,
       walls,
       props,
@@ -4471,6 +5818,9 @@
       patrolEdges,
       sidewalkNodes,
       sidewalkEdges,
+      innerPerimeterLoop,
+      freeRoamWaypoints,
+      buildingCircuits,
       roadCentersX,
       roadCentersY,
       spawn,

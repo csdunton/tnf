@@ -1183,6 +1183,8 @@
       bestRun: 0,
       totalStolen: 0,
       lastSeed: "48219",
+      lastCitySize: "medium",
+      lastCityShape: "grid",
       upgrades: {
         bag: 0,
         lockpick: 0,
@@ -1204,6 +1206,54 @@
 
   const SAVE_KEY = "tf_save_v1";
 
+  const CITY_PRESETS = {
+    small: {
+      id: "small",
+      label: "Small",
+      gridSize: 3,
+      freeformGridSize: 4,
+      tileCount: 9,
+      multiTileMode: "small",
+      copDelta: -1
+    },
+    medium: {
+      id: "medium",
+      label: "Medium",
+      gridSize: 4,
+      freeformGridSize: 5,
+      tileCount: 16,
+      multiTileMode: "medium",
+      copDelta: 0
+    },
+    large: {
+      id: "large",
+      label: "Large",
+      gridSize: 5,
+      freeformGridSize: 6,
+      tileCount: 25,
+      multiTileMode: "large",
+      copDelta: 1
+    }
+  };
+
+  const CITY_SHAPES = ["grid", "freeform"];
+  const CORNER_STYLE_MODES = ["mixed", "diagonal", "square_90"];
+
+  function sanitizeCitySize(size) {
+    const s = String(size || "").trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(CITY_PRESETS, s) ? s : "medium";
+  }
+
+  function sanitizeCityShape(shape) {
+    const s = String(shape || "").trim().toLowerCase();
+    return CITY_SHAPES.includes(s) ? s : "grid";
+  }
+
+  function sanitizeCornerStyleMode(mode) {
+    const m = String(mode || "").trim().toLowerCase();
+    return CORNER_STYLE_MODES.includes(m) ? m : "mixed";
+  }
+
   function loadSave() {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
@@ -1214,6 +1264,8 @@
       return {
         ...base,
         ...parsed,
+        lastCitySize: sanitizeCitySize(parsed.lastCitySize),
+        lastCityShape: sanitizeCityShape(parsed.lastCityShape),
         upgrades: mergedUpgrades,
         toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades)),
         bag: sanitizeBag(parsed.bag, maxBagSlots(mergedUpgrades)),
@@ -1238,6 +1290,9 @@
   const TUNING = {
     gridCols: 4,
     gridRows: 4,
+    cornerStyleMode: "mixed",
+    cornerDiagonalChamfer: 148,
+    cornerSquareStep: 112,
     baseRoadWidth: 144,
     roadScale: 2,
     roadWidth: 288,
@@ -1252,6 +1307,7 @@
     lotSize: 552,
     hideoutLotSize: 440,
     crosswalkWidth: 68,
+    extraCrosswalkRatio: 0.25,
     borderWall: 20,
     wallThickness: 16,
     singleDoorWidth: 38,
@@ -1302,7 +1358,15 @@
     copInvestigateHeatSpeed: 22,
     copChaseSpeed: 164,
     copChaseHeatSpeed: 28,
-    copSearchDuration: 1.0
+    copSearchDuration: 1.0,
+    copVisionRange: 340,
+    copReinforcementVisionRange: 375,
+    copVisionHalfAngle: 0.68,
+    copPeripheralRadius: 54,
+    copScanSpeed: 1.75,
+    copScanAmp: 0.58,
+    copScanJunctionAmp: 0.88,
+    copScanJunctionSpeedMult: 1.35
   };
 
   window.TF.config = {
@@ -1327,7 +1391,12 @@
     cloneAppearance,
     HIDEOUT_SHED_DEF,
     SHED_UPGRADES,
+    CITY_PRESETS,
+    CITY_SHAPES,
     TUNING,
+    sanitizeCitySize,
+    sanitizeCityShape,
+    sanitizeCornerStyleMode,
     upgradeCost,
     maxToolBeltSlots,
     safeGridSize,

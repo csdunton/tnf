@@ -83,7 +83,7 @@
         <div class="eyebrow">PVE HEIST EXTRACTION · PROTOTYPE</div>
         <h1 class="game-title">THIEVE <span>&amp;</span> FLEE</h1>
         <p class="subtitle">
-          Drop into a seeded 4×4 city grid. Rob targets, dodge patrol cones, cash out <strong>hot goods</strong> at the alley Fence, and make the getaway van.
+          Drop into a seeded city. Rob targets, dodge patrol cones, cash out <strong>hot goods</strong> at the alley Fence, and make the getaway van.
         </p>
 
         <div class="seed-box">
@@ -91,6 +91,23 @@
           <div class="seed-row">
             <input id="seedInput" type="text" maxlength="12" placeholder="48219" />
             <button id="btnRerollTitle" class="btn secondary">🎲 Roll</button>
+          </div>
+          <div class="seed-options-row">
+            <div class="seed-option-field">
+              <label for="citySizeSelect">City Size</label>
+              <select id="citySizeSelect">
+                <option value="small">Small (3×3)</option>
+                <option value="medium" selected>Medium (4×4)</option>
+                <option value="large">Large (5×5)</option>
+              </select>
+            </div>
+            <div class="seed-option-field">
+              <label for="cityShapeSelect">City Shape</label>
+              <select id="cityShapeSelect">
+                <option value="grid" selected>Grid</option>
+                <option value="freeform">Freeform</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -174,6 +191,15 @@
           <div class="seed-row compact">
             <label for="hideoutSeedInput">Next Seed</label>
             <input id="hideoutSeedInput" type="text" maxlength="12" />
+            <select id="hideoutCitySizeSelect" aria-label="Next City Size">
+              <option value="small">Small 3×3</option>
+              <option value="medium" selected>Medium 4×4</option>
+              <option value="large">Large 5×5</option>
+            </select>
+            <select id="hideoutCityShapeSelect" aria-label="Next City Shape">
+              <option value="grid" selected>Grid</option>
+              <option value="freeform">Freeform</option>
+            </select>
             <button id="btnRerollHideout" class="btn secondary">🎲</button>
           </div>
           <div class="action-row">
