@@ -57,7 +57,7 @@
   let avDragX = 0;
   let avDragY = 0;
   let avHiddenEls = [];
-  const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "guard", "civilian", "player"];
+  const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "player"];
   const AV_POSES = ["idle", "walk", "sprint", "aim", "calling", "scared", "knockout", "downed"];
   const AV_MODES = ["human", "lineup", "van", "van_scale"];
   const AV_PRESETS = ["three_quarter", "front", "side", "back", "lineup", "van_hero", "van_rear"];
@@ -1336,8 +1336,8 @@
     };
   }
 
-  function checkInvariants() {
-    const cityBp = blueprint.buildCityBlueprint(activeSeed || "48219", getCityOptions());
+  function checkInvariants(seedOverride, optsOverride) {
+    const cityBp = blueprint.buildCityBlueprint(seedOverride != null ? String(seedOverride) : (activeSeed || "48219"), optsOverride || getCityOptions());
     const rw = (cityBp.world && cityBp.world.roadWidth) || 0;
     const hw = rw * 0.5;
     const pNodes = cityBp.patrolNodes || [];
@@ -2185,7 +2185,7 @@
         target = { x: px + 40, y: standY, lookX: px, lookY: wy };
       }
     } else if (key === "walkway") {
-      const rwMin = bp.world.roadWidth || 144;
+      const rwMin = bp.world.roadWidth || 288;
       const wz = (bp.zones || []).find((z) => z.kind === "walkway" && (z.orientation === "v" || z.orientation === "h") && (z.w >= rwMin || z.h >= rwMin))
         || (bp.zones || []).find((z) => z.kind === "walkway");
       if (wz) {
@@ -2355,6 +2355,74 @@
           else { ox = cx < lcx ? -56 : 56; oy = 0; }
         }
         target = { x: cx + ox, y: cy + oy, lookX: cx, lookY: cy };
+      }
+    } else if (key === "gasstation") {
+      const lot = (bp.lots || []).find((l) => l.type === "gas_station" && Array.isArray(l.fuelCanopies) && l.fuelCanopies.length)
+        || (bp.lots || []).find((l) => l.type === "gas_station");
+      if (lot) {
+        const canopy = (lot.fuelCanopies && lot.fuelCanopies[0]) || null;
+        const br = lot.buildingRect;
+        const focusX = canopy ? (canopy.x + canopy.w / 2) : (br ? br.x + br.w / 2 : lot.rect.x + lot.rect.w / 2);
+        const focusY = canopy ? (canopy.y + canopy.h * 0.45) : (br ? br.y + br.h : lot.rect.y + lot.rect.h / 2);
+        const baseY = canopy ? (canopy.y + canopy.h) : focusY;
+        const dists = [195, 165, 225, 140, 260];
+        const lats = [0, 38, -38, 72, -72];
+        outerGas: for (const d of dists) {
+          for (const lat of lats) {
+            const sx = focusX + lat;
+            const sy = baseY + d;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, focusX, focusY)) {
+              target = { x: sx, y: sy, lookX: focusX, lookY: focusY, pitch: 0.05 };
+              break outerGas;
+            }
+          }
+        }
+        if (!target) {
+          target = { x: focusX, y: Math.min(bp.world.height - 40, baseY + 185), lookX: focusX, lookY: focusY, pitch: 0.05 };
+        }
+      }
+    } else if (key === "restaurant" || key === "liquor") {
+      const wantType = key === "restaurant" ? "restaurant" : "liquor_store";
+      const obstructingKinds = new Set(["tree", "streetlight", "street_clutter", "bench", "van", "dumpster"]);
+      const extProps = (bp.props || []).filter((pr) => obstructingKinds.has(pr.kind));
+      const isPropClear = (sx, sy) => {
+        for (let i = 0; i < extProps.length; i++) {
+          const pr = extProps[i];
+          const pcx = pr.x + (pr.w || 0) * 0.5;
+          const pcy = pr.y + (pr.h || 0) * 0.5;
+          if (Math.hypot(sx - pcx, sy - pcy) < 22) return false;
+        }
+        return true;
+      };
+      const matchLots = (bp.lots || []).filter((l) => l.isIndoor && l.type === wantType && l.doors && l.doors.length);
+      const dists = [150, 130, 170, 115, 190];
+      const lateralOffsets = [0, 32, -32, 64, -64];
+      outerBiz: for (const lot of matchLots) {
+        const doors = lot.doors.slice().sort((a, b) => (b.variant === "double" ? 1 : 0) - (a.variant === "double" ? 1 : 0));
+        for (const door of doors) {
+          let nx = 0, ny = 1;
+          if (door.side === "N") { nx = 0; ny = -1; }
+          else if (door.side === "S") { nx = 0; ny = 1; }
+          else if (door.side === "W") { nx = -1; ny = 0; }
+          else if (door.side === "E") { nx = 1; ny = 0; }
+          const tx = -ny, ty = nx;
+          const lookProbeX = door.x + nx * 14;
+          const lookProbeY = door.y + ny * 14;
+          for (const dist of dists) {
+            for (const lat of lateralOffsets) {
+              const sx = door.x + nx * dist + tx * lat;
+              const sy = door.y + ny * dist + ty * lat;
+              if (isStandClear(sx, sy) && isPropClear(sx, sy) && hasClearLos(sx, sy, lookProbeX, lookProbeY)) {
+                target = { x: sx, y: sy, lookX: door.x, lookY: door.y, pitch: 0.04 };
+                break outerBiz;
+              }
+            }
+          }
+        }
+      }
+      if (!target && matchLots.length) {
+        const br = matchLots[0].buildingRect;
+        if (br) target = { x: br.x + br.w / 2, y: br.y + br.h + 145, lookX: br.x + br.w / 2, lookY: br.y + br.h, pitch: 0.04 };
       }
     } else {
       const wantedId = key.startsWith("loot:") ? key.slice(5) : key;

@@ -844,12 +844,36 @@
     };
   }
 
+  const MAX_GLASS_SHARDS = 64;
+  const GLASS_SHARD_TTL = 14.0;
+
+  function pushGlassShard(state, shard) {
+    if (!state.glassShards) state.glassShards = [];
+    shard.life = GLASS_SHARD_TTL;
+    while (state.glassShards.length >= MAX_GLASS_SHARDS) {
+      state.glassShards.shift();
+    }
+    state.glassShards.push(shard);
+  }
+
+  function findRoomIdAt(bp, x, y) {
+    const rooms = (bp && bp.rooms) || [];
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i];
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.id;
+    }
+    return null;
+  }
+
   function createRunState(blueprint, save) {
     const { ITEMS, TUNING } = window.TF.config;
     const { createRng } = window.TF.rng;
     const rng = createRng(`${blueprint.seed}_run`);
     const atmoRng = createRng(`${blueprint.seed}_atmosphere`);
     const stats = computePlayerStats(save.upgrades);
+    if (!blueprint._solidWalls) {
+      blueprint._solidWalls = (blueprint.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
+    }
 
     // Co-op-ready: array of player entities even though M1 controls players[0]
     const players = [
@@ -901,6 +925,7 @@
         taken: false,
         onDesk: !!s.onDesk,
         roomKind: s.roomKind || "main",
+        roomId: findRoomIdAt(blueprint, s.x, s.y),
         inGlassCase: !!s.inGlassCase,
         glassCaseId: s.glassCaseId || null,
         caseBroken: false,
@@ -938,7 +963,10 @@
       callProgress: 0,
       callCooldown: 0,
       walkPhase: 0,
-      strideAmp: 0
+      strideAmp: 0,
+      roomId: findRoomIdAt(blueprint, civ.x, civ.y),
+      _roomX: civ.x,
+      _roomY: civ.y
     }));
 
     const lockedDoors = (blueprint.lockedDoors || []).map((ld) => {
@@ -1416,7 +1444,7 @@
         pts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
       }
 
-      state.glassShards.push({
+      pushGlassShard(state, {
         x: sx,
         y: sy,
         vx,
@@ -1959,6 +1987,20 @@
       return true;
     }
     return false;
+  }
+
+  function lotHasSecuritySystem(bp, lotId) {
+    if (!bp || !lotId) return false;
+    if (!bp._lotsById) {
+      bp._lotsById = new Map();
+      for (const l of bp.lots || []) bp._lotsById.set(l.id, l);
+    }
+    const lot = bp._lotsById.get(lotId);
+    if (!lot) return false;
+    if (lot.hasSecuritySystem != null) return Boolean(lot.hasSecuritySystem);
+    const resolveArch = window.TF.config && window.TF.config.resolveArchetype;
+    const arch = resolveArch ? resolveArch(lot.type, lot.tier) : null;
+    return Boolean(arch && (arch.defaultAlarmed || arch.hasSecurityPanel));
   }
 
   function isBuildingSecurityDisabled(state, lotId, x, y) {
@@ -2952,7 +2994,7 @@
       while (a < -Math.PI) a += Math.PI * 2;
       return a;
     };
-    const solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter");
+    const solidWalls = bp._solidWalls || (bp._solidWalls = (bp.walls || []).filter((w) => w.kind === "building" || w.kind === "perimeter"));
     let bestLoot = null;
     let bestLootScore = Infinity;
     for (const item of state.loot) {
@@ -3003,7 +3045,9 @@
       const full = !isCash && p.bag.length >= p.stats.bagSlots;
       const vaultRoom = findVaultRoomAt(bp, bestLoot.x, bestLoot.y);
       const isVaultLoot = Boolean(vaultRoom) || bestLoot.roomKind === "vault";
+      const lootHasSecurity = lotHasSecuritySystem(bp, bestLoot.lotId) || Boolean(bestLoot.def && bestLoot.def.id === "atm_cash");
       const wouldAlarm =
+        lootHasSecurity &&
         !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
         (bestLoot.inGlassCase ? isVaultLoot : (isVaultLoot || bestLoot.def.value >= 680));
       const rarityLevel = bestLoot.def.rarity || 1;
@@ -3065,7 +3109,7 @@
                   const vr = baseR * (0.55 + Math.random() * 0.55);
                   pts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
                 }
-                state.glassShards.push({
+                pushGlassShard(state, {
                   x: bestLoot.x + Math.cos(ang) * 6,
                   y: bestLoot.y + Math.sin(ang) * 6,
                   vx: Math.cos(ang) * spd,
@@ -3153,7 +3197,11 @@
       const observer = findObserverOfPlayer(state, p);
       const dcx = bestDoor.x + bestDoor.w / 2;
       const dcy = bestDoor.y + bestDoor.h / 2;
-      const doorAlarmed = Boolean(bestDoor.isExterior && !isBuildingSecurityDisabled(state, bestDoor.lotId, dcx, dcy));
+      const doorAlarmed = Boolean(
+        bestDoor.isExterior &&
+        lotHasSecuritySystem(bp, bestDoor.lotId) &&
+        !isBuildingSecurityDisabled(state, bestDoor.lotId, dcx, dcy)
+      );
       const hasSpeedPick = hasToolBeltItem(p, "speed_lockpick");
       const speedHint = !observer && hasSpeedPick ? " · 2× Speed Pick" : "";
       state.prompt = {
@@ -3370,6 +3418,11 @@
     const playerFlagged = state.committedCrime || state.heat > 0;
     for (const civ of state.civilians) {
       if (civ.dead) continue;
+      if (civ.x !== civ._roomX || civ.y !== civ._roomY) {
+        civ.roomId = findRoomIdAt(bp, civ.x, civ.y);
+        civ._roomX = civ.x;
+        civ._roomY = civ.y;
+      }
       if (civ.knockoutTimer > 0) {
         civ.knockoutTimer = Math.max(0, civ.knockoutTimer - dt);
         civ.calling = false;
@@ -4042,21 +4095,33 @@
       state.tracers[i].life -= stepDt;
       if (state.tracers[i].life <= 0) state.tracers.splice(i, 1);
     }
-    for (let i = 0; i < (state.glassShards || []).length; i++) {
-      const sh = state.glassShards[i];
-      if (sh.settleTime <= 0) continue;
-      sh.x += sh.vx * stepDt;
-      sh.y += sh.vy * stepDt;
-      sh.rot += sh.vrot * stepDt;
-      const drag = Math.exp(-12 * stepDt);
-      sh.vx *= drag;
-      sh.vy *= drag;
-      sh.vrot *= drag;
-      sh.settleTime -= stepDt;
-      if (sh.settleTime <= 0) {
-        sh.vx = 0;
-        sh.vy = 0;
-        sh.vrot = 0;
+    if (state.glassShards && state.glassShards.length) {
+      while (state.glassShards.length > MAX_GLASS_SHARDS) {
+        state.glassShards.shift();
+      }
+      for (let i = state.glassShards.length - 1; i >= 0; i--) {
+        const sh = state.glassShards[i];
+        if (sh.life != null) {
+          sh.life -= stepDt;
+          if (sh.life <= 0) {
+            state.glassShards.splice(i, 1);
+            continue;
+          }
+        }
+        if (sh.settleTime <= 0) continue;
+        sh.x += sh.vx * stepDt;
+        sh.y += sh.vy * stepDt;
+        sh.rot += sh.vrot * stepDt;
+        const drag = Math.exp(-12 * stepDt);
+        sh.vx *= drag;
+        sh.vy *= drag;
+        sh.vrot *= drag;
+        sh.settleTime -= stepDt;
+        if (sh.settleTime <= 0) {
+          sh.vx = 0;
+          sh.vy = 0;
+          sh.vrot = 0;
+        }
       }
     }
     for (let i = state.popups.length - 1; i >= 0; i--) {

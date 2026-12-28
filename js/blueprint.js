@@ -193,13 +193,67 @@
       wing1Loot: [["silver_ingot", "mint_coins", "bearer_bonds"]],
       wing2Loot: [["mint_coins", "bearer_bonds", "watch_tray"], ["silver_ingot", "bullion_medals", "gold_bracelet"]],
       deskLoot: "register_cash"
+    },
+    restaurant: {
+      floorTheme: "diner",
+      tier: 1,
+      pickTime: 2.2,
+      civRole: "barista_clerk",
+      deskStyle: "restaurant",
+      mergedLabel: "BISTRO 44",
+      walkwayLabel: "CAFÉ ARCADE",
+      wildMergedLabel: "GRAND BISTRO",
+      wildWalkwayLabel: "BISTRO WALK",
+      extremeMergedLabel: "NOCTURNE DINER",
+      extremeWalkwayLabel: "DINER PLAZA",
+      vaultLoot: [["vintage_champagne", "top_shelf_whiskey", "cash_box"], ["rare_scotch", "vintage_champagne", "house_wine"]],
+      extraRoomLoot: [["house_wine", "top_shelf_whiskey", "craft_sixpack"], ["vintage_champagne", "house_wine", "cash_box"]],
+      wing1Loot: [["house_wine", "top_shelf_whiskey", "craft_sixpack"]],
+      wing2Loot: [["craft_sixpack", "house_wine", "cash_box"], ["house_wine", "top_shelf_whiskey"]],
+      deskLoot: "register_cash"
+    },
+    gas_station: {
+      floorTheme: "gas_station",
+      tier: 1,
+      pickTime: 2.1,
+      civRole: "attendant_clerk",
+      deskStyle: "gas_station",
+      mergedLabel: "APEX FUEL",
+      walkwayLabel: "FUEL DEPOT",
+      wildMergedLabel: "ROUTE 66 PLAZA",
+      wildWalkwayLabel: "ROUTE 66 FUEL",
+      extremeMergedLabel: "HIGHWAY MART",
+      extremeWalkwayLabel: "APEX STATION",
+      vaultLoot: [["craft_sixpack", "house_wine", "top_shelf_whiskey"], ["house_wine", "craft_sixpack", "cash_box"]],
+      extraRoomLoot: [["craft_sixpack", "phone_box", "tablet_slate"], ["house_wine", "craft_sixpack", "cash_box"]],
+      wing1Loot: [["craft_sixpack", "phone_box", "house_wine"]],
+      wing2Loot: [["craft_sixpack", "tablet_slate", "cash_box"], ["house_wine", "craft_sixpack"]],
+      deskLoot: "register_cash"
+    },
+    liquor_store: {
+      floorTheme: "liquor",
+      tier: 2,
+      pickTime: 2.7,
+      civRole: "liquor_clerk",
+      deskStyle: "liquor",
+      mergedLabel: "CELLAR 9",
+      walkwayLabel: "VINTAGE WALK",
+      wildMergedLabel: "RESERVE CELLAR",
+      wildWalkwayLabel: "SPIRITS & WINE",
+      extremeMergedLabel: "MIDNIGHT LIQUOR",
+      extremeWalkwayLabel: "SPIRITS GALLERY",
+      vaultLoot: [["rare_scotch", "vintage_champagne", "top_shelf_whiskey"], ["rare_scotch", "vintage_champagne", "house_wine"]],
+      extraRoomLoot: [["top_shelf_whiskey", "vintage_champagne", "house_wine"], ["craft_sixpack", "house_wine", "top_shelf_whiskey"]],
+      wing1Loot: [["craft_sixpack", "house_wine", "top_shelf_whiskey"]],
+      wing2Loot: [["house_wine", "top_shelf_whiskey", "vintage_champagne"], ["craft_sixpack", "house_wine"]],
+      deskLoot: "register_cash"
     }
   };
 
   function buildCityBlueprint(seedInput, options) {
     const { createRng } = window.TF.rng;
     const cfg = window.TF.config;
-    const { TUNING, HOT_CATEGORIES, ITEMS, RARITY_INFO } = cfg;
+    const { TUNING, HOT_CATEGORIES, ITEMS, RARITY_INFO, resolveArchetype } = cfg;
 
     const isDebug = Boolean(options && options.debug);
     const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
@@ -213,13 +267,13 @@
     );
 
     const cols = isDebug ? 6 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
-    const rows = isDebug ? 33 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
+    const rows = isDebug ? 48 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
     const targetTiles = isDebug ? cols * rows : preset.tileCount;
     const roadScale = TUNING.roadScale || 1;
     const sidewalkScale = TUNING.sidewalkScale || 1;
     const baseRoadW = TUNING.baseRoadWidth || 144;
-    const basePad = TUNING.baseSidewalkPad || 40;
-    const buildingSize = TUNING.buildingSize || 360;
+    const basePad = TUNING.baseSidewalkPad || 48;
+    const buildingSize = TUNING.buildingSize || 448;
     const roadW = Math.round(baseRoadW * roadScale);
     const pad = Math.round(basePad * sidewalkScale);
     const alleyW = TUNING.alleyWidth || 96;
@@ -440,6 +494,7 @@
     const rooms = [];
     const windows = [];
     const props = [];
+    const fuelCanopies = [];
 
     // Active road node/edge topology
     const nodeActive = (ix, iy) =>
@@ -984,10 +1039,13 @@
           electronics: "ELECTRONICS",
           jewelry: "JEWELRY",
           pawn_shop: "PAWN SHOP",
-          bank: "BANK"
+          bank: "BANK",
+          restaurant: "RESTAURANT",
+          gas_station: "GAS STATION",
+          liquor_store: "LIQUOR STORE"
         }[t] || t.toUpperCase());
 
-      // Section 1: 1x1 locations (9 rows x 3 variants across gx = 0..2, gy = 0..8)
+      // Section 1: 1x1 locations (12 rows x 3 variants across gx = 0..2, gy = 0..11)
       const debug1x1Types = [
         "extract_lot",
         "fence_alley",
@@ -997,7 +1055,10 @@
         "electronics",
         "jewelry",
         "pawn_shop",
-        "bank"
+        "bank",
+        "restaurant",
+        "gas_station",
+        "liquor_store"
       ];
       debug1x1Types.forEach((type, gy) => {
         for (let variantIdx = 0; variantIdx < 3; variantIdx++) {
@@ -1021,16 +1082,19 @@
         });
       });
 
-      // Section 2: 2x1 wide locations (12 rows x 3 variants across gx = 0,2,4, gy = 9..20)
+      // Section 2: 2x1 wide locations (18 rows x 3 variants across gx = 0,2,4, gy = 12..29)
       const debugMultiThemes = [
         "atm_plaza",
         "corner_store",
         "electronics",
         "jewelry",
         "pawn_shop",
-        "bank"
+        "bank",
+        "restaurant",
+        "gas_station",
+        "liquor_store"
       ];
-      let curGy = 9;
+      let curGy = debug1x1Types.length;
       debugMultiThemes.forEach((type) => {
         ["walkway", "merged"].forEach((gapMode) => {
           for (let variantIdx = 0; variantIdx < 3; variantIdx++) {
@@ -1061,9 +1125,10 @@
         });
       });
 
-      // Section 3: 1x2 tall locations (6 bands x 2 rows x 6 variants across gx = 0..5, gy = 21..32)
+      // Section 3: 1x2 tall locations (9 bands x 2 rows x 6 variants across gx = 0..5, gy = 30..47)
+      const s3Start = curGy;
       debugMultiThemes.forEach((type, idx) => {
-        const gy = 21 + idx * 2;
+        const gy = s3Start + idx * 2;
         for (let gx = 0; gx < 6; gx++) {
           const gapMode = gx < 3 ? "walkway" : "merged";
           const variantIdx = gx < 3 ? gx : gx - 3;
@@ -1516,11 +1581,13 @@
       }
 
       // Strict no-orthogonally-adjacent same-type solver (seeded backtracking)
-      const multiDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza"];
-      const singleDomain = ["corner_store", "electronics", "jewelry", "pawn_shop", "atm_plaza", "park"];
+      const lClusterDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "liquor_store"];
+      const multiDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "gas_station", "liquor_store"];
+      const multiAlleyDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "liquor_store"];
+      const singleDomain = ["corner_store", "electronics", "jewelry", "pawn_shop", "atm_plaza", "park", "restaurant", "gas_station", "liquor_store"];
       const qVal = citySize === "small" ? 1 : citySize === "large" ? 3 : 2;
-      const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal };
-      const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0 };
+      const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal, restaurant: qVal, gas_station: qVal, liquor_store: qVal };
+      const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0, restaurant: 0, gas_station: 0, liquor_store: 0 };
 
       const unassigned = [];
       for (let i = 0; i < footprints.length; i++) {
@@ -1537,15 +1604,15 @@
         if (idx >= unassigned.length) return true;
         const fi = unassigned[idx];
         const fp = footprints[fi];
-        const isMulti = (fp.tileCount || fp.cells.length || 1) > 1;
-        const domain = isMulti ? multiDomain : singleDomain;
+        const tc = fp.tileCount || fp.cells.length || 1;
+        const domain = tc >= 3 ? lClusterDomain : tc === 2 ? (fp.gapMode === "alley" ? multiAlleyDomain : multiDomain) : singleDomain;
 
         const blocked = new Set();
         for (const ni of fpAdj[fi]) {
           if (footprints[ni].type) blocked.add(footprints[ni].type);
         }
 
-        const valid = domain.filter((t) => !blocked.has(t));
+        const valid = domain.filter((t) => resolveArchetype(t, 1).allowSameTypeAdjacency || !blocked.has(t));
         if (!valid.length) return false;
 
         const shuffled = rng.shuffle(valid);
@@ -1573,8 +1640,9 @@
         if (!fp.type) {
           const fi = footprints.indexOf(fp);
           const blocked = new Set(fpAdj[fi].map((ni) => footprints[ni].type).filter(Boolean));
-          const pool = (fp.tileCount || fp.cells.length || 1) > 1 ? multiDomain : singleDomain;
-          fp.type = pool.find((t) => !blocked.has(t)) || "corner_store";
+          const tc = fp.tileCount || fp.cells.length || 1;
+          const pool = tc >= 3 ? lClusterDomain : tc === 2 ? (fp.gapMode === "alley" ? multiAlleyDomain : multiDomain) : singleDomain;
+          fp.type = pool.find((t) => resolveArchetype(t, 1).allowSameTypeAdjacency || !blocked.has(t)) || "corner_store";
         }
       }
     }
@@ -1864,6 +1932,124 @@
       return zone;
     };
 
+    const addGasStationForecourt = (lotId, lx, ly, totalW, totalH, bx, by, bw, bh, isTier2, isTall, variantIdx = 0) => {
+      const brands = [
+        { name: "ROUTE 66 FUEL", accentHex: "#ef4444", colorNum: 0xef4444 },
+        { name: "APEX FUEL", accentHex: "#f59e0b", colorNum: 0xf59e0b },
+        { name: "METRO FUEL", accentHex: "#14b8a6", colorNum: 0x14b8a6 }
+      ];
+      const brand = brands[(variantIdx + (lotId.charCodeAt(lotId.length - 1) || 0)) % brands.length];
+
+      const fcX = lx + 32;
+      const fcY = by + bh + 28;
+      const fcW = totalW - 64;
+      const fcH = Math.max(120, ly + totalH - 16 - fcY);
+      zones.push({ kind: "gas_forecourt", x: fcX, y: fcY, w: fcW, h: fcH, lotId });
+
+      const islandW = 84;
+      const islandH = 24;
+      let canopyX, canopyY, canopyW, canopyH, cols, rows;
+      const pumpCenters = [];
+      const colCoords = [];
+
+      if (isTier2 && isTall) {
+        // Tier 2 1x2 tall: 4 islands (2 rows x 2 cols) in South half forecourt
+        canopyW = 420;
+        canopyH = 360;
+        canopyX = lx + Math.round((totalW - canopyW) / 2);
+        canopyY = ly + 660;
+        cols = 2;
+        rows = 3;
+        const xs = [canopyX + 112, canopyX + canopyW - 112];
+        const ys = [canopyY + 102, canopyY + canopyH - 102];
+        for (const py of ys) {
+          for (const px of xs) pumpCenters.push({ x: px, y: py });
+        }
+        const colYs = [canopyY + 20, canopyY + canopyH / 2, canopyY + canopyH - 20];
+        for (const cy of colYs) {
+          colCoords.push({ x: canopyX + 20, y: cy });
+          colCoords.push({ x: canopyX + canopyW - 20, y: cy });
+        }
+      } else if (isTier2) {
+        // Tier 2 2x1 wide: 3 islands (classic) or 4 islands (wild/extreme)
+        const islandCount = variantIdx >= 1 ? 4 : 3;
+        canopyW = islandCount === 4 ? 920 : 760;
+        canopyH = 160;
+        canopyX = lx + Math.round((totalW - canopyW) / 2);
+        canopyY = by + bh + 72;
+        cols = islandCount;
+        rows = 2;
+        const step = canopyW / (islandCount + 0.4);
+        const startX = canopyX + (canopyW - step * (islandCount - 1)) / 2;
+        const py = canopyY + canopyH / 2;
+        for (let i = 0; i < islandCount; i++) {
+          pumpCenters.push({ x: Math.round(startX + i * step), y: py });
+        }
+        const colCountX = islandCount === 4 ? 4 : 3;
+        for (let i = 0; i < colCountX; i++) {
+          const cx = Math.round(canopyX + 22 + (i * (canopyW - 44)) / (colCountX - 1));
+          colCoords.push({ x: cx, y: canopyY + 18 });
+          colCoords.push({ x: cx, y: canopyY + canopyH - 18 });
+        }
+      } else {
+        // Tier 1 1x1: 2 islands under 360x156 canopy
+        canopyW = 360;
+        canopyH = 156;
+        canopyX = lx + Math.round((totalW - canopyW) / 2);
+        canopyY = by + bh + 72;
+        cols = 3;
+        rows = 2;
+        const py = canopyY + canopyH / 2;
+        pumpCenters.push({ x: canopyX + 108, y: py });
+        pumpCenters.push({ x: canopyX + 252, y: py });
+        colCoords.push({ x: canopyX + 18, y: canopyY + 18 });
+        colCoords.push({ x: canopyX + canopyW - 18, y: canopyY + 18 });
+        colCoords.push({ x: canopyX + 18, y: canopyY + canopyH - 18 });
+        colCoords.push({ x: canopyX + canopyW - 18, y: canopyY + canopyH - 18 });
+      }
+
+      for (const pc of pumpCenters) {
+        props.push({
+          kind: "fuel_pump",
+          lotId,
+          x: pc.x - islandW / 2,
+          y: pc.y - islandH / 2,
+          w: islandW,
+          h: islandH,
+          orientation: "h",
+          accentHex: brand.accentHex,
+          accentColor: brand.colorNum
+        });
+      }
+      for (const cc of colCoords) {
+        props.push({
+          kind: "canopy_column",
+          lotId,
+          x: cc.x,
+          y: cc.y,
+          r: 7,
+          accentHex: brand.accentHex,
+          accentColor: brand.colorNum
+        });
+      }
+
+      const canopySpec = {
+        lotId,
+        x: canopyX,
+        y: canopyY,
+        w: canopyW,
+        h: canopyH,
+        brandName: brand.name,
+        accentHex: brand.accentHex,
+        accentColor: brand.colorNum,
+        cols,
+        rows,
+        isTier2: Boolean(isTier2)
+      };
+      fuelCanopies.push(canopySpec);
+      return canopySpec;
+    };
+
     // 4. Multi-tile building builder (2x1 & 1x2, walkway, alley & merged, classic / wild / extreme variants)
     function buildMultiTileBuilding(fp, lx, ly, variantIdx = 0) {
       const lotId = `lot_${fp.gx}_${fp.gy}`;
@@ -1883,6 +2069,132 @@
       const variantTag = variantIdx === 2 ? "extreme" : variantIdx === 1 ? "wild" : "classic";
       const isWild = variantIdx === 1;
       const isExtreme = variantIdx === 2;
+
+      if (type === "gas_station") {
+        zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+        const lotWins = [];
+        let bx, by, bw, bh, doors;
+
+        if (isWide) {
+          bw = 820;
+          bh = 224;
+          bx = lx + Math.round((totalW - bw) / 2);
+          by = ly + pad;
+          const coolerW = 180;
+          const partX = bx + wt + coolerW;
+          const mainDoorX = bx + 480;
+          zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: cfg.floorTheme });
+          zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: coolerW, h: bh - wt * 2 });
+          const rawDoors = [
+            { side: "S", x: mainDoorX, y: by + bh, w: dwDouble, variant: "double" },
+            { side: "N", x: mainDoorX, y: by, w: dwSingle, variant: "single" }
+          ];
+          const dwGas = prepareDoorsAndWindows(bx, by, bw, bh, wt, rawDoors, [
+            { side: "S", x: bx + 310, y: by + bh, w: 68 },
+            { side: "S", x: bx + 650, y: by + bh, w: 72 },
+            { side: "E", x: bx + bw, y: by + bh / 2, w: 68 }
+          ]);
+          doors = dwGas.doors;
+          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwGas.windows, lotWins, lotId);
+          addRoom(lotId, "vault", bx + wt, by + wt, coolerW, bh - wt * 2);
+          addRoom(lotId, "main", partX + wt, by + wt, bx + bw - wt - (partX + wt), bh - wt * 2);
+          addLockedDoor(lotId, mainDoorX - dwSingle / 2, by, dwSingle, wt, "h", cfg.pickTime, "Back Entrance", "single");
+          addVerticalPartitionWithLockedDoor(lotId, by, bh, wt, partX, wt, by + Math.round(bh / 2), dwSingle, cfg.pickTime, "Beer Cooler Door", "single");
+
+          // Cooler loot
+          addThemedLoot(lotId, bx + 56, by + 56, cfg.vaultLoot[0]);
+          addThemedLoot(lotId, bx + 128, by + 56, cfg.vaultLoot[1]);
+          addThemedLoot(lotId, bx + 56, by + bh - 56, cfg.vaultLoot[0]);
+          addThemedLoot(lotId, bx + 128, by + bh - 56, cfg.vaultLoot[1]);
+
+          // Checkout counters (clear of South door & North door aprons)
+          addDesk(lotId, bx + 650, by + 62, 22, 92, "v", cfg.deskStyle, true);
+          addCiv(lotId, bx + 694, by + 108, cfg.civRole, Math.PI);
+          addLoot(lotId, bx + 661, by + 108, "register_cash", { onDesk: true });
+          if (isWild || isExtreme) {
+            addDesk(lotId, bx + 738, by + 62, 22, 92, "v", cfg.deskStyle, true);
+            addCiv(lotId, bx + 782, by + 108, cfg.civRole, Math.PI);
+            addLoot(lotId, bx + 749, by + 108, "cash_box", { onDesk: true });
+          }
+
+          addThemedLoot(lotId, bx + 330, by + 52, cfg.wing1Loot[0]);
+          addThemedLoot(lotId, bx + 330, by + bh - 52, cfg.wing2Loot[0]);
+          addThemedLoot(lotId, bx + 580, by + 52, cfg.wing2Loot[1]);
+          addCam(lotId, bx + bw - 26, by + 28, Math.PI * 0.78, 0.7, 230);
+          addCam(lotId, partX + wt + 24, by + 28, Math.PI * 0.28, 0.65, 220);
+
+          // Exterior flush ice chest on solid beer cooler front wall
+          props.push({ kind: "ice_chest", lotId, x: bx + 62, y: by + bh + 1, w: 46, h: 20, orientation: "h" });
+        } else {
+          // 1x2 tall gas station: full 448x448 rear mart + 4-island forecourt south
+          bw = buildingSize;
+          bh = buildingSize;
+          bx = lx + Math.round((totalW - bw) / 2);
+          by = ly + pad;
+          const cx = bx + bw / 2;
+          const coolerH = 102;
+          zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: cfg.floorTheme });
+          zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: bw - wt * 2, h: coolerH });
+          const rawDoors = [
+            { side: "S", x: cx, y: by + bh, w: dwDouble, variant: "double" },
+            { side: "N", x: cx, y: by, w: dwSingle, variant: "single" },
+            { side: "E", x: bx + bw, y: by + 260, w: dwSingle, variant: "single", canBeWindow: true }
+          ];
+          const dwGas = prepareDoorsAndWindows(bx, by, bw, bh, wt, rawDoors, [
+            { side: "S", x: bx + 110, y: by + bh, w: 68 },
+            { side: "S", x: bx + bw - 82, y: by + bh, w: 68 },
+            { side: "W", x: bx, y: by + 260, w: 72 }
+          ]);
+          doors = dwGas.doors;
+          addBuildingPerimeter(walls, bx, by, bw, bh, wt, doors, dwGas.windows, lotWins, lotId);
+          addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, coolerH);
+          addRoom(lotId, "main", bx + wt, by + coolerH + wt * 2, bw - wt * 2, bh - coolerH - wt * 3);
+          addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", cfg.pickTime, "Back Entrance", "single");
+          addPartitionWithLockedDoor(lotId, bx, bw, wt, by + wt + coolerH, wt, cx, dwSingle, cfg.pickTime, "Beer Cooler Door", "single");
+
+          addThemedLoot(lotId, cx - 90, by + 52, cfg.vaultLoot[0]);
+          addThemedLoot(lotId, cx + 90, by + 52, cfg.vaultLoot[1]);
+          addThemedLoot(lotId, bx + 54, by + 84, cfg.vaultLoot[0]);
+
+          addDesk(lotId, bx + bw - 88, by + 206, 22, 92, "v", cfg.deskStyle, true);
+          addCiv(lotId, bx + bw - 44, by + 252, cfg.civRole, Math.PI);
+          addLoot(lotId, bx + bw - 77, by + 252, "register_cash", { onDesk: true });
+          addThemedLoot(lotId, bx + 56, by + 220, cfg.wing1Loot[0]);
+          addThemedLoot(lotId, bx + 56, by + 350, cfg.wing2Loot[0]);
+          addThemedLoot(lotId, bx + bw - 60, by + 360, cfg.wing2Loot[1]);
+          addCam(lotId, bx + 28, by + coolerH + wt * 2 + 24, Math.PI * 0.25, 0.72, 235);
+
+          // Exterior flush ice chest on solid south corner clear of S door & windows
+          props.push({ kind: "ice_chest", lotId, x: bx + 20, y: by + bh + 1, w: 46, h: 20, orientation: "h" });
+        }
+
+        const canopySpec = addGasStationForecourt(lotId, lx, ly, totalW, totalH, bx, by, bw, bh, true, !isWide, variantIdx);
+        windows.push(...lotWins);
+        lots.push({
+          id: lotId,
+          gx: fp.gx,
+          gy: fp.gy,
+          spanW: fp.spanW,
+          spanH: fp.spanH,
+          tileCount: 2,
+          clusterShape: fp.clusterShape || (isWide ? "2x1" : "1x2"),
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: totalW, h: totalH }],
+          gapMode: fp.gapMode || "merged",
+          type,
+          variant: variantTag,
+          tier: 2,
+          rect: { x: lx, y: ly, w: totalW, h: totalH },
+          buildingRect: { x: bx, y: by, w: bw, h: bh },
+          doors,
+          windows: lotWins,
+          isIndoor: true,
+          fuelCanopies: [canopySpec],
+          label: canopySpec.brandName
+        });
+        return;
+      }
       const vaultIsDouble = type === "bank";
       const vaultDoorW = vaultIsDouble ? dwDouble : dwSingle;
       const vaultDoorVariant = vaultIsDouble ? "double" : "single";
@@ -1896,7 +2208,9 @@
         let bx1, by1, bw1, bh1, cx1, bx2, by2, bw2, bh2, cx2;
         if (isAlley) {
           // 2x1 paired alley block with 96-unit alley & flank padding
-          zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+          if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+            zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+          }
           const alleyX = lx + Math.round((totalW - alleyW) / 2);
           alleyRect = { x: alleyX, y: ly, w: alleyW, h: totalH };
           zones.push({ kind: "alley", ...alleyRect, orientation: "v", isPairedAlley: true });
@@ -1918,8 +2232,10 @@
           ];
         } else {
           // 2x1 with pedestrian walkway where the road would be
-          zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
-          zones.push({ kind: "sidewalk", x: lx + lotSize + roadW, y: ly, w: lotSize, h: lotSize });
+          if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+            zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
+            zones.push({ kind: "sidewalk", x: lx + lotSize + roadW, y: ly, w: lotSize, h: lotSize });
+          }
           walkwayRect = { x: lx + lotSize, y: ly, w: roadW, h: lotSize };
           zones.push({ kind: "walkway", ...walkwayRect, orientation: "v" });
 
@@ -2208,7 +2524,9 @@
         });
       } else if (isWide && !isWalkway) {
         // 2x1 merged building with extra interior room where the road would be
-        zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+        if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+          zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+        }
         const bx = lx + pad;
         const by = ly + pad;
         const bw = totalW - pad * 2;
@@ -2415,7 +2733,9 @@
         let cx, bx1, by1, bw1, bh1, bx2, by2, bw2, bh2;
         if (isAlley) {
           // 1x2 paired alley block with horizontal 96-unit alley & flank padding
-          zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+          if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+            zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+          }
           const alleyY = ly + Math.round((totalH - alleyW) / 2);
           alleyRect = { x: lx, y: alleyY, w: totalW, h: alleyW };
           zones.push({ kind: "alley", ...alleyRect, orientation: "h", isPairedAlley: true });
@@ -2436,8 +2756,10 @@
           ];
         } else {
           // 1x2 with horizontal pedestrian walkway where the road would be
-          zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
-          zones.push({ kind: "sidewalk", x: lx, y: ly + lotSize + roadW, w: lotSize, h: lotSize });
+          if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+            zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
+            zones.push({ kind: "sidewalk", x: lx, y: ly + lotSize + roadW, w: lotSize, h: lotSize });
+          }
           walkwayRect = { x: lx, y: ly + lotSize, w: lotSize, h: roadW };
           zones.push({ kind: "walkway", ...walkwayRect, orientation: "h" });
 
@@ -2728,7 +3050,9 @@
         });
       } else {
         // 1x2 merged tall building with extra interior room where the road would be
-        zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+        if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+          zones.push({ kind: "sidewalk", x: lx, y: ly, w: totalW, h: totalH });
+        }
         const bx = lx + pad;
         const by = ly + pad;
         const bw = lotSize - pad * 2;
@@ -3001,8 +3325,10 @@
         swB = { x: x1, y: y0, w: lotSize, h: lotSize + roadW };
       }
       const sidewalkRects = [swA, swB];
-      zones.push({ kind: "sidewalk", ...swA });
-      zones.push({ kind: "sidewalk", ...swB });
+      if (resolveArchetype(type, cfg.tier || 1).hasFullLotSidewalk) {
+        zones.push({ kind: "sidewalk", ...swA });
+        zones.push({ kind: "sidewalk", ...swB });
+      }
 
       // Flush non-overlapping buildingParts: horizontal 2-cell bar (partH) + vertical wing extending across suppressed road (partV)
       const partH = {
@@ -3273,7 +3599,7 @@
 
     // 5. Construct each footprint (with deterministic irregular L/T/stepped commercial silhouettes)
     const irregularRng = createRng(`${seed}_irregular`);
-    const IRREGULAR_TYPES = new Set(["atm_plaza", "corner_store", "electronics", "jewelry", "pawn_shop", "bank"]);
+    const IRREGULAR_TYPES = new Set(["atm_plaza", "corner_store", "electronics", "jewelry", "pawn_shop", "bank", "restaurant", "liquor_store"]);
     const IRREGULAR_SHAPES = ["L_SW", "T_S", "stepped", "L_SE"];
     let irregularShapeCursor = 0;
     let irregularBuiltCount = 0;
@@ -3482,7 +3808,9 @@
       const type = fp.type;
       const lotId = `lot_${fp.gx}_${fp.gy}`;
 
-      zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
+      if (resolveArchetype(type, 1).hasFullLotSidewalk) {
+        zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
+      }
 
       // Select irregular L/T/stepped silhouette on eligible 1x1 commercial lots
       const hasSouthLockedDoor =
@@ -3576,23 +3904,28 @@
           const bx = lx + pad;
           const by = ly + pad;
           const bw = lotSize - pad * 2;
+          const bh = lotSize - pad * 2;
           const zw = 204;
           const zh = 148;
           const zx = cx - zw / 2;
           const zy = cy - zh / 2;
           zones.push({ kind: "extract", x: zx, y: zy, w: zw, h: zh });
           extractZone = { x: zx, y: zy, w: zw, h: zh };
-          spawn = { x: cx, y: by + 282 };
+          spawn = { x: cx, y: zy + zh + 28 };
 
-          props.push({ kind: "van", x: cx - 78, y: by + 132, w: 156, h: 66 });
-          walls.push({ x: cx - 78, y: by + 132, w: 156, h: 66, kind: "vehicle" });
+          props.push({ kind: "van", x: cx - 78, y: zy + 26, w: 156, h: 66 });
+          walls.push({ x: cx - 78, y: zy + 26, w: 156, h: 66, kind: "vehicle" });
 
-          walls.push({ x: bx + 8, y: by + 72, w: 34, h: 176, kind: "building" });
-          walls.push({ x: bx + bw - 42, y: by + 72, w: 34, h: 176, kind: "building" });
-          walls.push({ x: bx + 12, y: by + 12, w: 72, h: 20, kind: "hedge" });
-          walls.push({ x: bx + bw - 84, y: by + 12, w: 72, h: 20, kind: "hedge" });
-          addBollard(bx + 104, by + 14);
-          addBollard(bx + 240, by + 14);
+          const bayWallH = Math.round(bh * (176 / 360));
+          const bayWallY = Math.round(cy - bayWallH * 0.5);
+          const hedgeW = Math.round(bw * 0.20);
+          const bollardInset = Math.round(bw * (104 / 360));
+          walls.push({ x: bx + 8, y: bayWallY, w: 34, h: bayWallH, kind: "building" });
+          walls.push({ x: bx + bw - 42, y: bayWallY, w: 34, h: bayWallH, kind: "building" });
+          walls.push({ x: bx + 12, y: by + 12, w: hedgeW, h: 20, kind: "hedge" });
+          walls.push({ x: bx + bw - 12 - hedgeW, y: by + 12, w: hedgeW, h: 20, kind: "hedge" });
+          addBollard(bx + bollardInset, by + 14);
+          addBollard(bx + bw - bollardInset - 16, by + 14);
 
           lots.push({
             id: lotId,
@@ -3797,9 +4130,11 @@
         } else if (isWild) {
           // Wild: Willow Pond — reflecting pond with wooden footbridge, willows, flowerbeds, lanterns & 2 ATMs
           zones.push({ kind: "park", x: bx, y: by, w: bw, h: bh, tint: "meadow" });
+          const plazaMargin = Math.round(bw * (68 / 360));
+          const plazaW = bw - plazaMargin * 2;
           zones.push({ kind: "sidewalk", x: cx - 32, y: by, w: 64, h: bh });
-          zones.push({ kind: "sidewalk", x: bx + 68, y: by + 20, w: 224, h: 52 });
-          zones.push({ kind: "sidewalk", x: bx + 68, y: by + bh - 72, w: 224, h: 52 });
+          zones.push({ kind: "sidewalk", x: bx + plazaMargin, y: by + 20, w: plazaW, h: 52 });
+          zones.push({ kind: "sidewalk", x: bx + plazaMargin, y: by + bh - 72, w: plazaW, h: 52 });
 
           zones.push({ kind: "pond", x: cx - 108, y: cy - 64, w: 216, h: 128 });
           zones.push({ kind: "wood_bridge", x: cx - 30, y: cy - 70, w: 60, h: 140, orientation: "v" });
@@ -4872,6 +5207,204 @@
         if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "bank", ["mint_coins", "silver_ingot", "platinum_bar", "gold_bar"], annexSpec.shapeTag, lotId, lotWins);
         windows.push(...lotWins);
         lots.push(lotObj);
+      } else if (type === "restaurant") {
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
+        zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "diner" });
+        const lotWins = [];
+        const kitchenH = 98;
+        zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: bw - wt * 2, h: kitchenH });
+
+        const rawDoors = isExtreme
+          ? [
+              { side: "S", x: cx, y: by + bh, w: dwDouble, variant: "double" },
+              { side: "E", x: bx + bw, y: by + 206, w: dwSingle, variant: "single", canBeWindow: true },
+              { side: "N", x: cx, y: by, w: dwSingle, variant: "single" }
+            ]
+          : [
+              { side: "S", x: cx, y: by + bh, w: dwDouble, variant: "double" },
+              { side: "W", x: bx, y: by + 206, w: dwSingle, variant: "single", canBeWindow: true },
+              { side: "N", x: cx, y: by, w: dwSingle, variant: "single" }
+            ];
+        const dwRest = prepareDoorsAndWindows(bx, by, bw, bh, wt, rawDoors, [
+          { side: "S", x: bx + 84, y: by + bh, w: 72 },
+          { side: "S", x: bx + bw - 84, y: by + bh, w: 72 },
+          { side: isExtreme ? "W" : "E", x: isExtreme ? bx : bx + bw, y: by + 206, w: 72 }
+        ]);
+        const doors = placeMainPerimeter(bx, by, bw, bh, dwRest, lotWins, lotId, annexSpec);
+        addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, kitchenH);
+        addRoom(lotId, "main", bx + wt, by + kitchenH + wt * 2, bw - wt * 2, bh - kitchenH - wt * 3);
+        addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.2, "Kitchen Back Door", "single");
+        addPartitionWithLockedDoor(lotId, bx, bw, wt, by + wt + kitchenH, wt, cx, dwSingle, 2.2, "Kitchen Door", "single");
+
+        addDesk(lotId, bx + 44, by + kitchenH + wt * 2 + 24, 112, 22, "h", "restaurant", true);
+        addCiv(lotId, bx + 100, by + kitchenH + wt * 2 + 64, "barista_clerk", Math.PI / 2);
+        addLoot(lotId, bx + 100, by + kitchenH + wt * 2 + 35, "register_cash", { onDesk: true });
+        addThemedLoot(lotId, bx + 54, by + 54, ["vintage_champagne", "top_shelf_whiskey", "cash_box"]);
+        addThemedLoot(lotId, bx + bw - 54, by + 54, ["house_wine", "vintage_champagne", "top_shelf_whiskey"]);
+        if (isWild || isExtreme) {
+          addThemedLoot(lotId, cx + 68, by + 54, ["rare_scotch", "vintage_champagne"]);
+        }
+        addThemedLoot(lotId, bx + bw - 56, by + kitchenH + wt * 2 + 34, ["house_wine", "top_shelf_whiskey"]);
+        addThemedLoot(lotId, bx + 52, by + bh - 44, ["craft_sixpack", "house_wine"]);
+        addCam(lotId, bx + bw - 26, by + kitchenH + wt * 2 + 24, Math.PI * 0.78, 0.7, 210);
+
+        const lotObj = {
+          id: lotId,
+          gx: fp.gx,
+          gy: fp.gy,
+          spanW: 1,
+          spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
+          gapMode: null,
+          type,
+          variant: isExtreme ? "nocturne_diner" : isWild ? "corner_cafe" : "bistro_44",
+          tier: 1,
+          rect: { x: lx, y: ly, w: lotSize, h: lotSize },
+          buildingRect: { x: bx, y: by, w: bw, h: bh },
+          doors,
+          windows: lotWins,
+          isIndoor: true,
+          label: isExtreme ? "NOCTURNE DINER" : isWild ? "CORNER CAFÉ" : "BISTRO 44"
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "diner", ["house_wine", "top_shelf_whiskey", "craft_sixpack"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
+      } else if (type === "gas_station") {
+        // Tier 1 1x1: rear convenience mart (448x220) + full-width front concrete forecourt & 2-island canopy
+        const bw = buildingSize;
+        const bh = 220;
+        const bx = lx + Math.round((lotSize - bw) / 2);
+        const by = ly + pad;
+        const coolerW = 104;
+        const partX = bx + wt + coolerW;
+        const mainDoorX = bx + 284;
+        zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "gas_station" });
+        zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: coolerW, h: bh - wt * 2 });
+
+        const rawDoors = [
+          { side: "S", x: mainDoorX, y: by + bh, w: dwDouble, variant: "double" },
+          { side: "N", x: mainDoorX, y: by, w: dwSingle, variant: "single" }
+        ];
+        const dwGas = prepareDoorsAndWindows(bx, by, bw, bh, wt, rawDoors, [
+          { side: "S", x: bx + 188, y: by + bh, w: 48 },
+          { side: "S", x: bx + 378, y: by + bh, w: 52 }
+        ]);
+        const lotWins = [];
+        addBuildingPerimeter(walls, bx, by, bw, bh, wt, dwGas.doors, dwGas.windows, lotWins, lotId);
+        addRoom(lotId, "vault", bx + wt, by + wt, coolerW, bh - wt * 2);
+        addRoom(lotId, "main", partX + wt, by + wt, bx + bw - wt - (partX + wt), bh - wt * 2);
+        addLockedDoor(lotId, mainDoorX - dwSingle / 2, by, dwSingle, wt, "h", 2.1, "Back Entrance", "single");
+        addVerticalPartitionWithLockedDoor(lotId, by, bh, wt, partX, wt, by + 110, dwSingle, 2.1, "Beer Cooler Door", "single");
+
+        addThemedLoot(lotId, bx + 54, by + 54, ["craft_sixpack", "house_wine", "top_shelf_whiskey"]);
+        addThemedLoot(lotId, bx + 54, by + bh - 54, ["craft_sixpack", "house_wine", "cash_box"]);
+
+        addDesk(lotId, bx + 362, by + 56, 22, 92, "v", "gas_station", true);
+        addCiv(lotId, bx + 408, by + 102, "attendant_clerk", Math.PI);
+        addLoot(lotId, bx + 373, by + 102, "register_cash", { onDesk: true });
+        addThemedLoot(lotId, bx + 178, by + 48, ["craft_sixpack", "phone_box"]);
+        addThemedLoot(lotId, bx + 178, by + bh - 48, ["tablet_slate", "craft_sixpack", "house_wine"]);
+        addCam(lotId, bx + bw - 26, by + 28, Math.PI * 0.78, 0.7, 210);
+
+        // Flush exterior ice chest against solid beer cooler front wall (clear of doors/windows)
+        props.push({ kind: "ice_chest", lotId, x: bx + 40, y: by + bh + 1, w: 46, h: 20, orientation: "h" });
+        const canopySpec = addGasStationForecourt(lotId, lx, ly, lotSize, lotSize, bx, by, bw, bh, false, false, variantIdx);
+
+        windows.push(...lotWins);
+        lots.push({
+          id: lotId,
+          gx: fp.gx,
+          gy: fp.gy,
+          spanW: 1,
+          spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
+          gapMode: null,
+          type,
+          variant: isExtreme ? "highway_mart" : isWild ? "apex_fuel" : "route_66",
+          tier: 1,
+          rect: { x: lx, y: ly, w: lotSize, h: lotSize },
+          buildingRect: { x: bx, y: by, w: bw, h: bh },
+          doors: dwGas.doors,
+          windows: lotWins,
+          isIndoor: true,
+          fuelCanopies: [canopySpec],
+          label: canopySpec.brandName
+        });
+      } else if (type === "liquor_store") {
+        const bx = annexSpec ? annexSpec.partA.x : lx + pad;
+        const by = annexSpec ? annexSpec.partA.y : ly + pad;
+        const bw = annexSpec ? annexSpec.partA.w : lotSize - pad * 2;
+        const bh = annexSpec ? annexSpec.partA.h : lotSize - pad * 2;
+        zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, theme: "liquor" });
+        const lotWins = [];
+        const vaultH = 102;
+        zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: bw - wt * 2, h: vaultH });
+
+        const rawDoors = [
+          { side: "S", x: cx, y: by + bh, w: dwDouble, variant: "double" },
+          { side: isWild ? "E" : "W", x: isWild ? bx + bw : bx, y: by + 220, w: dwSingle, variant: "single", canBeWindow: true },
+          { side: "N", x: cx, y: by, w: dwSingle, variant: "single" }
+        ];
+        const dwLiq = prepareDoorsAndWindows(bx, by, bw, bh, wt, rawDoors, [
+          { side: "S", x: bx + 84, y: by + bh, w: 64 },
+          { side: "S", x: bx + bw - 84, y: by + bh, w: 64 },
+          { side: isWild ? "W" : "E", x: isWild ? bx : bx + bw, y: by + 220, w: 64 }
+        ]);
+        const doors = placeMainPerimeter(bx, by, bw, bh, dwLiq, lotWins, lotId, annexSpec);
+        addRoom(lotId, "vault", bx + wt, by + wt, bw - wt * 2, vaultH);
+        addRoom(lotId, "main", bx + wt, by + vaultH + wt * 2, bw - wt * 2, bh - vaultH - wt * 3);
+        addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 2.7, "Reserve Back Door", "single");
+        addPartitionWithLockedDoor(lotId, bx, bw, wt, by + wt + vaultH, wt, cx, dwSingle, 2.7, "Reserve Vault Door", "single");
+
+        addDesk(lotId, cx - 58, by + vaultH + wt * 2 + 46, 116, 22, "h", "liquor", true);
+        addCiv(lotId, cx, by + vaultH + wt * 2 + 24, "liquor_clerk", Math.PI / 2);
+        addLoot(lotId, cx, by + vaultH + wt * 2 + 57, "register_cash", { onDesk: true });
+
+        // Reserve vault spawns rare_scotch ($680 -> glass-case eligible!) + vintage champagne
+        addThemedLoot(lotId, cx - 84, by + 52, ["rare_scotch"]);
+        addThemedLoot(lotId, cx + 84, by + 52, ["vintage_champagne", "top_shelf_whiskey"]);
+        addThemedLoot(lotId, bx + 54, by + 84, ["rare_scotch", "vintage_champagne"]);
+
+        addThemedLoot(lotId, bx + 52, by + bh - 44, ["craft_sixpack", "house_wine"]);
+        addThemedLoot(lotId, bx + bw - 52, by + bh - 44, ["top_shelf_whiskey", "vintage_champagne"]);
+        addCam(lotId, bx + bw - 26, by + vaultH + wt * 2 + 24, Math.PI * 0.78, 0.75, 220);
+
+        const lotObj = {
+          id: lotId,
+          gx: fp.gx,
+          gy: fp.gy,
+          spanW: 1,
+          spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
+          gapMode: null,
+          type,
+          variant: isExtreme ? "midnight_liquor" : isWild ? "cellar_9" : "spirits_wine",
+          tier: 2,
+          rect: { x: lx, y: ly, w: lotSize, h: lotSize },
+          buildingRect: { x: bx, y: by, w: bw, h: bh },
+          doors,
+          windows: lotWins,
+          isIndoor: true,
+          label: isExtreme ? "MIDNIGHT LIQUOR" : isWild ? "CELLAR 9" : "SPIRITS & WINE"
+        };
+        if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "liquor", ["house_wine", "top_shelf_whiskey", "vintage_champagne"], annexSpec.shapeTag, lotId, lotWins);
+        windows.push(...lotWins);
+        lots.push(lotObj);
       }
     }
 
@@ -4904,6 +5437,10 @@
       if (!lot.tileCount) {
         lot.tileCount = Array.isArray(lot.cells) && lot.cells.length ? lot.cells.length : 1;
       }
+      const arch = resolveArchetype(lot.type, lot.tier);
+      lot.archetypeKey = arch.archetypeKey;
+      lot.category = arch.category;
+      lot.hasSecuritySystem = Boolean(arch.defaultAlarmed || arch.hasSecurityPanel);
     }
 
     // Place one exterior security panel flush against a solid outside wall of every indoor structure
@@ -4914,7 +5451,8 @@
     const panelHalf = panelSize / 2;
 
     for (const lot of lots) {
-      if (!lot.isIndoor) continue;
+      const arch = resolveArchetype(lot.type, lot.tier);
+      if (!lot.isIndoor || !arch.hasSecurityPanel) continue;
       const rects = lot.buildingParts && lot.buildingParts.length
         ? lot.buildingParts
         : [lot.buildingRect, lot.extraRect].filter(Boolean);
@@ -5041,8 +5579,12 @@
     }
 
     // Ensure every structure with a security panel has at least one camera
+    const camLotsById = new Map();
+    for (const l of lots) camLotsById.set(l.id, l);
     const camInRect = (c, r) => c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h;
     for (const sp of securityPanels) {
+      const spLot = camLotsById.get(sp.lotId);
+      if (!spLot || !resolveArchetype(spLot.type, spLot.tier).hasCameras) continue;
       const r = sp.structureRect;
       const hasCam = cameras.some((c) => c.lotId === sp.lotId && camInRect(c, r));
       if (!hasCam) {
@@ -5051,14 +5593,18 @@
     }
 
     // Keep ALL cameras in Debug City; in normal runs guarantee >= 1 camera per security panel, then fill up to half
+    const eligibleCameras = cameras.filter((c) => {
+      const cLot = camLotsById.get(c.lotId);
+      return !cLot || resolveArchetype(cLot.type, cLot.tier).hasCameras;
+    });
     let keptCameras;
     if (isDebug) {
-      keptCameras = cameras.slice();
+      keptCameras = eligibleCameras.slice();
     } else {
       keptCameras = [];
       const keptSet = new Set();
       for (const sp of securityPanels) {
-        const structCams = cameras.filter((c) => c.lotId === sp.lotId && camInRect(c, sp.structureRect));
+        const structCams = eligibleCameras.filter((c) => c.lotId === sp.lotId && camInRect(c, sp.structureRect));
         if (structCams.length > 0) {
           const picked = rng.pick(structCams);
           if (!keptSet.has(picked)) {
@@ -5067,8 +5613,8 @@
           }
         }
       }
-      const targetCamCount = Math.max(keptCameras.length, Math.floor(cameras.length / 2));
-      const remainingPool = rng.shuffle(cameras.filter((c) => !keptSet.has(c)));
+      const targetCamCount = Math.max(keptCameras.length, Math.floor(eligibleCameras.length / 2));
+      const remainingPool = rng.shuffle(eligibleCameras.filter((c) => !keptSet.has(c)));
       for (const c of remainingPool) {
         if (keptCameras.length >= targetCamCount) break;
         keptSet.add(c);
@@ -5127,7 +5673,10 @@
       allDoorCenters.push({ x: ld.x + ld.w / 2, y: ld.y + ld.h / 2 });
     }
     for (const idoor of interiorDoors) {
-      allDoorCenters.push({ x: idoor.x, y: idoor.y });
+      allDoorCenters.push({
+        x: idoor.orientation === "v" ? idoor.x + wt / 2 : idoor.x,
+        y: idoor.orientation === "h" ? idoor.y + wt / 2 : idoor.y
+      });
     }
 
     const nearAnyDoor = (px, py, radius) => {
@@ -5294,6 +5843,26 @@
       return false;
     };
 
+    // Two-zone wall/window clearance helper (shared by counter pass & display unit pass)
+    const rectBlocksAnyWindow = (rx, ry, rw, rh) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.kind !== "window") continue;
+        if (w.w >= w.h) {
+          if (rx < w.x + w.w + 2 && rx + rw > w.x - 2) {
+            const gap = Math.max(0, w.y - (ry + rh), ry - (w.y + w.h));
+            if (gap < 48) return true;
+          }
+        } else {
+          if (ry < w.y + w.h + 2 && ry + rh > w.y - 2) {
+            const gap = Math.max(0, w.x - (rx + rw), rx - (w.x + w.w));
+            if (gap < 48) return true;
+          }
+        }
+      }
+      return false;
+    };
+
     // --- Deterministic Counter Variant Upgrade Pass (L, U, bank_teller, wall_service) ---
     {
       const findDeskRoom = (pr) => {
@@ -5315,6 +5884,7 @@
       const isPrimaryClear = (rx, ry, rw, rh, room, selfWall, ownLootSet, ownCiv) => {
         if (room && (rx < room.x + 4 || ry < room.y + 4 || rx + rw > room.x + room.w - 4 || ry + rh > room.y + room.h - 4)) return false;
         if (rectHitsAnyApron(rx, ry, rw, rh)) return false;
+        if (rectBlocksAnyWindow(rx, ry, rw, rh)) return false;
         for (let i = 0; i < walls.length; i++) {
           const w = walls[i];
           if (w === selfWall) continue;
@@ -5359,7 +5929,7 @@
           if (rectHitsAnyApron(cx - 8, cy - 8, 16, 16)) return false;
           for (let i = 0; i < walls.length; i++) {
             const w = walls[i];
-            if (hitsRect(cx, cy, w.x, w.y, w.w, w.h, 10)) return false;
+            if (hitsRect(cx, cy, w.x, w.y, w.w, w.h, w.kind === "counter" ? 10 : 12.5)) return false;
           }
           return true;
         };
@@ -5656,7 +6226,8 @@
       for (const pr of baseDesks) {
         const lot = lotsByIdMap.get(pr.lotId);
         const room = findDeskRoom(pr);
-        if (!lot || !lot.isIndoor || !room) {
+        const arch = lot ? resolveArchetype(lot.type, lot.tier) : null;
+        if (!lot || !lot.isIndoor || !room || !arch || !arch.hasCommercialCounters) {
           pr.counterVariant = "wall_service";
           pr.counterRole = "main";
           continue;
@@ -5664,7 +6235,7 @@
         const isH = pr.orientation !== "v" && pr.w >= pr.h;
         const prefDir = getClerkDir(pr);
 
-        if (lot.type === "bank") {
+        if (lot.type === "bank" || (lot.type === "liquor_store" && (lot.tier >= 2 || lot.variant === "cellar_9" || lot.variant === "midnight_liquor"))) {
           pr.counterVariant = "bank_teller";
           pr.counterRole = "main";
           pr.tellerBays = Math.max(2, Math.min(4, Math.floor(Math.max(pr.w, pr.h) / 42)));
@@ -5673,6 +6244,8 @@
 
         const tryU =
           lot.type === "jewelry" ||
+          lot.type === "liquor_store" ||
+          (lot.type === "gas_station" && lot.tier >= 2 && room.w >= 260 && room.h >= 180) ||
           (lot.type === "electronics" && Math.max(pr.w, pr.h) >= 110 && room.w >= 260 && room.h >= 240);
 
         let placed = false;
@@ -5711,7 +6284,7 @@
           }
         }
 
-        if (!placed && (lot.type === "corner_store" || lot.type === "pawn_shop" || lot.type === "electronics" || tryU)) {
+        if (!placed && (lot.type === "corner_store" || lot.type === "pawn_shop" || lot.type === "electronics" || lot.type === "restaurant" || lot.type === "gas_station" || tryU)) {
           const wThick = 22;
           outerL: for (const wLen of [52, 38, 28]) {
             for (const dir of [prefDir, -prefDir]) {
@@ -5754,17 +6327,21 @@
     // --- Intentional Countertop Loot Displays on Eligible L / U Counter Wings ---
     {
       const WING_LOOT_POOLS = {
-        jewelry: ["watch_tray", "gold_bracelet", "pearl_strand", "ruby_ring", "diamond_case"],
+        jewelry: ["watch_tray", "gold_bracelet", "pearl_necklace", "ruby_ring", "diamond_case"],
         electronics: ["phone_box", "tablet_slate", "camera_rig", "vr_headset", "laptop_case"],
-        pawn_shop: ["watch_tray", "gold_bracelet", "camera_rig", "antique_vase", "collectible_coin"],
-        corner_store: ["phone_box", "watch_tray", "cash_box", "collectible_coin"]
+        pawn_shop: ["watch_tray", "gold_bracelet", "camera_rig", "silver_ingot", "mint_coins"],
+        corner_store: ["phone_box", "watch_tray", "cash_box", "tablet_slate"],
+        restaurant: ["house_wine", "top_shelf_whiskey", "vintage_champagne", "cash_box"],
+        gas_station: ["craft_sixpack", "phone_box", "cash_box", "house_wine"],
+        liquor_store: ["house_wine", "top_shelf_whiskey", "vintage_champagne", "craft_sixpack"]
       };
       const wingProps = props.filter(
         (pr) => pr.kind === "desk" && pr.counterRole === "wing" && (pr.counterVariant === "L" || pr.counterVariant === "U")
       );
       for (const wg of wingProps) {
         const lot = lotsByIdMap.get(wg.lotId);
-        if (!lot || !lot.isIndoor) continue;
+        const arch = lot ? resolveArchetype(lot.type, lot.tier) : null;
+        if (!lot || !lot.isIndoor || !arch || !arch.hasCommercialCounters) continue;
         const rawPool = WING_LOOT_POOLS[lot.type];
         if (!rawPool) continue;
         const span = Math.max(wg.w, wg.h);
@@ -5806,25 +6383,6 @@
     let displayUnitCounter = 0;
 
     // Two-zone wall/window clearance helpers (flush <= 4 on solid non-window walls OR freestanding >= 48)
-    const rectBlocksAnyWindow = (rx, ry, rw, rh) => {
-      for (let i = 0; i < walls.length; i++) {
-        const w = walls[i];
-        if (w.kind !== "window") continue;
-        if (w.w >= w.h) {
-          if (rx < w.x + w.w + 2 && rx + rw > w.x - 2) {
-            const gap = Math.max(0, w.y - (ry + rh), ry - (w.y + w.h));
-            if (gap < 48) return true;
-          }
-        } else {
-          if (ry < w.y + w.h + 2 && ry + rh > w.y - 2) {
-            const gap = Math.max(0, w.x - (rx + rw), rx - (w.x + w.w));
-            if (gap < 48) return true;
-          }
-        }
-      }
-      return false;
-    };
-
     const nearestBuildingWallGap = (rx, ry, rw, rh) => {
       let minGap = Infinity;
       for (let i = 0; i < walls.length; i++) {
@@ -5910,7 +6468,8 @@
     const roomCorridorsMap = new Map();
     for (const room of rooms) {
       const lot = lotsByIdMap.get(room.lotId);
-      if (!lot || !lot.isIndoor) continue;
+      const arch = lot ? resolveArchetype(lot.type, lot.tier) : null;
+      if (!lot || !lot.isIndoor || !arch || !arch.hasDisplayUnits) continue;
       const isNarrow = room.kind !== "vault" && (room.w < 160 || room.h < 160);
       const corrs = getRoomEntryCorridors(room);
       roomCorridorsMap.set(room.id, corrs);
@@ -6089,7 +6648,7 @@
     // Snap loose standalone loot in narrow non-vault rooms against the side wall AND nudge any socket out of straight front-entry corridors
     for (const room of rooms) {
       const lot = lotsByIdMap.get(room.lotId);
-      if (!lot || !lot.isIndoor || room.kind === "vault") continue;
+      if (!lot || !lot.isIndoor || room.kind === "vault" || !resolveArchetype(lot.type, lot.tier).hasDisplayUnits) continue;
       const isNarrow = room.w < 160 || room.h < 160;
       const corrs = roomCorridorsMap.get(room.id) || [];
       if (!isNarrow && !corrs.length) continue;
@@ -6132,7 +6691,11 @@
     }
 
     // Wrap every remaining standalone non-desk, non-ATM loot socket into a display_unit (merging collinear pairs/trios)
-    const standalone = lootSockets.filter((s) => !s.onDesk && s.itemId !== "atm_cash" && !s.displayUnitId);
+    const standalone = lootSockets.filter((s) => {
+      if (s.onDesk || s.itemId === "atm_cash" || s.displayUnitId) return false;
+      const lLot = lotsByIdMap.get(s.lotId);
+      return Boolean(lLot && resolveArchetype(lLot.type, lLot.tier).hasDisplayUnits);
+    });
     const assigned = new Set();
     for (let i = 0; i < standalone.length; i++) {
       const a = standalone[i];
@@ -6524,11 +7087,117 @@
       }
     }
 
+    // Restaurant Dining Furniture Post-Pass (wall-flush booths & freestanding tables)
+    const placedDining = [];
+    {
+      const nearAnyDining = (px, py, radius) => {
+        for (let i = 0; i < placedDining.length; i++) {
+          if (Math.hypot(placedDining[i].x - px, placedDining[i].y - py) < radius) return true;
+        }
+        return false;
+      };
+      const nearAnyDisplayForDining = (rx, ry, rw, rh, pad = 20) => {
+        for (let i = 0; i < displayUnits.length; i++) {
+          const u = displayUnits[i];
+          if (rx < u.x + u.w + pad && rx + rw > u.x - pad && ry < u.y + u.h + pad && ry + rh > u.y - pad) return true;
+        }
+        return false;
+      };
+      for (const room of rooms) {
+        const lot = lotsByIdMap.get(room.lotId);
+        if (!lot || !lot.isIndoor || lot.type !== "restaurant") continue;
+        if (room.kind === "vault" || room.w < 120 || room.h < 120) continue;
+        const corrs = roomCorridorsMap.get(room.id) || [];
+
+        // 1) Wall-flush dining booths (only on solid non-window wall segments)
+        const boothSpots = [];
+        for (let x = room.x + 42; x <= room.x + room.w - 42; x += 68) {
+          boothSpots.push({ cx: x, cy: room.y + 13, w: 44, h: 24, orientation: "h", wallSide: "N" });
+          boothSpots.push({ cx: x, cy: room.y + room.h - 13, w: 44, h: 24, orientation: "h", wallSide: "S" });
+        }
+        for (let y = room.y + 42; y <= room.y + room.h - 42; y += 68) {
+          boothSpots.push({ cx: room.x + 13, cy: y, w: 24, h: 44, orientation: "v", wallSide: "W" });
+          boothSpots.push({ cx: room.x + room.w - 13, cy: y, w: 24, h: 44, orientation: "v", wallSide: "E" });
+        }
+        shuffleArr(boothSpots);
+        let boothsPlaced = 0;
+        const maxBooths = room.w * room.h > 60000 ? 4 : 3;
+        for (const sp of boothSpots) {
+          if (boothsPlaced >= maxBooths) break;
+          const rx = sp.cx - sp.w / 2;
+          const ry = sp.cy - sp.h / 2;
+          if (rx < room.x + 1 || ry < room.y + 1 || rx + sp.w > room.x + room.w - 1 || ry + sp.h > room.y + room.h - 1) continue;
+          if (rectBlocksAnyWindow(rx, ry, sp.w, sp.h)) continue;
+          if (nearAnyDoor(sp.cx, sp.cy, 56)) continue;
+          if (rectNearAnyCounter(rx, ry, sp.w, sp.h, 40)) continue;
+          if (nearAnyDisplayForDining(rx, ry, sp.w, sp.h, 24)) continue;
+          if (nearAnyCiv(sp.cx, sp.cy, 36)) continue;
+          if (nearAnyLoot(sp.cx, sp.cy, 34)) continue;
+          if (hitsAnyWall(sp.cx, sp.cy, 12)) continue;
+          if (nearAnyDining(sp.cx, sp.cy, 52)) continue;
+          props.push({
+            kind: "dining_booth",
+            x: rx,
+            y: ry,
+            w: sp.w,
+            h: sp.h,
+            orientation: sp.orientation,
+            wallSide: sp.wallSide,
+            lotId: room.lotId,
+            roomKind: room.kind
+          });
+          placedDining.push({ x: sp.cx, y: sp.cy });
+          boothsPlaced++;
+        }
+
+        // 2) Freestanding dining tables (32x32, >= 48px from room walls/windows)
+        const tableSpots = [];
+        const tW = 32, tH = 32;
+        for (let ty = room.y + 68; ty <= room.y + room.h - 68; ty += 66) {
+          for (let tx = room.x + 68; tx <= room.x + room.w - 68; tx += 66) {
+            tableSpots.push({ cx: tx, cy: ty });
+          }
+        }
+        shuffleArr(tableSpots);
+        let tablesPlaced = 0;
+        const maxTables = room.w * room.h > 60000 ? 4 : 2;
+        for (const sp of tableSpots) {
+          if (tablesPlaced >= maxTables) break;
+          const rx = sp.cx - tW / 2;
+          const ry = sp.cy - tH / 2;
+          if (isInWallDeadZone(rx, ry, tW, tH)) continue;
+          if (rectHitsCorridors(sp.cx, sp.cy, tW + 8, tH + 8, corrs)) continue;
+          if (nearAnyDoor(sp.cx, sp.cy, 56)) continue;
+          if (rectNearAnyCounter(rx, ry, tW, tH, 46)) continue;
+          if (nearAnyDisplayForDining(rx, ry, tW, tH, 34)) continue;
+          if (nearAnyCiv(sp.cx, sp.cy, 38)) continue;
+          if (nearAnyLoot(sp.cx, sp.cy, 34)) continue;
+          if (hitsAnyWall(sp.cx, sp.cy, 16)) continue;
+          if (nearAnyDining(sp.cx, sp.cy, 52)) continue;
+          props.push({
+            kind: "dining_table",
+            x: rx,
+            y: ry,
+            w: tW,
+            h: tH,
+            orientation: "h",
+            lotId: room.lotId,
+            roomKind: room.kind
+          });
+          placedDining.push({ x: sp.cx, y: sp.cy });
+          tablesPlaced++;
+        }
+      }
+    }
+
     // Strict Non-Loot Filler Furniture Pool (ZERO empty display stands, shelves, cabinets, or tables)
     const placedFurniture = [];
     const nearAnyFurniture = (px, py, radius) => {
       for (let i = 0; i < placedFurniture.length; i++) {
         if (Math.hypot(placedFurniture[i].x - px, placedFurniture[i].y - py) < radius) return true;
+      }
+      for (let i = 0; i < placedDining.length; i++) {
+        if (Math.hypot(placedDining[i].x - px, placedDining[i].y - py) < 40) return true;
       }
       return false;
     };
@@ -6550,7 +7219,8 @@
 
     for (const room of rooms) {
       const lot = lotsByIdMap.get(room.lotId);
-      if (!lot || !lot.isIndoor) continue;
+      const arch = lot ? resolveArchetype(lot.type, lot.tier) : null;
+      if (!lot || !lot.isIndoor || !arch || !arch.hasFillerFurniture) continue;
       if (room.w < 70 || room.h < 70) continue;
 
       const maxItems = room.kind === "vault" ? 2 : (room.w * room.h > 45000 ? 4 : 3);
@@ -6608,9 +7278,10 @@
       const unitSockets = socketsByUnit.get(unit.id) || [];
       if (!unitSockets.length) continue;
       const lot = lotsByIdMap.get(unit.lotId);
+      const arch = lot ? resolveArchetype(lot.type, lot.tier) : null;
       const tier = lot ? (lot.tier || 1) : 1;
       const highValue = unitSockets.some((s) => ITEMS[s.itemId] && ITEMS[s.itemId].value >= 600);
-      const encased = Boolean(lot && (tier === 3 || (unit.roomKind === "vault" && tier >= 2) || highValue));
+      const encased = Boolean(lot && arch && arch.hasDisplayUnits && (tier === 3 || (unit.roomKind === "vault" && tier >= 2) || highValue));
       if (encased) {
         const gcId = `gc_${unit.id}`;
         unit.inGlassCase = true;
@@ -6662,6 +7333,9 @@
       else if (z.side === "N") driveAprons.push({ x: z.x, y: z.y - pad, w: z.w, h: z.h + pad });
       else if (z.side === "S") driveAprons.push({ x: z.x, y: z.y, w: z.w, h: z.h + pad });
       else driveAprons.push({ x: z.x, y: z.y, w: z.w, h: z.h });
+    }
+    for (const z of zones.filter((z) => z.kind === "gas_forecourt")) {
+      driveAprons.push({ x: z.x, y: z.y, w: z.w, h: z.h + pad + 24 });
     }
     const pointInApron = (px, py, r, margin) =>
       px >= r.x - margin && px <= r.x + r.w + margin && py >= r.y - margin && py <= r.y + r.h + margin;
@@ -7509,7 +8183,7 @@
 
     const clutterRng = createRng(`${seed}_street_clutter`);
     for (const lot of lots) {
-      if (!lot.isIndoor && lot.type !== "park") continue;
+      if (!resolveArchetype(lot.type, lot.tier).hasStreetClutter) continue;
       const sRects = Array.isArray(lot.sidewalkRects) && lot.sidewalkRects.length
         ? lot.sidewalkRects
         : (lot.rect ? [lot.rect] : []);
@@ -7629,7 +8303,7 @@
       };
       for (let i = 0; i < civilians.length; i++) {
         const civ = civilians[i];
-        if (!circleHitsPropCollider(civ.x, civ.y, 13)) continue;
+        if (!circleHitsPropCollider(civ.x, civ.y, 13) && circleClearOfWalls(civ.x, civ.y, 12, 9)) continue;
         const rm = rooms.find((r) => r.lotId === civ.lotId && civ.x >= r.x && civ.x <= r.x + r.w && civ.y >= r.y && civ.y <= r.y + r.h)
           || rooms.find((r) => r.lotId === civ.lotId)
           || null;
@@ -7750,6 +8424,7 @@
       zones,
       walls,
       props,
+      fuelCanopies,
       lootSockets,
       cameras: keptCameras,
       securityPanels,
@@ -7778,7 +8453,7 @@
 
   function buildHideoutBlueprint(seedInput, hideoutUpgrades) {
     const { createRng } = window.TF.rng;
-    const { TUNING, sanitizeHideoutUpgrades, HIDEOUT_SHED_DEF } = window.TF.config;
+    const { TUNING, sanitizeHideoutUpgrades, HIDEOUT_SHED_DEF, resolveArchetype } = window.TF.config;
 
     const hu = sanitizeHideoutUpgrades(hideoutUpgrades);
     const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
@@ -7805,6 +8480,7 @@
     const rooms = [];
     const windows = [];
     const props = [];
+    const fuelCanopies = [];
 
     // Outer world ground & 2x2 fenced yard
     zones.push({ kind: "hideout_outer", x: 0, y: 0, w: worldW, h: worldH });
@@ -8291,6 +8967,13 @@
     // Yard gate lamps
     props.push({ kind: "gate_lamp", x: openLeft - 6, y: yardY + 4 });
     props.push({ kind: "gate_lamp", x: openRight + 6, y: yardY + 4 });
+
+    for (const lot of lots) {
+      const arch = resolveArchetype(lot.type, lot.tier);
+      lot.archetypeKey = arch.archetypeKey;
+      lot.category = arch.category;
+      lot.hasSecuritySystem = Boolean(arch.defaultAlarmed || arch.hasSecurityPanel);
+    }
 
     const spawn = { x: 528, y: 522 };
 

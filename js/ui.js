@@ -270,6 +270,48 @@
       <line x1="6" y1="15.75" x2="25.5" y2="15.75" stroke="#78350f" stroke-width="0.9"/>
       <text x="10.8" y="14.5" text-anchor="middle" font-size="5.5" font-weight="900" fill="#fef3c7" font-family="Segoe UI, sans-serif">$</text>
       <text x="20.6" y="20.6" text-anchor="middle" font-size="5.5" font-weight="900" fill="#fef3c7" font-family="Segoe UI, sans-serif">$</text>
+    </svg>`,
+    craft_sixpack: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="4" y="12" width="20" height="12.5" rx="1.5" fill="#92400e" stroke="#fb923c" stroke-width="1.1"/>
+      <rect x="6.5" y="6" width="3.5" height="7" rx="1" fill="#b45309"/>
+      <rect x="12.2" y="6" width="3.5" height="7" rx="1" fill="#d97706"/>
+      <rect x="18" y="6" width="3.5" height="7" rx="1" fill="#b45309"/>
+      <rect x="10.5" y="9" width="7" height="3.2" rx="1" fill="#78350f" stroke="#fde68a" stroke-width="0.7"/>
+      <circle cx="8.25" cy="5.5" r="1.4" fill="#fbbf24"/>
+      <circle cx="14" cy="5.5" r="1.4" fill="#fbbf24"/>
+      <circle cx="19.75" cy="5.5" r="1.4" fill="#fbbf24"/>
+    </svg>`,
+    house_wine: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="12" y="3" width="4" height="5" rx="0.8" fill="#9f1239"/>
+      <path d="M12 8 L10 12 L10 24.5 Q10 25.5 11 25.5 L17 25.5 Q18 25.5 18 24.5 L18 12 L16 8 Z" fill="#14532d" stroke="#4ade80" stroke-width="0.7"/>
+      <rect x="10.6" y="14.5" width="6.8" height="6.2" rx="0.6" fill="#fef3c7"/>
+      <circle cx="14" cy="17.6" r="1.8" fill="#be123c"/>
+    </svg>`,
+    top_shelf_whiskey: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="11.5" y="3.2" width="5" height="3.2" rx="0.8" fill="#451a03"/>
+      <rect x="12.3" y="6.2" width="3.4" height="3.8" fill="#d97706"/>
+      <path d="M8.5 11 Q14 9 19.5 11 L20.5 23.5 Q20.5 25 19 25 L9 25 Q7.5 25 7.5 23.5 Z" fill="#b45309" stroke="#fbbf24" stroke-width="1"/>
+      <rect x="9.5" y="14" width="9" height="7" rx="0.8" fill="#fef3c7"/>
+      <line x1="11" y1="16.4" x2="17" y2="16.4" stroke="#78350f" stroke-width="1"/>
+      <line x1="11.5" y1="18.8" x2="16.5" y2="18.8" stroke="#92400e" stroke-width="0.9"/>
+    </svg>`,
+    vintage_champagne: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <path d="M7.5 14 L20.5 14 L18.8 24.5 L9.2 24.5 Z" fill="#94a3b8" stroke="#e2e8f0" stroke-width="1"/>
+      <ellipse cx="14" cy="14" rx="6.5" ry="2.2" fill="#cbd5e1"/>
+      <g transform="rotate(18 14 11)">
+        <rect x="12" y="2.2" width="4" height="5.5" rx="0.8" fill="#fde047"/>
+        <path d="M11.6 7.5 L10.2 12 L17.8 12 L16.4 7.5 Z" fill="#166534" stroke="#facc15" stroke-width="0.6"/>
+      </g>
+      <circle cx="11.2" cy="13.2" r="1.3" fill="#e0f2fe"/>
+      <circle cx="16.8" cy="13.5" r="1.1" fill="#e0f2fe"/>
+    </svg>`,
+    rare_scotch: `<svg viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="4" y="4" width="20" height="20.5" rx="2" fill="#451a03" stroke="#f59e0b" stroke-width="1.3"/>
+      <rect x="6.5" y="6.2" width="15" height="16.1" rx="1" fill="#7c2d12"/>
+      <rect x="12.2" y="6.5" width="3.6" height="3.2" fill="#facc15"/>
+      <path d="M10.2 10.6 L17.8 10.6 L18.5 21.2 L9.5 21.2 Z" fill="#d97706" stroke="#fde047" stroke-width="0.8"/>
+      <rect x="11" y="13.4" width="6" height="4.8" fill="#fef3c7"/>
+      <circle cx="14" cy="15.8" r="1.4" fill="#b45309"/>
     </svg>`
   };
 

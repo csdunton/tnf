@@ -341,13 +341,74 @@
       heatGain: 46,
       color: "#fbbf24",
       label: "TRZ"
+    },
+    craft_sixpack: {
+      id: "craft_sixpack",
+      name: "Craft Six-Pack",
+      kind: "hot",
+      category: "alcohol",
+      rarity: 1,
+      value: 65,
+      lootTime: 0.75,
+      heatGain: 7,
+      color: "#fb923c",
+      label: "6PK"
+    },
+    house_wine: {
+      id: "house_wine",
+      name: "House Wine Bottle",
+      kind: "hot",
+      category: "alcohol",
+      rarity: 1,
+      value: 110,
+      lootTime: 0.85,
+      heatGain: 9,
+      color: "#e11d48",
+      label: "WIN"
+    },
+    top_shelf_whiskey: {
+      id: "top_shelf_whiskey",
+      name: "Top-Shelf Whiskey",
+      kind: "hot",
+      category: "alcohol",
+      rarity: 2,
+      value: 240,
+      lootTime: 1.0,
+      heatGain: 13,
+      color: "#d97706",
+      label: "WHK"
+    },
+    vintage_champagne: {
+      id: "vintage_champagne",
+      name: "Vintage Champagne",
+      kind: "hot",
+      category: "alcohol",
+      rarity: 3,
+      value: 420,
+      lootTime: 1.35,
+      heatGain: 18,
+      color: "#fde047",
+      label: "CHP"
+    },
+    rare_scotch: {
+      id: "rare_scotch",
+      name: "30-Yr Rare Scotch",
+      kind: "hot",
+      category: "alcohol",
+      rarity: 4,
+      value: 680,
+      lootTime: 1.7,
+      heatGain: 26,
+      color: "#b45309",
+      label: "SCT"
     }
   };
 
   const HOT_CATEGORIES = [
     { id: "electronics", name: "Electronics", color: "#38bdf8" },
     { id: "jewelry", name: "Jewelry", color: "#e879f9" },
-    { id: "bullion", name: "Bullion", color: "#f5b942" }
+    { id: "bullion", name: "Bullion", color: "#f5b942" },
+    { id: "alcohol", name: "Alcohol", color: "#f97316" }
   ];
 
   const RARITY_INFO = {
@@ -664,6 +725,21 @@
       { id: "guard_slate", skin: "#d9a37b", hair: "#1f2937", hat: "#1f2937", shirt: "#475569", shirtAccent: "#e2e8f0", shirtPattern: "uniform", pants: "#1e293b", shoes: "#0f172a", belt: "#0b0f17", badge: "#cbd5e1", shortSleeve: false },
       { id: "guard_dark", skin: "#915d3e", hair: "#0f0f10", hat: "#0f172a", shirt: "#334155", shirtAccent: "#facc15", shirtPattern: "uniform", pants: "#0f172a", shoes: "#020617", belt: "#0b0f17", badge: "#cbd5e1", shortSleeve: true },
       { id: "guard_steel", skin: "#e8be9e", hair: "#3f2e21", hat: "#1e293b", shirt: "#64748b", shirtAccent: "#38bdf8", shirtPattern: "uniform", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", badge: "#cbd5e1", shortSleeve: false }
+    ],
+    barista_clerk: [
+      { id: "barista_espresso", skin: "#e8be9e", hair: "#3f2e21", shirt: "#292524", shirtAccent: "#d97706", shirtPattern: "apron", pants: "#1c1917", shoes: "#0c0a09", belt: "#1c1917", shortSleeve: true },
+      { id: "barista_charcoal", skin: "#c68e62", hair: "#1c1917", shirt: "#334155", shirtAccent: "#fef3c7", shirtPattern: "apron", pants: "#0f172a", shoes: "#090d16", belt: "#111827", shortSleeve: true },
+      { id: "barista_forest", skin: "#f0cbb0", hair: "#6b3d24", shirt: "#14532d", shirtAccent: "#f59e0b", shirtPattern: "apron", pants: "#1f2937", shoes: "#0f172a", belt: "#1c1917", shortSleeve: true }
+    ],
+    attendant_clerk: [
+      { id: "attclerk_red", skin: "#e4b693", hair: "#27272a", hat: "#991b1b", shirt: "#334155", shirtAccent: "#ef4444", shirtPattern: "vest", pants: "#1e293b", shoes: "#0f172a", belt: "#0f172a", shortSleeve: true },
+      { id: "attclerk_amber", skin: "#b98057", hair: "#18181b", hat: "#b45309", shirt: "#1f2937", shirtAccent: "#f59e0b", shirtPattern: "vest", pants: "#111827", shoes: "#090d16", belt: "#111827", shortSleeve: true },
+      { id: "attclerk_teal", skin: "#f0cbb0", hair: "#52525b", hat: "#0f766e", shirt: "#475569", shirtAccent: "#14b8a6", shirtPattern: "vest", pants: "#0f172a", shoes: "#020617", belt: "#111827", shortSleeve: true }
+    ],
+    liquor_clerk: [
+      { id: "liq_cream", skin: "#dfaf8c", hair: "#3b2618", shirt: "#e7e5e4", shirtAccent: "#1f2937", shirtPattern: "vest", pants: "#18181b", shoes: "#090d16", belt: "#090d16", shortSleeve: false },
+      { id: "liq_burgundy", skin: "#9a6443", hair: "#141414", shirt: "#9f1239", shirtAccent: "#111827", shirtPattern: "vest", pants: "#0f172a", shoes: "#090d16", belt: "#090d16", shortSleeve: false },
+      { id: "liq_slate", skin: "#ecc3a5", hair: "#27272a", shirt: "#cbd5e1", shirtAccent: "#27272a", shirtPattern: "vest", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", shortSleeve: false }
     ],
     civilian: [
       { id: "civ_sky", skin: "#e8be9e", hair: "#3f2e21", shirt: "#0ea5e9", shirtAccent: "#e0f2fe", shirtPattern: "casual", pants: "#334155", shoes: "#1e293b", belt: "#1e293b", shortSleeve: true },
@@ -1637,6 +1713,11 @@
   const PROP_COLLIDER_SPECS = {
     display_unit: { mode: "rect", navBlock: true, navInflate: 11 },
     filler_furniture: { mode: "rect", navBlock: true, navInflate: 11 },
+    dining_table: { mode: "rect", navBlock: true, navInflate: 10 },
+    dining_booth: { mode: "rect", navBlock: true, navInflate: 10 },
+    fuel_pump: { mode: "rect", navBlock: true, navInflate: 10 },
+    canopy_column: { mode: "center", w: 14, h: 14, navBlock: true, navInflate: 7 },
+    ice_chest: { mode: "rect", navBlock: true, navInflate: 9 },
     bench: { mode: "rect", navBlock: true, navInflate: 11 },
     flowerbed: { mode: "rect", navBlock: true, navInflate: 11 },
     streetlight: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6 },
@@ -1697,7 +1778,87 @@
     return null;
   }
 
+  const COMMERCIAL_BASE_FLAGS = {
+    category: "commercial",
+    hasSign: true,
+    hasAwning: true,
+    hasSecurityPanel: true,
+    hasCameras: true,
+    hasRoofHvac: true,
+    hasCeilingTroffers: true,
+    hasCommercialWindows: true,
+    hasCommercialDoorMat: true,
+    hasExteriorGraffiti: true,
+    hasInteriorPromoDecals: true,
+    hasDisplayUnits: true,
+    hasFillerFurniture: true,
+    hasCommercialCounters: true,
+    hasFullLotSidewalk: true,
+    hasStreetClutter: true,
+    defaultAlarmed: true,
+    allowSameTypeAdjacency: false
+  };
+
+  const NON_COMMERCIAL_BASE_FLAGS = {
+    category: "civic",
+    hasSign: false,
+    hasAwning: false,
+    hasSecurityPanel: false,
+    hasCameras: false,
+    hasRoofHvac: false,
+    hasCeilingTroffers: false,
+    hasCommercialWindows: false,
+    hasCommercialDoorMat: false,
+    hasExteriorGraffiti: false,
+    hasInteriorPromoDecals: false,
+    hasDisplayUnits: false,
+    hasFillerFurniture: false,
+    hasCommercialCounters: false,
+    hasFullLotSidewalk: true,
+    hasStreetClutter: false,
+    defaultAlarmed: false,
+    allowSameTypeAdjacency: false
+  };
+
+  const BUILDING_ARCHETYPES = {
+    corner_store: { ...COMMERCIAL_BASE_FLAGS },
+    electronics: { ...COMMERCIAL_BASE_FLAGS },
+    jewelry: { ...COMMERCIAL_BASE_FLAGS },
+    pawn_shop: { ...COMMERCIAL_BASE_FLAGS },
+    atm_plaza: { ...COMMERCIAL_BASE_FLAGS },
+    bank: { ...COMMERCIAL_BASE_FLAGS },
+    restaurant: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true },
+    gas_station: { ...COMMERCIAL_BASE_FLAGS, hasAwning: false, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
+    liquor_store: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
+    park: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true, hasStreetClutter: true },
+    extract_lot: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true },
+    fence_alley: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true },
+    hideout_tent: { ...NON_COMMERCIAL_BASE_FLAGS, category: "residential", hasFullLotSidewalk: false },
+    hideout_rv: { ...NON_COMMERCIAL_BASE_FLAGS, category: "residential", hasFullLotSidewalk: false },
+    hideout_shed: { ...NON_COMMERCIAL_BASE_FLAGS, category: "residential", hasFullLotSidewalk: false }
+  };
+
+  function resolveArchetype(type, tier) {
+    const t = String(type || "");
+    const tierNum = Number.isFinite(Number(tier)) ? Math.max(0, Math.floor(Number(tier))) : 0;
+    const key = `${t}:t${tierNum}`;
+    const base =
+      BUILDING_ARCHETYPES[key] ||
+      BUILDING_ARCHETYPES[t] ||
+      (t.startsWith("hideout_")
+        ? { ...NON_COMMERCIAL_BASE_FLAGS, category: "residential", hasFullLotSidewalk: false }
+        : NON_COMMERCIAL_BASE_FLAGS);
+    return {
+      ...base,
+      type: t,
+      tier: tierNum,
+      archetypeKey: key
+    };
+  }
+
   window.TF.config = {
+    BUILDING_ARCHETYPES,
+    resolveArchetype,
     ITEMS,
     HOT_CATEGORIES,
     RARITY_INFO,

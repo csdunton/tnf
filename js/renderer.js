@@ -1430,6 +1430,66 @@
       }
     }, 1, 1);
 
+    const floorDinerTex = makeCanvasTex("floor_diner", 128, (ctx, s) => {
+      const r = makeLcg(59051);
+      const cell = s / 4;
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 4; x++) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? "#8a7f70" : "#382a2a";
+          ctx.fillRect(x * cell, y * cell, cell, cell);
+          ctx.strokeStyle = "rgba(18, 12, 12, 0.42)";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+        }
+      }
+      for (let i = 0; i < 200; i++) {
+        ctx.fillStyle = r() > 0.5 ? "rgba(255,245,230,0.05)" : "rgba(0,0,0,0.10)";
+        ctx.fillRect(r() * s, r() * s, 2, 2);
+      }
+    }, 1, 1);
+
+    const floorGasTex = makeCanvasTex("floor_gas_station", 128, (ctx, s) => {
+      const r = makeLcg(69061);
+      const cell = s / 4;
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 4; x++) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? "#6a727e" : "#5d6572";
+          ctx.fillRect(x * cell, y * cell, cell, cell);
+          ctx.strokeStyle = "rgba(20, 24, 32, 0.35)";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+        }
+      }
+      for (let i = 0; i < 320; i++) {
+        ctx.fillStyle = r() > 0.5 ? "rgba(255,255,255,0.065)" : "rgba(0,0,0,0.10)";
+        ctx.fillRect(r() * s, r() * s, 2, 2);
+      }
+    }, 1, 1);
+
+    const floorLiquorTex = makeCanvasTex("floor_liquor", 128, (ctx, s) => {
+      const r = makeLcg(79071);
+      ctx.fillStyle = "#261d1c";
+      ctx.fillRect(0, 0, s, s);
+      const rows = 4;
+      const rh = s / rows;
+      for (let row = 0; row < rows; row++) {
+        const y = row * rh;
+        const v = 52 + Math.floor((r() - 0.5) * 18);
+        ctx.fillStyle = `rgb(${v + 8},${v},${v - 4})`;
+        ctx.fillRect(0, y + 1, s, rh - 2);
+        ctx.strokeStyle = "rgba(10, 8, 8, 0.5)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(0, y + 0.5, s, rh - 1);
+        const joint = Math.floor(r() * s);
+        ctx.fillStyle = "rgba(10, 8, 8, 0.45)";
+        ctx.fillRect(joint, y, 1.5, rh);
+        for (let g = 0; g < 6; g++) {
+          ctx.fillStyle = r() > 0.5 ? "rgba(255,220,180,0.035)" : "rgba(0,0,0,0.11)";
+          ctx.fillRect(0, y + 2 + r() * (rh - 4), s, 1);
+        }
+      }
+    }, 1, 1);
+
     const floorConcreteTex = makeCanvasTex("floor_concrete", 128, (ctx, s) => {
       const r = makeLcg(59041);
       ctx.fillStyle = "#353c48";
@@ -3330,6 +3390,9 @@
       pawn_shop: { ext: 0x544334, int: 0x634f3d, accent: "#eab308", signBg: "#271f17" },
       corner_store: { ext: 0x414d61, int: 0x4e5c73, accent: "#4ade80", signBg: "#182230" },
       atm_plaza: { ext: 0x3b4b63, int: 0x495c78, accent: "#38bdf8", signBg: "#132030" },
+      restaurant: { ext: 0x5c3b34, int: 0x6b4a3e, accent: "#fb923c", signBg: "#291512" },
+      gas_station: { ext: 0x424d5c, int: 0x526073, accent: "#ef4444", signBg: "#1a1f2e" },
+      liquor_store: { ext: 0x3a2c47, int: 0x473854, accent: "#f59e0b", signBg: "#1b1126" },
       fence_alley: { ext: 0x414854, int: 0x4a5260, accent: "#34d399", signBg: "#0f1f1a" },
       extract_lot: { ext: 0x414854, int: 0x4a5260, accent: "#f5b942", signBg: "#261f10" }
     };
@@ -3340,7 +3403,10 @@
       pawn: { top: 0x4a3728, trim: 0xeab308, body: 0x2c2017 },
       tech: { top: 0x1e293b, trim: 0x38bdf8, body: 0x0f172a },
       register: { top: 0x5c4033, trim: 0xa1887f, body: 0x3e2723 },
-      reception: { top: 0x3b475a, trim: 0x94a3b8, body: 0x1e293b }
+      reception: { top: 0x3b475a, trim: 0x94a3b8, body: 0x1e293b },
+      restaurant: { top: 0x6e4730, trim: 0xfb923c, body: 0x3b2418 },
+      gas_station: { top: 0x334155, trim: 0xef4444, body: 0x1e293b },
+      liquor: { top: 0x3f2e24, trim: 0xf59e0b, body: 0x1f1612 }
     };
 
     function getLotWallHeight(lot) {
@@ -3371,7 +3437,7 @@
       if (lot && (lot.tier === 1 || lot.tier === 2 || lot.tier === 3)) return lot.tier;
       if (!lot) return 1;
       if (lot.type === "bank") return 3;
-      if (lot.type === "electronics" || lot.type === "jewelry" || lot.type === "pawn_shop") return 2;
+      if (lot.type === "electronics" || lot.type === "jewelry" || lot.type === "pawn_shop" || lot.type === "liquor_store") return 2;
       return 1;
     }
 
@@ -3389,7 +3455,9 @@
       if (isBackroom) {
         texKey = "cinderblock";
       } else if (lot) {
-        if (lot.type === "pawn_shop") texKey = "woodpanel";
+        if (lot.type === "pawn_shop" || lot.type === "restaurant") texKey = "woodpanel";
+        else if (lot.type === "liquor_store") texKey = (hashLotSeed(lot) % 2 === 0) ? "woodpanel" : "wainscot";
+        else if (lot.type === "gas_station") texKey = "drywall";
         else if (lot.type === "bank" || lot.type === "jewelry" || lot.type === "electronics") texKey = "wainscot";
         else if (lot.type === "atm_plaza") texKey = (hashLotSeed(lot) % 2 === 0) ? "cinderblock" : "wainscot";
         else if (lot.type === "corner_store") texKey = (hashLotSeed(lot) % 3 === 0) ? "cinderblock" : "drywall";
@@ -3552,6 +3620,15 @@
             });
           }
         }
+      }
+      // Register overhead fuel canopies for rain/snow culling beneath canopy roofs
+      for (const c of bp.fuelCanopies || []) {
+        worldIndoorRects.push({
+          x0: c.x,
+          x1: c.x + c.w,
+          z0: c.y,
+          z1: c.y + c.h
+        });
       }
 
       // Background base slab
@@ -4150,6 +4227,10 @@
         marble: getSimpleMat("ifl_marble", 0xffffff, { map: floorMarbleTex }),
         concrete: getSimpleMat("ifl_concrete", 0xffffff, { map: floorConcreteTex }),
         vault: getSimpleMat("ifl_vault", 0xffffff, { map: floorVaultTex }),
+        diner: getSimpleMat("ifl_diner", 0xffffff, { map: floorDinerTex }),
+        gas_station: getSimpleMat("ifl_gas", 0xffffff, { map: floorGasTex }),
+        liquor: getSimpleMat("ifl_liquor", 0xffffff, { map: floorLiquorTex }),
+        forecourt: getSimpleMat("fc_concrete", 0xc8ced6, { map: floorConcreteTex, roughness: 0.88 }),
         tent: getSimpleMat("ifl_tent", 0x9aa88c, { map: floorConcreteTex }),
         shed: getSimpleMat("ifl_shed", 0xb89c82, { map: floorWoodTex }),
         metal_shed: getSimpleMat("ifl_mshed", 0x9cb4c9, { map: floorTechTex }),
@@ -4162,6 +4243,9 @@
         jewelry: { key: "marble", tile: 72 },
         bank: { key: "marble", tile: 72 },
         pawn: { key: "wood", tile: 64 },
+        diner: { key: "diner", tile: 64 },
+        gas_station: { key: "gas_station", tile: 64 },
+        liquor: { key: "liquor", tile: 64 },
         rv: { key: "wood", tile: 48 },
         luxury_rv: { key: "luxury_rv", tile: 56 },
         tent: { key: "tent", tile: 48 },
@@ -4386,6 +4470,8 @@
         } else if (z.kind === "floor") {
           const entry = FLOOR_THEME_MAP[z.theme] || FLOOR_THEME_MAP.store;
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.35, INT_FLOOR_MATS[entry.key], entry.tile);
+        } else if (z.kind === "gas_forecourt") {
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.25, INT_FLOOR_MATS.forecourt, 72);
         } else if (z.kind === "extra_room") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.38, INT_FLOOR_MATS.concrete, 64);
         } else if (z.kind === "vault") {
@@ -4408,6 +4494,8 @@
       for (const z of bp.zones || []) {
         if (z.kind === "alley") {
           alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w, h: z.h });
+        } else if (z.kind === "gas_forecourt") {
+          alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w, h: z.h + cwPad + 24 });
         } else if (z.kind === "parking_pad" || z.kind === "service_yard") {
           if (z.side === "W") alleyDriveExclusions.push({ x: z.x - cwPad, y: z.y, w: z.w + cwPad, h: z.h });
           else if (z.side === "E") alleyDriveExclusions.push({ x: z.x, y: z.y, w: z.w + cwPad, h: z.h });
@@ -4681,9 +4769,11 @@
       const awningPalette = {
         corner_store: [0x7f2634, 0x1f523a, 0x784c1e, 0x223a63],
         jewelry: [0x5c2751, 0x223a63, 0x334155],
-        pawn_shop: [0x784c1e, 0x7f2634, 0x1f523a, 0x334155]
+        pawn_shop: [0x784c1e, 0x7f2634, 0x1f523a, 0x334155],
+        restaurant: [0x8c232c, 0x1e5638, 0x7a4218],
+        liquor_store: [0x3d1e4d, 0x5c2329, 0x1e293b]
       };
-      const awningEligibleTypes = new Set(["corner_store", "jewelry", "pawn_shop", "electronics", "atm_plaza", "bank"]);
+      const awningEligibleTypes = new Set(["corner_store", "jewelry", "pawn_shop", "electronics", "atm_plaza", "bank", "restaurant", "liquor_store"]);
 
       function isDoorLocked(d) {
         for (let i = 0; i < (bp.lockedDoors || []).length; i++) {
@@ -4693,6 +4783,7 @@
         return false;
       }
 
+      const resolveArch = (window.TF.config && window.TF.config.resolveArchetype) || null;
       for (const lot of bp.lots || []) {
         if (!lot.isIndoor) continue;
         const buildingRects = getLotBuildingRects(lot);
@@ -4701,6 +4792,7 @@
         const palette = getLotAccent(lot);
         const lotSeed = hashLotSeed(lot);
         const tier = getLotTier(lot);
+        const arch = resolveArch ? resolveArch(lot.type, lot.tier) : null;
         const isHideoutBldg = lot.type === "hideout_rv" || lot.type === "hideout_shed" || lot.type === "hideout_tent";
         const unlockedDoors = (lot.doors || []).filter((d) => !isDoorLocked(d));
         const accentHex = new THREE.Color(palette.accent).getHex();
@@ -4712,7 +4804,7 @@
           emissiveIntensity: bandEmInt
         });
         let bandVariant = "A";
-        if (isHideoutBldg) bandVariant = "D";
+        if (isHideoutBldg || (arch && arch.category !== "commercial")) bandVariant = "D";
         else if (lot.type === "bank") bandVariant = (lotSeed % 2 === 0) ? "C" : "B";
         else if (lot.type === "electronics" || lot.type === "jewelry") bandVariant = ["A", "B", "C"][lotSeed % 3];
         else if (lot.type === "atm_plaza") bandVariant = ["A", "B", "C", "D"][lotSeed % 4];
@@ -4784,7 +4876,13 @@
             const ovW = hasNeighborSide("W") ? 0 : 2;
             const ovE = hasNeighborSide("E") ? 0 : 2;
             addBox(worldGroup, br.x - ovW, wallH, br.y - ovN, br.w + ovW + ovE, 8, br.h + ovN + ovS, roofMat);
-            queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat, WORLD_POLISH.ceilingTileSize);
+            const hasTroffers = !arch || arch.hasCeilingTroffers;
+            if (hasTroffers) {
+              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat, WORLD_POLISH.ceilingTileSize);
+            } else {
+              const plainCeilMat = getSimpleMat("plainCeiling", 0xd8dce3, { roughness: 0.95 });
+              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, plainCeilMat, 64);
+            }
             // Interior ceiling fluorescent fixtures wrapped in slim dark metallic housings + warm room light
             const cols = Math.max(1, Math.min(4, Math.round(br.w / 240)));
             const rows = Math.max(1, Math.min(4, Math.round(br.h / 240)));
@@ -4800,14 +4898,16 @@
               for (let c = 0; c < cols; c++) {
                 const lx = br.x + (br.w / (cols + 1)) * (c + 1);
                 const lz = br.y + (br.h / (rows + 1)) * (r + 1);
-                // Troffer housing box + raised metallic side bezel rails & end caps
-                addBox(worldGroup, lx - 30, wallH - 2.2, lz - 6, 60, 2.0, 12, lightHousingMat);
-                addBox(worldGroup, lx - 30, wallH - 2.8, lz - 6, 60, 0.8, 1.5, lightBezelMat);
-                addBox(worldGroup, lx - 30, wallH - 2.8, lz + 4.5, 60, 0.8, 1.5, lightBezelMat);
-                addBox(worldGroup, lx - 30, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
-                addBox(worldGroup, lx + 28.2, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
-                // Recessed glowing diffuser panel
-                addBox(worldGroup, lx - 27, wallH - 2.6, lz - 3.8, 54, 1.0, 7.6, lightStripMat);
+                if (hasTroffers) {
+                  // Troffer housing box + raised metallic side bezel rails & end caps
+                  addBox(worldGroup, lx - 30, wallH - 2.2, lz - 6, 60, 2.0, 12, lightHousingMat);
+                  addBox(worldGroup, lx - 30, wallH - 2.8, lz - 6, 60, 0.8, 1.5, lightBezelMat);
+                  addBox(worldGroup, lx - 30, wallH - 2.8, lz + 4.5, 60, 0.8, 1.5, lightBezelMat);
+                  addBox(worldGroup, lx - 30, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
+                  addBox(worldGroup, lx + 28.2, wallH - 2.8, lz - 4.5, 1.8, 0.8, 9, lightBezelMat);
+                  // Recessed glowing diffuser panel
+                  addBox(worldGroup, lx - 27, wallH - 2.6, lz - 3.8, 54, 1.0, 7.6, lightStripMat);
+                }
                 animatedLights.push({
                   key: `rm_${lx}_${lz}`,
                   x: lx,
@@ -4887,7 +4987,7 @@
             }
 
             // Rooftop mechanical cluster: louvered HVAC units with fan grills, ducts, vents, hatch & downspout
-            if (lot.type !== "hideout_rv" && lot.type !== "hideout_shed") {
+            if (!arch || arch.hasRoofHvac) {
               const roofY = wallH + 8;
               const rSeed = (lotSeed ^ Math.imul(Math.round(br.x), 374761393) ^ Math.imul(Math.round(br.y), 668265263)) >>> 0;
               const clampX = (val, w) => Math.max(br.x + 18, Math.min(br.x + br.w - w - 18, val));
@@ -4980,7 +5080,7 @@
         const availH = topBound - doorH;
 
         // Storefront signs (neon-lit vs. plain painted/metal) & awnings/canopies on unlocked entrances
-        if (lot.label && lot.doors && lot.doors.length && lot.type !== "hideout_tent" && availH >= 12) {
+        if ((!arch || arch.hasSign) && lot.label && lot.doors && lot.doors.length && availH >= 12) {
           const signH = Math.min(24, availH - 4);
           let sy = (doorH + topBound) / 2;
           if (availH >= 28) {
@@ -4993,6 +5093,9 @@
             : lot.type === "electronics" ? ["neon", "neon", "flicker", "uplight"][lotSeed % 4]
             : lot.type === "atm_plaza" ? ["neon", "flicker", "uplight", "plain"][lotSeed % 4]
             : lot.type === "pawn_shop" ? ["flicker", "plain", "neon", "flicker"][lotSeed % 4]
+            : lot.type === "restaurant" ? ["neon", "uplight", "neon", "plain"][lotSeed % 4]
+            : lot.type === "gas_station" ? ["neon", "neon", "uplight"][lotSeed % 3]
+            : lot.type === "liquor_store" ? ["neon", "flicker", "neon"][lotSeed % 3]
             : lot.type === "corner_store" ? ["plain", "flicker", "uplight", "neon", "flicker"][lotSeed % 5]
             : ["neon", "plain", "flicker", "uplight"][lotSeed % 4];
           const isNeonOrFlicker = signMode === "neon" || signMode === "flicker";
@@ -5003,6 +5106,9 @@
             : lot.type === "electronics" ? ["roofline", "fascia", "blade", "pediment"][lotSeed % 4]
             : lot.type === "atm_plaza" ? ["blade", "fascia", "roofline", "pediment"][lotSeed % 4]
             : lot.type === "pawn_shop" ? ["vertical", "blade", "fascia", "pediment"][lotSeed % 4]
+            : lot.type === "restaurant" ? ["fascia", "pediment", "blade"][lotSeed % 3]
+            : lot.type === "gas_station" ? "fascia"
+            : lot.type === "liquor_store" ? ["vertical", "blade", "fascia"][lotSeed % 3]
             : lot.type === "corner_store" ? ["fascia", "blade", "vertical", "pediment"][lotSeed % 4]
             : "fascia";
           const signFont =
@@ -5021,8 +5127,7 @@
           const awningTopY = Math.min(73.2, signBottom - 0.8);
           const hasAwning =
             WORLD_POLISH.awningEnabled &&
-            !isHideoutBldg &&
-            awningEligibleTypes.has(lot.type) &&
+            (!arch || arch.hasAwning) &&
             (lot.type === "bank" || ((lot.type === "corner_store" || lot.type === "pawn_shop") ? (lotSeed % 5) !== 4 : true));
 
           const addUplightFixtures = (side, centerCoord, wallPlane, w, h, botY, isRoof = false) => {
@@ -5562,7 +5667,7 @@
                 addBox(worldGroup, d.x + dw / 2 - 0.8, 0, d.y + wt, 3.2, doorH, 1.4, casingMat);
                 addBox(worldGroup, d.x - dw / 2 - 2.8, doorH - 1.0, d.y + wt, dw + 5.6, 4.0, 1.6, casingMat);
               }
-              queueStaticInstance("plane", doorMatMat, d.x, matY, d.y + wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
+              if (!arch || arch.hasCommercialDoorMat) queueStaticInstance("plane", doorMatMat, d.x, matY, d.y + wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "S") {
               if (wallH > doorH) queueWorldBox(d.x - dw / 2, doorH, d.y - wt, dw, wallH - doorH, wt, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x - dw / 2, d.y - wt, dw, wt, "S"), 64, 120);
               if (unlocked) {
@@ -5574,7 +5679,7 @@
                 addBox(worldGroup, d.x + dw / 2 - 0.8, 0, d.y - wt - 1.4, 3.2, doorH, 1.4, casingMat);
                 addBox(worldGroup, d.x - dw / 2 - 2.8, doorH - 1.0, d.y - wt - 1.6, dw + 5.6, 4.0, 1.6, casingMat);
               }
-              queueStaticInstance("plane", doorMatMat, d.x, matY, d.y - wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
+              if (!arch || arch.hasCommercialDoorMat) queueStaticInstance("plane", doorMatMat, d.x, matY, d.y - wt / 2, dw - 2, matDepth, 1, -Math.PI / 2, 0, 0, 1);
             } else if (d.side === "W") {
               if (wallH > doorH) queueWorldBox(d.x, doorH, d.y - dw / 2, wt, wallH - doorH, dw, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x, d.y - dw / 2, wt, dw, "W"), 64, 120);
               if (unlocked) {
@@ -5586,7 +5691,7 @@
                 addBox(worldGroup, d.x + wt, 0, d.y + dw / 2 - 0.8, 1.4, doorH, 3.2, casingMat);
                 addBox(worldGroup, d.x + wt, doorH - 1.0, d.y - dw / 2 - 2.8, 1.6, 4.0, dw + 5.6, casingMat);
               }
-              queueStaticInstance("plane", doorMatMat, d.x + wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
+              if (!arch || arch.hasCommercialDoorMat) queueStaticInstance("plane", doorMatMat, d.x + wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             } else if (d.side === "E") {
               if (wallH > doorH) queueWorldBox(d.x - wt, doorH, d.y - dw / 2, wt, wallH - doorH, dw, makeWallFaceMats(lotExtMat, lotIntMat, lot, d.x - wt, d.y - dw / 2, wt, dw, "E"), 64, 120);
               if (unlocked) {
@@ -5598,7 +5703,7 @@
                 addBox(worldGroup, d.x - wt - 1.4, 0, d.y + dw / 2 - 0.8, 1.4, doorH, 3.2, casingMat);
                 addBox(worldGroup, d.x - wt - 1.6, doorH - 1.0, d.y - dw / 2 - 2.8, 1.6, 4.0, dw + 5.6, casingMat);
               }
-              queueStaticInstance("plane", doorMatMat, d.x - wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
+              if (!arch || arch.hasCommercialDoorMat) queueStaticInstance("plane", doorMatMat, d.x - wt / 2, matY, d.y, dw - 2, matDepth, 1, -Math.PI / 2, 0, Math.PI / 2, 1);
             }
           }
         }
@@ -5767,10 +5872,46 @@
 
         if (w.kind === "window") {
           const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
+          const wArch = lot && resolveArch ? resolveArch(lot.type, lot.tier) : null;
+          const isCommercialWin = !wArch || wArch.hasCommercialWindows;
           const wallH = getLotWallHeight(lot);
           const extMat = getLotExteriorMat(lot);
           const intMat = getLotInteriorMat(lot, false);
           const winFaceMats = makeWallFaceMats(extMat, intMat, lot, w.x, w.y, w.w, w.h);
+          const horiz = w.w >= w.h;
+
+          if (!isCommercialWin) {
+            // Waist-height residential/non-commercial window (24..64) without storefront bars
+            queueWorldBox(w.x, 0, w.y, w.w, 24, w.h, winFaceMats, 64, 120);
+            addBox(worldGroup, w.x - 0.3, 0, w.y - 0.3, w.w + 0.6, 5, w.h + 0.6, frameMat);
+            if (wallH > 64) {
+              queueWorldBox(w.x, 64, w.y, w.w, wallH - 64, w.h, winFaceMats, 64, 120);
+            }
+            if (horiz) {
+              addBox(worldGroup, w.x, 24, w.y, 3.5, 40, w.h, frameMat);
+              addBox(worldGroup, w.x + w.w - 3.5, 24, w.y, 3.5, 40, w.h, frameMat);
+              addBox(worldGroup, w.x, 24, w.y, w.w, 3, w.h, frameMat);
+              addBox(worldGroup, w.x, 61, w.y, w.w, 3, w.h, frameMat);
+            } else {
+              addBox(worldGroup, w.x, 24, w.y, w.w, 40, 3.5, frameMat);
+              addBox(worldGroup, w.x, 24, w.y + w.h - 3.5, w.w, 40, 3.5, frameMat);
+              addBox(worldGroup, w.x, 24, w.y, w.w, 3, w.h, frameMat);
+              addBox(worldGroup, w.x, 61, w.y, w.w, 3, w.h, frameMat);
+            }
+            const pane = new THREE.Mesh(unitBoxGeo, glassMat);
+            if (horiz) {
+              pane.position.set(w.x + w.w / 2, 44, w.y + w.h / 2);
+              pane.scale.set(Math.max(1, w.w - 4), 36, 2.5);
+            } else {
+              pane.position.set(w.x + w.w / 2, 44, w.y + w.h / 2);
+              pane.scale.set(2.5, 36, Math.max(1, w.h - 4));
+            }
+            pane.renderOrder = 2;
+            pane.visible = !w.broken;
+            curbLevelGroup.add(pane);
+            windowPanes.push({ wall: w, mesh: pane });
+            continue;
+          }
 
           // Low sill (0..8), continuous baseboard trim (0..5), and top lintel header (72..wallH) with world-space UVs
           queueWorldBox(w.x, 0, w.y, w.w, 8, w.h, winFaceMats, 64, 120);
@@ -5780,7 +5921,6 @@
           }
 
           // Slim frames at window ends + center mullion & low security bar on wide windows
-          const horiz = w.w >= w.h;
           if (horiz) {
             addBox(worldGroup, w.x, 8, w.y, 4, 64, w.h, frameMat);
             addBox(worldGroup, w.x + w.w - 4, 8, w.y, 4, 64, w.h, frameMat);
@@ -5812,7 +5952,7 @@
             const proj = WORLD_POLISH.windowSillProjection + (isStone ? 0.8 : 0);
             const lintelH = isStone ? 3.8 : 3.0;
             const lintelProj = proj * 0.85;
-            const hasBars = lot && (lot.type === "pawn_shop" || (lot.type === "corner_store" && ((hashLotSeed(lot) + i) % 2 === 0)));
+            const hasBars = lot && (lot.type === "pawn_shop" || lot.type === "liquor_store" || (lot.type === "corner_store" && ((hashLotSeed(lot) + i) % 2 === 0)));
 
             if (extSide === "N") {
               addBox(worldGroup, w.x - 1.8, 6.2, w.y - proj, w.w + 3.6, 3.2, proj + 0.6, sillMat);
@@ -5890,6 +6030,7 @@
           // Batched exterior decals (large murals + small/medium tags with scale/tilt/tint variety) + interior wall decals
           const segLen = Math.max(w.w, w.h);
           if (lot && lot.isIndoor && segLen >= 44) {
+            const bArch = resolveArch ? resolveArch(lot.type, lot.tier) : null;
             const extSide = getExteriorDecalSide(lot, w);
             const tier = getLotTier(lot);
             const placeSideDecal = (side, spriteKey, along, dy, dw, dh, rz, tint, isInt) => {
@@ -5904,7 +6045,7 @@
                 pushDecalQuad(wallDecalMat, spriteKey, w.x + w.w + off, dy, w.y + along, dw, dh, 0, Math.PI / 2, rz, tint, 1);
               }
             };
-            if (extSide) {
+            if (extSide && (!bArch || bArch.hasExteriorGraffiti)) {
               const wHash = Math.abs(Math.round(w.x * 11 + w.y * 17 + w.w * 7 + w.h * 13));
               if (tier < 3 && segLen >= 140 && ((wHash % 100) < Math.round(WORLD_POLISH.megaDecalChance * 100))) {
                 const mega = EXT_DECAL_MEGA_POOL[(wHash >>> 3) % EXT_DECAL_MEGA_POOL.length];
@@ -5954,7 +6095,7 @@
               }
             }
             // Lightweight batched interior wall decal on inward face with strict corner/junction/doorway margin checks
-            if (segLen >= 58) {
+            if (segLen >= 58 && (!bArch || bArch.hasInteriorPromoDecals)) {
               const iHash = Math.abs(Math.round(w.x * 19 + w.y * 23 + w.w * 5 + w.h * 11));
               if ((iHash % 100) < Math.round(WORLD_POLISH.interiorDecalChance * 100)) {
                 const intSide = extSide === "N" ? "S"
@@ -6528,6 +6669,11 @@
           addBox(worldGroup, pr.x + 1, 0, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
           addBox(worldGroup, pr.x + pr.w - 3.5, 0, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
           addBox(worldGroup, pr.x, sh - 2.5, pr.y, pr.w, 2.5, pr.h, woodMat);
+        } else if (lType === "liquor_store") {
+          addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, darkWoodMat);
+          addBox(worldGroup, pr.x, sh - 2, pr.y, pr.w, 2, pr.h, woodMat);
+          addBox(worldGroup, pr.x - 0.3, sh - 3.2, pr.y - 0.3, pr.w + 0.6, 1.0, pr.h + 0.6, goldMat);
+          addBox(worldGroup, pr.x + 0.6, 12, pr.y + 0.6, pr.w - 1.2, 1.6, pr.h - 1.2, woodMat);
         } else {
           addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, retailMat);
           addBox(worldGroup, pr.x, sh - 2, pr.y, pr.w, 2, pr.h, metalMat);
@@ -6542,6 +6688,73 @@
             h: pr.h,
             isElec: lType === "electronics"
           });
+        }
+      }
+
+      // Overhead gas station fuel canopies (charcoal fascia, glowing LED trim, brand shield, recessed downlights)
+      for (const c of bp.fuelCanopies || []) {
+        const canopyBotY = 76;
+        const fasciaH = 16;
+        const ccx = c.x + c.w / 2;
+        const ccz = c.y + c.h / 2;
+        const fasciaMat = getSimpleMat("canopyFascia", 0x1e2530, { roughness: 0.48, metalness: 0.55 });
+        const soffitMat = getSimpleMat("canopySoffit", 0xe5e7eb, { roughness: 0.82, emissive: 0x94a3b8, emissiveIntensity: 0.14 });
+        const stripMat = getBasicMat(`canopyStrip_${c.accentColor}`, c.accentColor);
+        const bezelMat = getSimpleMat("canopyDlBezel", 0x334155, { roughness: 0.5, metalness: 0.6 });
+        const ledMat = getBasicMat("canopyDlLed", 0xf8fafc);
+
+        // Main roof fascia block + white underside soffit
+        addBox(worldGroup, c.x, canopyBotY, c.y, c.w, fasciaH, c.h, fasciaMat);
+        addBox(worldGroup, c.x + 2, canopyBotY - 0.5, c.y + 2, c.w - 4, 0.7, c.h - 4, soffitMat);
+
+        // Glowing emissive LED accent strips wrapping all 4 outer fascia faces
+        const sy1 = canopyBotY + 3.2;
+        const sy2 = canopyBotY + fasciaH - 4.2;
+        for (const sy of [sy1, sy2]) {
+          addBox(worldGroup, c.x - 0.6, sy, c.y + c.h - 0.2, c.w + 1.2, 2.0, 0.9, stripMat); // S
+          addBox(worldGroup, c.x - 0.6, sy, c.y - 0.7, c.w + 1.2, 2.0, 0.9, stripMat); // N
+          addBox(worldGroup, c.x - 0.7, sy, c.y - 0.6, 0.9, 2.0, c.h + 1.2, stripMat); // W
+          addBox(worldGroup, c.x + c.w - 0.2, sy, c.y - 0.6, 0.9, 2.0, c.h + 1.2, stripMat); // E
+        }
+
+        // Illuminated brand shield on South & North fascias (texture owned by textureCache; never trackDisposable tex)
+        const shieldW = Math.min(180, c.w * 0.48);
+        const shieldH = 14.5;
+        const shieldTex = makeSignTexture(c.brandName || "FUEL", c.accentHex || "#ef4444", "#0f172a", shieldW / shieldH, "neon", "condensed", "marquee", "fascia");
+        const shieldMat = trackDisposable(new THREE.MeshBasicMaterial({ map: shieldTex, side: THREE.FrontSide }));
+        const sSouth = new THREE.Mesh(unitPlaneGeo, shieldMat);
+        sSouth.position.set(ccx, canopyBotY + fasciaH * 0.5, c.y + c.h + 1.15);
+        sSouth.scale.set(shieldW, shieldH, 1);
+        worldGroup.add(sSouth);
+        const sNorth = new THREE.Mesh(unitPlaneGeo, shieldMat);
+        sNorth.position.set(ccx, canopyBotY + fasciaH * 0.5, c.y - 1.15);
+        sNorth.rotation.y = Math.PI;
+        sNorth.scale.set(shieldW, shieldH, 1);
+        worldGroup.add(sNorth);
+
+        // Grid of recessed emissive LED downlights on underside soffit
+        const dlCols = Math.max(2, c.cols || 3);
+        const dlRows = Math.max(2, c.rows || 2);
+        for (let r = 0; r < dlRows; r++) {
+          const zf = (r + 0.5) / dlRows;
+          const lz = c.y + 18 + zf * (c.h - 36);
+          for (let k = 0; k < dlCols; k++) {
+            const xf = (k + 0.5) / dlCols;
+            const lx2 = c.x + 24 + xf * (c.w - 48);
+            addBox(worldGroup, lx2 - 4.5, canopyBotY - 0.85, lz - 4.5, 9.0, 0.5, 9.0, bezelMat);
+            addBox(worldGroup, lx2 - 3.2, canopyBotY - 1.0, lz - 3.2, 6.4, 0.35, 6.4, ledMat);
+          }
+        }
+
+        // 1–2 overhead dynamic point lights illuminating pumps, bollards & forecourt concrete at dusk/night
+        if (c.w >= 620) {
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: c.x + c.w * 0.3, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.2, distance: 360, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_1`, x: c.x + c.w * 0.7, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.2, distance: 360, kind: "canopy" });
+        } else if (c.h >= 280) {
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.3, color: 0xf8fafc, intensity: 2.2, distance: 340, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_1`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.7, color: 0xf8fafc, intensity: 2.2, distance: 340, kind: "canopy" });
+        } else {
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.35, distance: 360, kind: "canopy" });
         }
       }
 
@@ -6852,6 +7065,110 @@
           queueStaticInstance("cyl", benchMetalMat, pr.x, 1.5, pr.y, br * 1.12, 3, br * 1.12);
           queueStaticInstance("cyl", bollardBodyMat, pr.x, 13, pr.y, br, 26, br);
           queueStaticInstance("dome", bollardCapMat, pr.x, 26, pr.y, br, br * 0.78, br);
+        } else if (pr.kind === "fuel_pump") {
+          // Concrete pump island curb + flanking red protective bollards + fuel dispenser housing
+          const pcx = pr.x + pr.w / 2;
+          const pcz = pr.y + pr.h / 2;
+          pushContactShadow(pcx, pcz, pr.w + 10, pr.h + 10, 0.30);
+          const islandConcMat = getSimpleMat("pumpIslandConc", 0x9aa3b0, { roughness: 0.90 });
+          const redBolMat = getSimpleMat("pumpBollardRed", 0xdc2626, { roughness: 0.42, metalness: 0.2 });
+          const whiteBandMat = getSimpleMat("pumpBollardBand", 0xf8fafc, { roughness: 0.55 });
+          const dispBodyMat = getSimpleMat("pumpDispBody", 0x1e293b, { roughness: 0.42, metalness: 0.55 });
+          const dispHeadMat = getSimpleMat(`pumpHead_${pr.accentColor || 0xef4444}`, pr.accentColor || 0xef4444, {
+            roughness: 0.38,
+            metalness: 0.2,
+            emissive: pr.accentColor || 0xef4444,
+            emissiveIntensity: 0.25
+          });
+          const dispLcdMat = getBasicMat("pumpLcd", 0x4ade80);
+          const hoseMat = getSimpleMat("pumpHose", 0x090d16, { roughness: 0.85 });
+
+          // Island pad
+          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 3.6, pr.h, islandConcMat);
+          // Flanking red bollards with reflective white collars (folded inside island collider)
+          for (const bx of [pr.x + 8, pr.x + pr.w - 8]) {
+            queueStaticInstance("cyl", redBolMat, bx, 14.5, pcz, 3.6, 22, 3.6);
+            queueStaticInstance("cyl", whiteBandMat, bx, 21.5, pcz, 3.85, 3.0, 3.85);
+            queueStaticInstance("dome", redBolMat, bx, 25.5, pcz, 3.6, 2.6, 3.6);
+          }
+          // Centered fuel dispenser housing
+          const dw = 28;
+          const dd = 15;
+          addBox(worldGroup, pcx - dw / 2, 3.6, pcz - dd / 2, dw, 42, dd, dispBodyMat);
+          // Side frame pillars + upper brand header valance
+          addBox(worldGroup, pcx - dw / 2 - 1.2, 3.6, pcz - dd / 2, 2.4, 46, dd, metalMat);
+          addBox(worldGroup, pcx + dw / 2 - 1.2, 3.6, pcz - dd / 2, 2.4, 46, dd, metalMat);
+          addBox(worldGroup, pcx - dw / 2 - 1.6, 44.5, pcz - dd / 2 - 0.8, dw + 3.2, 10.5, dd + 1.6, dispHeadMat);
+          // Backlit LCD screens on both faces (N and S)
+          addBox(worldGroup, pcx - 7.5, 30.5, pcz + dd / 2 - 0.2, 15, 7.5, 0.8, dispLcdMat);
+          addBox(worldGroup, pcx - 7.5, 30.5, pcz - dd / 2 - 0.6, 15, 7.5, 0.8, dispLcdMat);
+          // Side nozzle holsters / dark hose loops
+          addBox(worldGroup, pcx - dw / 2 - 2.6, 14, pcz - 2.2, 1.8, 22, 4.4, hoseMat);
+          addBox(worldGroup, pcx + dw / 2 + 0.8, 14, pcz - 2.2, 1.8, 22, 4.4, hoseMat);
+        } else if (pr.kind === "canopy_column") {
+          const colSteelMat = getSimpleMat("canopyColSteel", 0xe2e8f0, { roughness: 0.42, metalness: 0.45 });
+          const colBaseMat = getSimpleMat("canopyColBase", 0x475569, { roughness: 0.72, metalness: 0.35 });
+          const bumperMat = getSimpleMat(`canopyBumper_${pr.accentColor || 0xef4444}`, pr.accentColor || 0xef4444, { roughness: 0.48 });
+          pushContactShadow(pr.x, pr.y, 18, 18, 0.28);
+          addBox(worldGroup, pr.x - 7, 0, pr.y - 7, 14, 7, 14, colBaseMat);
+          queueStaticInstance("cyl", bumperMat, pr.x, 15, pr.y, 5.8, 16, 5.8);
+          queueStaticInstance("cyl", colSteelMat, pr.x, 49.5, pr.y, 5.0, 53, 5.0);
+        } else if (pr.kind === "ice_chest") {
+          const icx = pr.x + pr.w / 2;
+          const icz = pr.y + pr.h / 2;
+          pushContactShadow(icx, icz, pr.w + 6, pr.h + 6, 0.28);
+          const iceBodyMat = getSimpleMat("iceChestBody", 0xe2e8f0, { roughness: 0.38, metalness: 0.15 });
+          const iceLidMat = getSimpleMat("iceChestLid", 0x0284c7, { roughness: 0.42, metalness: 0.2 });
+          const iceStripeMat = getSimpleMat("iceChestStripe", 0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.2 });
+          addBox(worldGroup, pr.x + 2, 0, pr.y + 2, pr.w - 4, 2.5, pr.h - 4, benchMetalMat);
+          addBox(worldGroup, pr.x, 2.5, pr.y, pr.w, 24, pr.h, iceBodyMat);
+          addBox(worldGroup, pr.x - 0.5, 26.5, pr.y - 0.5, pr.w + 1, 4.0, pr.h + 1, iceLidMat);
+          addBox(worldGroup, pr.x + 3, 14, pr.y + pr.h - 0.3, pr.w - 6, 6.0, 0.8, iceStripeMat);
+          addBox(worldGroup, icx - 4, 22.5, pr.y + pr.h - 0.2, 8, 2.5, 1.2, metalMat);
+        } else if (pr.kind === "dining_table") {
+          const tcx = pr.x + pr.w / 2;
+          const tcz = pr.y + pr.h / 2;
+          pushContactShadow(tcx, tcz, pr.w + 6, pr.h + 6, 0.28);
+          const tableTopMat = getSimpleMat("dinerTableTop", 0x7c4d32, { roughness: 0.62 });
+          const chairPadMat = getSimpleMat("dinerChairPad", 0x8c232c, { roughness: 0.72 });
+          // Central pedestal table
+          queueStaticInstance("cyl", benchMetalMat, tcx, 1.2, tcz, 7.2, 2.4, 7.2);
+          queueStaticInstance("cyl", benchMetalMat, tcx, 13.0, tcz, 2.2, 22, 2.2);
+          addBox(worldGroup, tcx - 11, 24, tcz - 11, 22, 2.4, 22, tableTopMat);
+          // Small napkin holder / menu tent accent
+          addBox(worldGroup, tcx - 2.0, 26.4, tcz - 1.5, 4.0, 4.0, 3.0, getSimpleMat("dinerMenu", 0xfef3c7, { roughness: 0.8 }));
+          // 2 neatly tucked café chairs inside 32x32 footprint (W & E sides)
+          for (const side of [-1, 1]) {
+            const chX = tcx + side * 12.2;
+            addBox(worldGroup, chX - 3.6, 0, tcz - 4.2, 7.2, 13, 8.4, benchMetalMat);
+            addBox(worldGroup, chX - 3.8, 13, tcz - 4.4, 7.6, 2.2, 8.8, chairPadMat);
+            addBox(worldGroup, chX + (side > 0 ? 2.4 : -4.0), 15.2, tcz - 4.4, 1.6, 13, 8.8, chairPadMat);
+          }
+        } else if (pr.kind === "dining_booth") {
+          const bcx = pr.x + pr.w / 2;
+          const bcz = pr.y + pr.h / 2;
+          pushContactShadow(bcx, bcz, pr.w + 6, pr.h + 6, 0.30);
+          const boothVinylMat = getSimpleMat("boothVinyl", 0x7f1d1d, { roughness: 0.58 });
+          const boothTopMat = getSimpleMat("boothTop", 0x6e4730, { roughness: 0.6 });
+          const horiz = pr.w >= pr.h;
+          const g = new THREE.Group();
+          g.position.set(bcx, 0, bcz);
+          const yaw = pr.wallSide === "N" ? 0
+            : pr.wallSide === "S" ? Math.PI
+            : pr.wallSide === "W" ? Math.PI / 2
+            : pr.wallSide === "E" ? -Math.PI / 2
+            : (horiz ? 0 : Math.PI / 2);
+          g.rotation.y = yaw;
+          const span = horiz ? pr.w : pr.h;
+          const depth = horiz ? pr.h : pr.w;
+          // Bench backrest against wall (-Z), padded seat cushion, and table in front (+Z)
+          addBox(g, -span / 2 + 1, 0, -depth / 2, span - 2, 12, depth * 0.48, darkWoodMat);
+          addBox(g, -span / 2 + 0.5, 12, -depth / 2, span - 1, 3.8, depth * 0.48, boothVinylMat);
+          addBox(g, -span / 2 + 0.5, 15.5, -depth / 2, span - 1, 17, 4.4, boothVinylMat);
+          // Booth table
+          addBox(g, -span / 2 + 4, 0, depth * 0.16, span - 8, 22, 3.2, benchMetalMat);
+          addBox(g, -span / 2 + 2, 22, 0.5, span - 4, 2.8, depth * 0.48, boothTopMat);
+          bakeGroupToStaticBatches(g);
         } else if (pr.kind === "wheel_stop") {
           const wcx = pr.x + pr.w / 2;
           const wcz = pr.y + pr.h / 2;
@@ -8573,6 +8890,61 @@
               group.add(arm);
             });
           }
+        } else if (def.category === "alcohol") {
+          const amberGlassMat = getSimpleMat("alcAmber", 0xb45309, { roughness: 0.16, metalness: 0.25, emissive: 0x78350f, emissiveIntensity: 0.18 });
+          const greenGlassMat = getSimpleMat("alcGreen", 0x166534, { roughness: 0.18, metalness: 0.2 });
+          const creamLabelMat = getSimpleMat("alcLabel", 0xfef3c7, { roughness: 0.85 });
+          const redFoilMat = getSimpleMat("alcRedFoil", 0xbe123c, { roughness: 0.32, metalness: 0.55 });
+          const kraftMat = getSimpleMat("alcKraft", 0x92400e, { roughness: 0.88 });
+          const iceMat = getSimpleMat("alcIce", 0xe0f2fe, { roughness: 0.22, metalness: 0.1 });
+          if (def.id === "craft_sixpack") {
+            addBox(group, -6.5, baseY, -4.4, 13.0, 6.2, 8.8, kraftMat);
+            addBox(group, -0.5, baseY + 6.2, -4.2, 1.0, 4.4, 8.4, kraftMat);
+            for (const bx of [-3.9, 0, 3.9]) {
+              for (const bz of [-2.0, 2.0]) {
+                addCyl(group, bx, baseY + 7.6, bz, 1.35, 3.8, 1.35, amberGlassMat);
+                addCyl(group, bx, baseY + 9.8, bz, 0.85, 0.65, 0.85, goldTrimMat);
+              }
+            }
+          } else if (def.id === "house_wine") {
+            addCyl(group, 0, baseY + 5.2, 0, 3.0, 10.4, 3.0, greenGlassMat);
+            addCyl(group, 0, baseY + 11.4, 0, 1.85, 2.4, 1.85, greenGlassMat);
+            addCyl(group, 0, baseY + 14.0, 0, 1.05, 3.2, 1.05, greenGlassMat);
+            addCyl(group, 0, baseY + 15.6, 0, 1.12, 2.1, 1.12, redFoilMat);
+            addCyl(group, 0, baseY + 5.4, 0, 3.12, 4.2, 3.12, creamLabelMat);
+          } else if (def.id === "top_shelf_whiskey") {
+            addBox(group, -4.2, baseY, -3.2, 8.4, 9.6, 6.4, amberGlassMat);
+            addBox(group, -3.8, baseY + 9.6, -2.8, 7.6, 1.2, 5.6, amberGlassMat);
+            addCyl(group, 0, baseY + 12.2, 0, 1.4, 2.8, 1.4, amberGlassMat);
+            addCyl(group, 0, baseY + 14.2, 0, 1.9, 1.6, 1.9, chassisDarkMat);
+            addBox(group, -3.2, baseY + 2.6, 3.1, 6.4, 4.8, 0.4, creamLabelMat);
+            addBox(group, -2.2, baseY + 4.4, 3.35, 4.4, 1.0, 0.25, goldTrimMat);
+          } else if (def.id === "vintage_champagne") {
+            // Silver ice bucket + tilted gold-foil champagne bottle
+            addCyl(group, 0, baseY + 4.2, 0, 4.6, 8.4, 4.6, silverBarMat);
+            addCyl(group, 0, baseY + 8.3, 0, 4.8, 0.65, 4.8, silverBarMat);
+            addCyl(group, 0, baseY + 7.9, 0, 4.1, 0.5, 4.1, iceMat);
+            const bottle = new THREE.Group();
+            bottle.position.set(0.4, baseY + 7.2, 0);
+            bottle.rotation.z = -0.28;
+            addCyl(bottle, 0, 2.0, 0, 2.35, 6.4, 2.35, greenGlassMat);
+            addCyl(bottle, 0, 6.2, 0, 1.05, 3.4, 1.05, goldTrimMat);
+            addCyl(bottle, 0, 3.2, 0, 2.45, 2.2, 2.45, creamLabelMat);
+            group.add(bottle);
+          } else {
+            // rare_scotch: mahogany presentation box + velvet backing + faceted scotch bottle
+            const mahogMat = getSimpleMat("alcMahog", 0x451a03, { roughness: 0.48 });
+            const velvMat = getSimpleMat("alcVelvet", 0x7f1d1d, { roughness: 0.92 });
+            addBox(group, -5.8, baseY, -4.6, 11.6, 1.8, 9.2, mahogMat);
+            addBox(group, -5.8, baseY + 1.8, -4.6, 11.6, 14.0, 1.6, mahogMat);
+            addBox(group, -4.8, baseY + 2.2, -3.0, 9.6, 12.6, 0.6, velvMat);
+            addBox(group, -5.9, baseY + 1.6, -4.7, 11.8, 0.5, 9.4, goldTrimMat);
+            addBox(group, -3.2, baseY + 1.8, -1.6, 6.4, 8.8, 4.8, amberGlassMat);
+            addCyl(group, 0, baseY + 11.8, 0.8, 1.35, 2.6, 1.35, amberGlassMat);
+            addCyl(group, 0, baseY + 13.6, 0.8, 1.65, 1.4, 1.65, goldTrimMat);
+            addBox(group, -2.5, baseY + 3.8, 3.1, 5.0, 4.2, 0.35, creamLabelMat);
+            addCyl(group, 0, baseY + 6.0, 3.35, 0.9, 0.3, 0.9, goldTrimMat, Math.PI / 2, 0, 0);
+          }
         } else {
           if (def.id === "cash_box") {
             const boxMat = getSimpleMat("lootCashBox", 0x134e4a, { roughness: 0.42, metalness: 0.55, emissive: color, emissiveIntensity: 0.18 });
@@ -9458,7 +9830,9 @@
         viewmodel.position.z += (targetZ + viewmodelRecoil * 1.8 - viewmodel.position.z) * 0.25;
         viewmodel.rotation.x = viewmodelRecoil * 0.24 - (p.aiming ? 0 : 0.35);
         vmMuzzleFlash.visible = p.aiming && viewmodelRecoil > 0.65;
-        camera.updateMatrixWorld(true);
+        if (state.tracers && state.tracers.length) {
+          camera.updateMatrixWorld(true);
+        }
       } else {
         viewmodel.visible = false;
       }
@@ -9511,7 +9885,7 @@
       // Floor glass shards
       if (state.glassShards && state.glassShards.length) {
         const shardMat = getBasicMat("shard", 0xbae6fd, { transparent: true, opacity: 0.72, side: THREE.DoubleSide });
-        for (let i = 0; i < Math.min(state.glassShards.length, 160); i++) {
+        for (let i = 0; i < Math.min(state.glassShards.length, 64); i++) {
           const sh = state.glassShards[i];
           const sm = new THREE.Mesh(unitBoxGeo, shardMat);
           sm.position.set(sh.x, getGroundHeightAt(bp, sh.x, sh.y) + 0.8, sh.y);
@@ -9728,7 +10102,12 @@
         if (d > 560) continue;
         const fade = Math.max(0, Math.min(1, 1 - (d - 180) / 380));
         if (fade <= 0.02) continue;
-        const streetScale = al.kind === "street" ? (0.15 + 0.85 * currentNightEmissive) : 1.0;
+        const streetScale = al.kind === "street"
+          ? (0.15 + 0.85 * currentNightEmissive)
+          : al.kind === "canopy"
+          ? (0.35 + 0.65 * currentNightEmissive)
+          : 1.0;
+        const prioBase = al.kind === "canopy" ? 460 : 400;
         candidates.push({
           key: al.key || `al_${i}`,
           x: al.x,
@@ -9738,7 +10117,7 @@
           intensity: al.intensity * fade * streetScale,
           distance: al.distance,
           flicker: !!al.flicker,
-          prio: 400 - d * 0.5
+          prio: prioBase - d * 0.5
         });
       }
 
@@ -10360,6 +10739,9 @@
           if (l.type === "park") color = "#1f4733";
           else if (l.type === "bank") color = "#544323";
           else if (l.type === "pawn_shop") color = "#4f3a24";
+          else if (l.type === "restaurant") color = "#523228";
+          else if (l.type === "gas_station") color = "#2c3b4d";
+          else if (l.type === "liquor_store") color = "#3f284a";
           else if (l.type === "fence_alley") color = "#144234";
           else if (l.type === "extract_lot") color = "#3b3520";
           const sRects = Array.isArray(l.sidewalkRects) && l.sidewalkRects.length
@@ -10383,7 +10765,10 @@
         // Interior floors, extra rooms & vaults
         for (const z of bp.zones || []) {
           if (z.kind === "floor") {
-            mctx.fillStyle = z.theme === "bank" ? "#3b3629" : z.theme === "jewelry" ? "#3d2c48" : z.theme === "tech" ? "#213347" : z.theme === "pawn" ? "#383024" : "#2f3746";
+            mctx.fillStyle = z.theme === "bank" ? "#3b3629" : z.theme === "jewelry" ? "#3d2c48" : z.theme === "tech" ? "#213347" : z.theme === "pawn" ? "#383024" : z.theme === "diner" ? "#473129" : z.theme === "gas_station" ? "#334155" : z.theme === "liquor" ? "#33243b" : "#2f3746";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "gas_forecourt") {
+            mctx.fillStyle = "#3d4554";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
           } else if (z.kind === "extra_room") {
             mctx.fillStyle = "#262d38";
@@ -10392,6 +10777,12 @@
             mctx.fillStyle = "#423a22";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
           }
+        }
+        // Gas station overhead fuel canopy outlines
+        for (const c of bp.fuelCanopies || []) {
+          mctx.strokeStyle = c.accentHex || "#ef4444";
+          mctx.lineWidth = 1.4;
+          mctx.strokeRect(c.x * scale, c.y * scale, c.w * scale, c.h * scale);
         }
 
         // Walls, windows, counters, pillars, hedges, fences
@@ -10438,9 +10829,12 @@
       return { bp, canvas: mc, scale, offsetX, offsetY };
     }
 
-    function isPointHiddenOnMinimap(state, x, y) {
+    function isPointHiddenOnMinimap(state, x, y, roomId) {
       const bp = state.blueprint;
       if (bp && (bp.isDebug || bp.isHideout)) return false;
+      if (roomId !== undefined) {
+        return roomId !== null && (!state.revealedRooms || !state.revealedRooms.has(roomId));
+      }
       const rooms = bp.rooms || [];
       for (let i = 0; i < rooms.length; i++) {
         const r = rooms[i];
@@ -10532,14 +10926,14 @@
 
         for (const it of state.loot || []) {
           if (it.taken) continue;
-          if (isPointHiddenOnMinimap(state, it.x, it.y)) continue;
+          if (isPointHiddenOnMinimap(state, it.x, it.y, it.roomId)) continue;
           hctx.fillStyle = it.def.color;
           hctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
         }
 
         for (const civ of state.civilians || []) {
           if (civ.dead) continue;
-          if (isPointHiddenOnMinimap(state, civ.x, civ.y)) continue;
+          if (isPointHiddenOnMinimap(state, civ.x, civ.y, civ.roomId)) continue;
           hctx.fillStyle = civ.knockoutTimer > 0 ? "#38bdf8" : civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
           hctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
         }
@@ -11046,7 +11440,7 @@
     }
 
     // --- Dev/Debug-Only Isolated In-Session Asset Viewer ---
-    const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "guard", "civilian", "player"];
+    const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "player"];
     let av = null;
 
     function roleToRigKind(role) {
