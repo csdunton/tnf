@@ -541,6 +541,16 @@
       pathGoalY: 0,
       stuckTimer: 0,
       stuckCount: 0,
+      detourTimer: 0,
+      detourDirX: 0,
+      detourDirY: 0,
+      detourSide: 0,
+      detourActivations: 0,
+      progressTimer: 0,
+      progressAnchorX: spawnX,
+      progressAnchorY: spawnY,
+      progressStartDist: 0,
+      progressTargetKey: "",
       prevX: spawnX,
       prevY: spawnY,
       sirenPhase: Math.random() * Math.PI * 2,
@@ -929,7 +939,9 @@
         inGlassCase: !!s.inGlassCase,
         glassCaseId: s.glassCaseId || null,
         caseBroken: false,
-        facing: s.facing != null ? s.facing : null
+        facing: s.facing != null ? s.facing : null,
+        surfaceY: s.surfaceY != null ? s.surfaceY : null,
+        alarmed: s.alarmed != null ? Boolean(s.alarmed) : null
       };
     });
 
@@ -3047,9 +3059,11 @@
       const isVaultLoot = Boolean(vaultRoom) || bestLoot.roomKind === "vault";
       const lootHasSecurity = lotHasSecuritySystem(bp, bestLoot.lotId) || Boolean(bestLoot.def && bestLoot.def.id === "atm_cash");
       const wouldAlarm =
-        lootHasSecurity &&
-        !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
-        (bestLoot.inGlassCase ? isVaultLoot : (isVaultLoot || bestLoot.def.value >= 680));
+        bestLoot.alarmed === false
+          ? false
+          : (lootHasSecurity &&
+            !isBuildingSecurityDisabled(state, bestLoot.lotId, bestLoot.x, bestLoot.y) &&
+            (bestLoot.inGlassCase ? isVaultLoot : (isVaultLoot || bestLoot.def.value >= 680)));
       const rarityLevel = bestLoot.def.rarity || 1;
       const rarityMeta = (window.TF.config.RARITY_INFO && window.TF.config.RARITY_INFO[rarityLevel]) || { name: "Common", color: "#94a3b8" };
       const canSilentPick = wouldAlarm && hasToolBeltItem(p, "silent_lockpick");
@@ -3811,6 +3825,11 @@
           cop.pathTimer = 0;
           cop.stuckTimer = 0;
           cop.stuckCount = 0;
+          cop.detourTimer = 0;
+          cop.progressTimer = 0;
+          cop.progressAnchorX = cop.x;
+          cop.progressAnchorY = cop.y;
+          cop.progressTargetKey = "";
           if (cop.role === "free_roam" && cop.roamWaypoints && cop.roamWaypoints.length >= 2) {
             let bestI = 0;
             let bestD = Infinity;
@@ -3953,58 +3972,170 @@
       }
 
       let moveAng = cop.angle;
-      if (speed > 0) {
-        const dx = moveX - cop.x;
-        const dy = moveY - cop.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 2) {
-          moveAng = Math.atan2(dy, dx);
+      let moved = 0;
+      if (cop.state === "patrol" && speed > 0) {
+        if (cop.detourTimer > 0) {
+          cop.detourTimer = Math.max(0, cop.detourTimer - dt);
+          moveAng = Math.atan2(cop.detourDirY, cop.detourDirX);
           const scanAmp = cop.curScanAmp != null ? cop.curScanAmp : scanBaseAmp;
-          const scanOffset = cop.state === "patrol" ? Math.sin(cop.scanPhase) * scanAmp : 0;
-          const desiredAng = moveAng + scanOffset;
+          const desiredAng = moveAng + Math.sin(cop.scanPhase) * scanAmp;
           cop.angle += angleDiff(cop.angle, desiredAng) * clamp(dt * 8, 0, 1);
-          moveEntityWithCollisions(cop, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
-        }
-      }
+          moveEntityWithCollisions(cop, cop.detourDirX * speed, cop.detourDirY * speed, dt, bp, state.lockedDoors);
+          if (cop.detourTimer < 0.30 && hasClearWalkLine(state, cop.x, cop.y, targetX, targetY, cop.radius)) {
+            cop.detourTimer = 0;
+          }
+          if (cop.detourTimer === 0) {
+            cop.path = null;
+            cop.pathTimer = 0;
+            cop.progressTimer = 0;
+            cop.progressAnchorX = cop.x;
+            cop.progressAnchorY = cop.y;
+            cop.progressStartDist = dist(cop.x, cop.y, targetX, targetY);
+          }
+        } else {
+          const dx = moveX - cop.x;
+          const dy = moveY - cop.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 2) {
+            moveAng = Math.atan2(dy, dx);
+            const scanAmp = cop.curScanAmp != null ? cop.curScanAmp : scanBaseAmp;
+            const scanOffset = Math.sin(cop.scanPhase) * scanAmp;
+            const desiredAng = moveAng + scanOffset;
+            cop.angle += angleDiff(cop.angle, desiredAng) * clamp(dt * 8, 0, 1);
+            moveEntityWithCollisions(cop, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
+          }
 
-      // Corner-clearance slide nudge + stuck recovery fallback so cops never stall on corners
-      let moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
-      if (speed > 0 && moved < speed * dt * 0.45) {
-        const lx = -Math.sin(moveAng);
-        const ly = Math.cos(moveAng);
-        const leftClear = hasClearWalkLine(state, cop.x, cop.y, cop.x + lx * 26, cop.y + ly * 26, cop.radius);
-        const rightClear = hasClearWalkLine(state, cop.x, cop.y, cop.x - lx * 26, cop.y - ly * 26, cop.radius);
-        const sign = leftClear && !rightClear ? 1 : !leftClear && rightClear ? -1 : ((cop.variantIdx & 1) ? 1 : -1);
-        moveEntityWithCollisions(cop, lx * sign * speed * 0.65, ly * sign * speed * 0.65, dt, bp, state.lockedDoors);
-        moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
-      }
+          const targetKey = `${Math.round(targetX)}_${Math.round(targetY)}`;
+          if (cop.progressTargetKey !== targetKey) {
+            cop.progressTargetKey = targetKey;
+            cop.progressTimer = 0;
+            cop.progressAnchorX = cop.x;
+            cop.progressAnchorY = cop.y;
+            cop.progressStartDist = dist(cop.x, cop.y, targetX, targetY);
+          }
+          cop.progressTimer = (cop.progressTimer || 0) + dt;
+          if (cop.progressTimer >= 0.5) {
+            const netDisp = dist(cop.x, cop.y, cop.progressAnchorX, cop.progressAnchorY);
+            const curTargetDist = dist(cop.x, cop.y, targetX, targetY);
+            const forwardProgress = cop.progressStartDist - curTargetDist;
+            if (netDisp < speed * 0.5 * 0.28 || forwardProgress < speed * 0.5 * 0.18) {
+              cop.stuckCount = (cop.stuckCount || 0) + 1;
+              cop.detourActivations = (cop.detourActivations || 0) + 1;
+              const fdx = targetX - cop.x;
+              const fdy = targetY - cop.y;
+              const fd = Math.hypot(fdx, fdy);
+              const fx = fd > 1 ? fdx / fd : Math.cos(moveAng);
+              const fy = fd > 1 ? fdy / fd : Math.sin(moveAng);
+              const lx = -fy;
+              const ly = fx;
 
-      if (speed > 0 && moved < speed * dt * 0.18) {
-        cop.stuckTimer += dt;
-        if (cop.stuckTimer > 0.5) {
-          cop.stuckTimer = 0;
-          cop.path = null;
-          cop.pathTimer = 0;
-          cop.stuckCount = (cop.stuckCount || 0) + 1;
-          const lx = -Math.sin(moveAng);
-          const ly = Math.cos(moveAng);
-          const sideSign = cop.stuckCount % 2 === 1 ? 1 : -1;
-          moveEntityWithCollisions(
-            cop,
-            lx * sideSign * speed * 1.4,
-            ly * sideSign * speed * 1.4,
-            0.2,
-            bp,
-            state.lockedDoors
-          );
-          if (cop.stuckCount >= 2 && cop.state === "patrol") {
-            advancePatrolRoute(cop);
-            cop.stuckCount = 0;
+              const scoreSide = (s) => {
+                const perpOk = hasClearWalkLine(state, cop.x, cop.y, cop.x + lx * s * 34, cop.y + ly * s * 34, cop.radius);
+                const diagLen = Math.hypot(lx * s * 0.85 + fx * 0.52, ly * s * 0.85 + fy * 0.52) || 1;
+                const ddx = (lx * s * 0.85 + fx * 0.52) / diagLen;
+                const ddy = (ly * s * 0.85 + fy * 0.52) / diagLen;
+                const diagOk = hasClearWalkLine(state, cop.x, cop.y, cop.x + ddx * 38, cop.y + ddy * 38, cop.radius);
+                return { perpOk, diagOk, score: (perpOk ? 1 : 0) + (diagOk ? 2 : 0) };
+              };
+              const leftEval = scoreSide(1);
+              const rightEval = scoreSide(-1);
+              let sideSign;
+              if (leftEval.score > rightEval.score) {
+                sideSign = 1;
+              } else if (rightEval.score > leftEval.score) {
+                sideSign = -1;
+              } else {
+                sideSign = cop.detourSide ? -cop.detourSide : ((cop.variantIdx & 1) ? 1 : -1);
+              }
+              cop.detourSide = sideSign;
+              const chosenEval = sideSign === 1 ? leftEval : rightEval;
+              let rx;
+              let ry;
+              if (chosenEval.diagOk) {
+                rx = lx * sideSign * 0.88 + fx * 0.47;
+                ry = ly * sideSign * 0.88 + fy * 0.47;
+              } else {
+                rx = lx * sideSign * 0.92 - fx * 0.39;
+                ry = ly * sideSign * 0.92 - fy * 0.39;
+              }
+              const rLen = Math.hypot(rx, ry) || 1;
+              cop.detourDirX = rx / rLen;
+              cop.detourDirY = ry / rLen;
+              cop.detourTimer = 0.45;
+              cop.path = null;
+              cop.pathTimer = 0;
+
+              if (cop.stuckCount >= 3) {
+                advancePatrolRoute(cop);
+                cop.stuckCount = 0;
+                cop.detourTimer = 0;
+                cop.path = null;
+                cop.pathTimer = 0;
+              }
+            } else {
+              cop.stuckCount = 0;
+            }
+            cop.progressTimer = 0;
+            cop.progressAnchorX = cop.x;
+            cop.progressAnchorY = cop.y;
+            cop.progressStartDist = dist(cop.x, cop.y, targetX, targetY);
           }
         }
-      } else if (moved >= speed * dt * 0.35) {
-        cop.stuckTimer = 0;
-        cop.stuckCount = 0;
+        moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+      } else {
+        cop.detourTimer = 0;
+        cop.progressTimer = 0;
+        if (speed > 0) {
+          const dx = moveX - cop.x;
+          const dy = moveY - cop.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 2) {
+            moveAng = Math.atan2(dy, dx);
+            const desiredAng = moveAng;
+            cop.angle += angleDiff(cop.angle, desiredAng) * clamp(dt * 8, 0, 1);
+            moveEntityWithCollisions(cop, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
+          }
+        }
+
+        // Corner-clearance slide nudge + stuck recovery fallback so cops never stall on corners
+        moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+        if (speed > 0 && moved < speed * dt * 0.45) {
+          const lx = -Math.sin(moveAng);
+          const ly = Math.cos(moveAng);
+          const leftClear = hasClearWalkLine(state, cop.x, cop.y, cop.x + lx * 26, cop.y + ly * 26, cop.radius);
+          const rightClear = hasClearWalkLine(state, cop.x, cop.y, cop.x - lx * 26, cop.y - ly * 26, cop.radius);
+          const sign = leftClear && !rightClear ? 1 : !leftClear && rightClear ? -1 : ((cop.variantIdx & 1) ? 1 : -1);
+          moveEntityWithCollisions(cop, lx * sign * speed * 0.65, ly * sign * speed * 0.65, dt, bp, state.lockedDoors);
+          moved = dist(cop.x, cop.y, cop.prevX, cop.prevY);
+        }
+
+        if (speed > 0 && moved < speed * dt * 0.18) {
+          cop.stuckTimer += dt;
+          if (cop.stuckTimer > 0.5) {
+            cop.stuckTimer = 0;
+            cop.path = null;
+            cop.pathTimer = 0;
+            cop.stuckCount = (cop.stuckCount || 0) + 1;
+            const lx = -Math.sin(moveAng);
+            const ly = Math.cos(moveAng);
+            const sideSign = cop.stuckCount % 2 === 1 ? 1 : -1;
+            moveEntityWithCollisions(
+              cop,
+              lx * sideSign * speed * 1.4,
+              ly * sideSign * speed * 1.4,
+              0.2,
+              bp,
+              state.lockedDoors
+            );
+            if (cop.stuckCount >= 2 && cop.state === "patrol") {
+              advancePatrolRoute(cop);
+              cop.stuckCount = 0;
+            }
+          }
+        } else if (moved >= speed * dt * 0.35) {
+          cop.stuckTimer = 0;
+          cop.stuckCount = 0;
+        }
       }
       cop.prevX = cop.x;
       cop.prevY = cop.y;

@@ -267,7 +267,7 @@
     );
 
     const cols = isDebug ? 6 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
-    const rows = isDebug ? 48 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
+    const rows = isDebug ? 49 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
     const targetTiles = isDebug ? cols * rows : preset.tileCount;
     const roadScale = TUNING.roadScale || 1;
     const sidewalkScale = TUNING.sidewalkScale || 1;
@@ -1042,10 +1042,11 @@
           bank: "BANK",
           restaurant: "RESTAURANT",
           gas_station: "GAS STATION",
-          liquor_store: "LIQUOR STORE"
+          liquor_store: "LIQUOR STORE",
+          residential_home: "RESIDENTIAL HOME"
         }[t] || t.toUpperCase());
 
-      // Section 1: 1x1 locations (12 rows x 3 variants across gx = 0..2, gy = 0..11)
+      // Section 1: 1x1 locations (13 rows x 3 variants across gx = 0..2, gy = 0..12)
       const debug1x1Types = [
         "extract_lot",
         "fence_alley",
@@ -1058,7 +1059,8 @@
         "bank",
         "restaurant",
         "gas_station",
-        "liquor_store"
+        "liquor_store",
+        "residential_home"
       ];
       debug1x1Types.forEach((type, gy) => {
         for (let variantIdx = 0; variantIdx < 3; variantIdx++) {
@@ -1430,19 +1432,29 @@
           placeMultiTile(thirdOrient === "h" ? "v" : "h", "alley");
         }
 
-        // Optional Pair 4: extra alley pair using decoupled alleyRng
-        if (alleyRng.next() < alleyPairChance) {
+        // Optional Pair 4: extra alley pair on large maps only (keeps medium maps roomy enough for residential neighborhoods)
+        if (preset.multiTileMode === "large" && alleyRng.next() < alleyPairChance) {
           const fourthOrient = alleyRng.next() < 0.5 ? "h" : "v";
           if (!placeMultiTile(fourthOrient, "alley")) {
             placeMultiTile(fourthOrient === "h" ? "v" : "h", "alley");
           }
         }
 
-        // Large preset: +2 extra 2x1 / 1x2 buildings
+        // Large preset: +2 extra 2x1 / 1x2 buildings (stop early if fewer than 7 single tiles would remain)
         if (preset.multiTileMode === "large") {
           const extraMultiRng = createRng(`${seed}_extra_multi_${citySize}`);
           const gapModes = ["walkway", "merged", "alley"];
+          const countFreeCells = () => {
+            let free = 0;
+            for (let gy = 0; gy < rows; gy++) {
+              for (let gx = 0; gx < cols; gx++) {
+                if (isActive(gx, gy) && !occupied[gy][gx]) free++;
+              }
+            }
+            return free;
+          };
           for (let ex = 0; ex < 2; ex++) {
+            if (countFreeCells() - 2 < 7) break;
             const prefOrient = ex % 2 === 0 ? "h" : "v";
             const gapMode = gapModes[Math.floor(extraMultiRng.next() * gapModes.length)];
             if (!placeMultiTile(prefOrient, gapMode)) {
@@ -1580,25 +1592,76 @@
         }
       }
 
-      // Strict no-orthogonally-adjacent same-type solver (seeded backtracking)
+      // Strict no-orthogonally-adjacent same-type solver (seeded backtracking) with soft residential neighborhood clustering
       const lClusterDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "liquor_store"];
       const multiDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "gas_station", "liquor_store"];
       const multiAlleyDomain = ["electronics", "jewelry", "pawn_shop", "corner_store", "atm_plaza", "restaurant", "liquor_store"];
-      const singleDomain = ["corner_store", "electronics", "jewelry", "pawn_shop", "atm_plaza", "park", "restaurant", "gas_station", "liquor_store"];
-      const qVal = citySize === "small" ? 1 : citySize === "large" ? 3 : 2;
-      const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal, restaurant: qVal, gas_station: qVal, liquor_store: qVal };
-      const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0, restaurant: 0, gas_station: 0, liquor_store: 0 };
-
-      const unassigned = [];
-      for (let i = 0; i < footprints.length; i++) {
-        if (footprints[i].fixedType === null) unassigned.push(i);
+      const singleDomain = ["corner_store", "electronics", "jewelry", "pawn_shop", "atm_plaza", "park", "restaurant", "gas_station", "liquor_store", "residential_home"];
+      const singleUnassignedList = footprints.filter((f) => f.fixedType === null && (f.tileCount || f.cells.length || 1) === 1);
+      const singleUnassignedCount = singleUnassignedList.length;
+      let hasAdjSingles = false;
+      for (let si = 0; si < singleUnassignedList.length && !hasAdjSingles; si++) {
+        for (let sj = si + 1; sj < singleUnassignedList.length; sj++) {
+          for (const a of singleUnassignedList[si].cells) {
+            for (const b of singleUnassignedList[sj].cells) {
+              if (Math.abs(a.gx - b.gx) + Math.abs(a.gy - b.gy) === 1) {
+                hasAdjSingles = true;
+                break;
+              }
+            }
+            if (hasAdjSingles) break;
+          }
+          if (hasAdjSingles) break;
+        }
       }
-      unassigned.sort((a, b) => {
+      const resQuota = citySize === "small"
+        ? (hasAdjSingles ? Math.min(2, singleUnassignedCount) : Math.min(1, singleUnassignedCount))
+        : citySize === "large"
+        ? Math.min(5, Math.max(3, Math.floor(singleUnassignedCount * 0.52)))
+        : Math.min(3, Math.max(2, Math.floor(singleUnassignedCount * 0.55)));
+      const qVal = citySize === "small" ? 1 : citySize === "large" ? 3 : 2;
+      const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal, restaurant: qVal, gas_station: qVal, liquor_store: qVal, residential_home: resQuota };
+      const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0, restaurant: 0, gas_station: 0, liquor_store: 0, residential_home: 0 };
+
+      const multiUnassigned = [];
+      const singleUnassigned = [];
+      for (let i = 0; i < footprints.length; i++) {
+        if (footprints[i].fixedType !== null) continue;
+        const tc = footprints[i].tileCount || footprints[i].cells.length || 1;
+        if (tc > 1) multiUnassigned.push(i);
+        else singleUnassigned.push(i);
+      }
+      multiUnassigned.sort((a, b) => {
         const ma = (footprints[a].tileCount || footprints[a].cells.length || 1);
         const mb = (footprints[b].tileCount || footprints[b].cells.length || 1);
         if (mb !== ma) return mb - ma;
         return fpAdj[b].length - fpAdj[a].length;
       });
+      // Seeded BFS order across 1x1 unassigned tiles so consecutive single tiles are orthogonally adjacent for natural neighborhoods
+      const singleSet = new Set(singleUnassigned);
+      const countSingleNbrs = (fi) => fpAdj[fi].reduce((acc, ni) => acc + (singleSet.has(ni) ? 1 : 0), 0);
+      const orderedSingles = [];
+      const visitedSingle = new Set();
+      while (orderedSingles.length < singleUnassigned.length) {
+        const remaining = singleUnassigned.filter((fi) => !visitedSingle.has(fi));
+        if (!remaining.length) break;
+        remaining.sort((a, b) => countSingleNbrs(b) - countSingleNbrs(a));
+        const maxNbr = countSingleNbrs(remaining[0]);
+        const seedPool = remaining.filter((fi) => countSingleNbrs(fi) === maxNbr);
+        const startFi = rng.pick(seedPool);
+        const q = [startFi];
+        visitedSingle.add(startFi);
+        while (q.length) {
+          const cur = q.shift();
+          orderedSingles.push(cur);
+          const nbrs = rng.shuffle(fpAdj[cur].filter((ni) => singleSet.has(ni) && !visitedSingle.has(ni)));
+          for (const ni of nbrs) {
+            visitedSingle.add(ni);
+            q.push(ni);
+          }
+        }
+      }
+      const unassigned = [...multiUnassigned, ...orderedSingles];
 
       function solve(idx) {
         if (idx >= unassigned.length) return true;
@@ -1608,15 +1671,36 @@
         const domain = tc >= 3 ? lClusterDomain : tc === 2 ? (fp.gapMode === "alley" ? multiAlleyDomain : multiDomain) : singleDomain;
 
         const blocked = new Set();
+        let resAdj = 0;
+        let hasSingleNeighbor = false;
         for (const ni of fpAdj[fi]) {
-          if (footprints[ni].type) blocked.add(footprints[ni].type);
+          const nf = footprints[ni];
+          if (nf.type) {
+            blocked.add(nf.type);
+            if (nf.type === "residential_home") resAdj++;
+          }
+          if ((nf.tileCount || nf.cells.length || 1) === 1 && nf.fixedType === null) {
+            hasSingleNeighbor = true;
+          }
         }
 
         const valid = domain.filter((t) => resolveArchetype(t, 1).allowSameTypeAdjacency || !blocked.has(t));
         if (!valid.length) return false;
 
         const shuffled = rng.shuffle(valid);
+        const needRes = tc === 1 && used.residential_home < quotas.residential_home;
+        const resFull = used.residential_home >= quotas.residential_home;
         shuffled.sort((a, b) => {
+          if (needRes) {
+            const aRes = a === "residential_home";
+            const bRes = b === "residential_home";
+            if (aRes !== bRes) return aRes ? -1 : 1;
+          }
+          if (resFull) {
+            const aRes = a === "residential_home";
+            const bRes = b === "residential_home";
+            if (aRes !== bRes) return aRes ? 1 : -1;
+          }
           const ua = used[a] < quotas[a] ? 0 : 1;
           const ub = used[b] < quotas[b] ? 0 : 1;
           if (ua !== ub) return ua - ub;
@@ -1659,6 +1743,8 @@
       const sock = { id: `l_${lootId++}`, lotId, x, y, itemId };
       if (opts && opts.onDesk) sock.onDesk = true;
       if (opts && opts.facing != null) sock.facing = opts.facing;
+      if (opts && opts.surfaceY != null) sock.surfaceY = opts.surfaceY;
+      if (opts && opts.alarmed != null) sock.alarmed = Boolean(opts.alarmed);
       lootSockets.push(sock);
     };
 
@@ -1667,7 +1753,10 @@
       const style = (opts && opts.style) || (mode === "spin" ? "dome" : "standard");
       const halfAngle = (opts && opts.halfAngle) || (style === "wide" ? 0.54 : style === "long" ? 0.23 : style === "dome" ? 0.4 : style === "fixed" ? 0.38 : 0.34);
       const speed = opts && opts.speed != null ? opts.speed : rng.range(0.75, 1.1);
-      cameras.push({ id: `c_${camId++}`, lotId, x, y, baseAngle, sweep, range, speed, mode, style, halfAngle });
+      const camObj = { id: `c_${camId++}`, lotId, x, y, baseAngle, sweep, range, speed, mode, style, halfAngle };
+      if (opts && opts.isExterior) camObj.isExterior = true;
+      if (opts && opts.mountY != null) camObj.mountY = opts.mountY;
+      cameras.push(camObj);
     };
 
     const addCiv = (lotId, x, y, role = "clerk", facing = Math.PI / 2) => {
@@ -1739,8 +1828,8 @@
       return { doors: finalDoors, windows: finalWindows };
     };
 
-    const addLockedDoor = (lotId, x, y, w, h, orientation = "h", pickTime = 2.4, label = "Back Door", variant = "single", isExterior = true) => {
-      lockedDoors.push({
+    const addLockedDoor = (lotId, x, y, w, h, orientation = "h", pickTime = 2.4, label = "Back Door", variant = "single", isExterior = true, style = null) => {
+      const entry = {
         id: `ld_${lockDoorId++}`,
         lotId,
         x,
@@ -1752,10 +1841,12 @@
         label,
         variant,
         isExterior: Boolean(isExterior)
-      });
+      };
+      if (style) entry.style = style;
+      lockedDoors.push(entry);
     };
 
-    const addPartitionWithLockedDoor = (lotId, bx, bw, wallT, partY, partH, doorCenterX, doorW, pickTime, label, variant = "single") => {
+    const addPartitionWithLockedDoor = (lotId, bx, bw, wallT, partY, partH, doorCenterX, doorW, pickTime, label, variant = "single", style = null) => {
       const leftX = bx + wallT;
       const rightEdge = bx + bw - wallT;
       const gapStart = doorCenterX - doorW / 2;
@@ -1766,10 +1857,10 @@
       if (rightEdge > gapEnd) {
         walls.push({ x: gapEnd, y: partY, w: rightEdge - gapEnd, h: partH, kind: "building" });
       }
-      addLockedDoor(lotId, gapStart, partY, doorW, partH, "h", pickTime, label, variant, false);
+      addLockedDoor(lotId, gapStart, partY, doorW, partH, "h", pickTime, label, variant, false, style);
     };
 
-    const addVerticalPartitionWithLockedDoor = (lotId, by, bh, wallT, partX, partW, doorCenterY, doorH, pickTime, label, variant = "single") => {
+    const addVerticalPartitionWithLockedDoor = (lotId, by, bh, wallT, partX, partW, doorCenterY, doorH, pickTime, label, variant = "single", style = null) => {
       const topY = by + wallT;
       const botEdge = by + bh - wallT;
       const gapStart = doorCenterY - doorH / 2;
@@ -1780,7 +1871,7 @@
       if (botEdge > gapEnd) {
         walls.push({ x: partX, y: gapEnd, w: partW, h: botEdge - gapEnd, kind: "building" });
       }
-      addLockedDoor(lotId, partX, gapStart, partW, doorH, "v", pickTime, label, variant, false);
+      addLockedDoor(lotId, partX, gapStart, partW, doorH, "v", pickTime, label, variant, false, style);
     };
 
     const pickByRarity = (pool) => {
@@ -3806,7 +3897,8 @@
       let cx = lx + lotSize / 2;
       let cy = ly + lotSize / 2;
       const type = fp.type;
-      const lotId = `lot_${fp.gx}_${fp.gy}`;
+      let lotId = `lot_${fp.gx}_${fp.gy}`;
+      if (lots.some((l) => l.id === lotId)) lotId = `lot_${fp.gx}_${fp.gy}_s`;
 
       if (resolveArchetype(type, 1).hasFullLotSidewalk) {
         zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: lotSize });
@@ -5405,6 +5497,149 @@
         if (annexSpec) attachSouthAnnexWing(lotObj, annexSpec.partA, annexSpec.partB, "liquor", ["house_wine", "top_shelf_whiskey", "vintage_champagne"], annexSpec.shapeTag, lotId, lotWins);
         windows.push(...lotWins);
         lots.push(lotObj);
+      } else if (type === "residential_home") {
+        // Tier 1 1x1 Single-Story Residential Home with front lawn, stoop, side driveway, backyard & bedroom "vault"
+        const resVariant = isExtreme ? "brick_ranch" : isWild ? "craftsman_sage" : "cottage_blue";
+        const roofStyle = isWild ? "hipped" : "gable";
+        const driveOnEast = !isWild;
+        const hasFence = !isWild;
+        const bw = 336;
+        const bh = 256;
+        const bx = driveOnEast ? lx + 84 : lx + 220;
+        const by = ly + 208;
+        const drvX = driveOnEast ? lx + 436 : lx + 80;
+        const drvW = 124;
+        const swStrip = 56;
+
+        // Narrow street-edge sidewalk strips (patrol nodes sit at ~48u inside lot edge)
+        zones.push({ kind: "sidewalk", x: lx, y: ly, w: lotSize, h: swStrip });
+        zones.push({ kind: "sidewalk", x: lx, y: ly + lotSize - swStrip, w: lotSize, h: swStrip });
+        zones.push({ kind: "sidewalk", x: lx, y: ly + swStrip, w: swStrip, h: lotSize - swStrip * 2 });
+        zones.push({ kind: "sidewalk", x: lx + lotSize - swStrip, y: ly + swStrip, w: swStrip, h: lotSize - swStrip * 2 });
+
+        // Full inner lawn
+        zones.push({ kind: "lawn", lotId, x: lx + swStrip, y: ly + swStrip, w: lotSize - swStrip * 2, h: lotSize - swStrip * 2 });
+
+        // Side concrete driveway to South street edge
+        zones.push({ kind: "driveway", lotId, x: drvX, y: by + 32, w: drvW, h: (ly + lotSize) - (by + 32), side: "S" });
+
+        // Front & back doors + raised front stoop + walkway + mailbox + rear patio
+        const frontDoorX = bx + 144;
+        const backDoorX = bx + 144;
+        const doorW = 44;
+        zones.push({ kind: "porch", lotId, x: frontDoorX - 60, y: by + bh, w: 120, h: 52 });
+        zones.push({ kind: "driveway", lotId, x: frontDoorX - 24, y: by + bh + 52, w: 48, h: (ly + lotSize - swStrip) - (by + bh + 52), isWalkway: true });
+        props.push({ kind: "porch_post", lotId, x: frontDoorX - 54, y: by + bh + 46 });
+        props.push({ kind: "porch_post", lotId, x: frontDoorX + 54, y: by + bh + 46 });
+        props.push({ kind: "mailbox", lotId, x: frontDoorX + (driveOnEast ? 40 : -40), y: ly + lotSize - swStrip - 16 });
+        zones.push({ kind: "porch", lotId, x: backDoorX - 48, y: by - 44, w: 96, h: 44, isPatio: true });
+
+        // Optional wood privacy backyard fence with 100px clear North back gate (76u setback for cop spawn clearance)
+        if (hasFence) {
+          const fx0 = lx + 76;
+          const fx1 = lx + lotSize - 76;
+          const fy0 = ly + 76;
+          const fy1 = by;
+          const ft = 8;
+          const gateCx = (fx0 + fx1) / 2;
+          walls.push({ x: fx0, y: fy0, w: (gateCx - 50) - fx0, h: ft, kind: "yard_fence", style: "wood_privacy" });
+          walls.push({ x: gateCx + 50, y: fy0, w: fx1 - (gateCx + 50), h: ft, kind: "yard_fence", style: "wood_privacy" });
+          walls.push({ x: fx0, y: fy0 + ft, w: ft, h: fy1 - (fy0 + ft), kind: "yard_fence", style: "wood_privacy" });
+          walls.push({ x: fx1 - ft, y: fy0 + ft, w: ft, h: fy1 - (fy0 + ft), kind: "yard_fence", style: "wood_privacy" });
+          if (bx > fx0 + ft) {
+            walls.push({ x: fx0 + ft, y: fy1, w: bx - (fx0 + ft), h: ft, kind: "yard_fence", style: "wood_privacy" });
+          }
+        }
+        if (hasFence) {
+          props.push({ kind: "grill", lotId, x: backDoorX - 92, y: by - 34, w: 26, h: 18 });
+        }
+        if (isWild || isExtreme) {
+          props.push({ kind: "patio_table", lotId, x: bx + 236, y: by - 68, w: 40, h: 28 });
+        }
+
+        // House perimeter walls, sash windows, and painted wood exterior doors
+        const rawDoors = [
+          { side: "S", x: frontDoorX, y: by + bh, w: doorW, variant: "single" },
+          { side: "N", x: backDoorX, y: by, w: doorW, variant: "single" }
+        ];
+        const rawWins = [
+          { side: "S", x: bx + 64, y: by + bh, w: 48 },
+          { side: "S", x: bx + 258, y: by + bh, w: 48 },
+          { side: "N", x: bx + 224, y: by, w: 40 },
+          { side: "W", x: bx, y: by + 104, w: 44 }
+        ];
+        const lotWins = [];
+        addBuildingPerimeter(walls, bx, by, bw, bh, wt, rawDoors, rawWins, lotWins, lotId);
+        addLockedDoor(lotId, frontDoorX - doorW / 2, by + bh - wt, doorW, wt, "h", 1.9, "Front Door", "single", true, "residential");
+        addLockedDoor(lotId, backDoorX - doorW / 2, by, doorW, wt, "h", 1.9, "Back Patio Door", "single", true, "residential");
+
+        // Interior split: Living Room/Kitchen (main) & Master Bedroom (vault) with 76px clear doorway
+        const partX = bx + 180;
+        zones.push({ kind: "floor", x: bx + wt, y: by + wt, w: 164, h: 72, theme: "res_tile" });
+        zones.push({ kind: "floor", x: bx + wt, y: by + wt + 72, w: 164, h: 152, theme: "res_hardwood" });
+        zones.push({ kind: "floor", x: partX + wt, y: by + wt, w: 124, h: 224, theme: "res_carpet" });
+        addRoom(lotId, "main", bx + wt, by + wt, 164, 224);
+        addRoom(lotId, "vault", partX + wt, by + wt, 124, 224);
+        addVerticalPartitionWithLockedDoor(lotId, by, bh, wt, partX, wt, by + 182, 76, 2.0, "Bedroom Door", "double_res", "residential");
+
+        // Living Room / Kitchen furniture & unalarmed surfaceY loot
+        props.push({ kind: "kitchen_counter", lotId, x: bx + 18, y: by + 18, w: 82, h: 24, wallSide: "N" });
+        addLoot(lotId, bx + 40, by + 30, pickByRarity(["craft_sixpack", "house_wine", "top_shelf_whiskey"]), { surfaceY: 26.0, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "main";
+        addLoot(lotId, bx + 78, by + 30, pickByRarity(["cash_box", "phone_box", "house_wine"]), { surfaceY: 26.0, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "main";
+
+        props.push({ kind: "sofa", lotId, x: bx + 18, y: by + 144, w: 26, h: 64, wallSide: "W" });
+        props.push({ kind: "coffee_table", lotId, x: bx + 56, y: by + 156, w: 22, h: 40 });
+        addLoot(lotId, bx + 67, by + 176, pickByRarity(["phone_box", "tablet_slate", "cash_box", "craft_sixpack", "top_shelf_whiskey"]), { surfaceY: 14.5, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "main";
+
+        props.push({ kind: "tv_stand", lotId, x: bx + 156, y: by + 68, w: 22, h: 52, wallSide: "E" });
+        addLoot(lotId, bx + 167, by + 94, pickByRarity(["tablet_slate", "laptop_case", "phone_box", "camera_rig"]), { surfaceY: 18.0, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "main";
+
+        // Master Bedroom ("vault") furniture & high-value unalarmed surfaceY loot
+        props.push({ kind: "bed", lotId, x: bx + 256, y: by + 26, w: 62, h: 52, wallSide: "E" });
+        props.push({ kind: "nightstand", lotId, x: bx + 294, y: by + 84, w: 24, h: 24, wallSide: "E" });
+        addLoot(lotId, bx + 306, by + 96, pickByRarity(["watch_tray", "gold_bracelet", "ruby_ring", "pearl_necklace"]), { surfaceY: 19.5, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "vault";
+
+        props.push({ kind: "dresser", lotId, x: bx + 294, y: by + 132, w: 24, h: 58, wallSide: "E" });
+        addLoot(lotId, bx + 306, by + 148, pickByRarity(["diamond_case", "emerald_brooch", "vr_headset", "drone_pack", "laptop_case"]), { surfaceY: 27.0, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "vault";
+        addLoot(lotId, bx + 306, by + 174, pickByRarity(["armored_bag", "cash_box", "vintage_champagne", "camera_rig"]), { surfaceY: 27.0, alarmed: false });
+        lootSockets[lootSockets.length - 1].roomKind = "vault";
+
+        // Unoccupied home (0 clerks, 0 guards, 0 civilians) with exterior porch cam + interior living room cam
+        addCam(lotId, frontDoorX + 50, by + bh + 4, driveOnEast ? Math.PI * 0.35 : Math.PI * 0.65, 0.72, 195, { isExterior: true, mountY: 73 });
+        addCam(lotId, bx + wt + 12, by + bh - wt - 12, -Math.PI * 0.25, 0.65, 180);
+
+        windows.push(...lotWins);
+        lots.push({
+          id: lotId,
+          gx: fp.gx,
+          gy: fp.gy,
+          spanW: 1,
+          spanH: 1,
+          tileCount: 1,
+          clusterShape: "1x1",
+          missingCorner: null,
+          cells: fp.cells || [],
+          sidewalkRects: [{ x: lx, y: ly, w: lotSize, h: lotSize }],
+          gapMode: null,
+          type,
+          variant: resVariant,
+          roofStyle,
+          driveOnEast,
+          tier: 1,
+          archetypeKey: "residential_home:t1",
+          rect: { x: lx, y: ly, w: lotSize, h: lotSize },
+          buildingRect: { x: bx, y: by, w: bw, h: bh },
+          doors: rawDoors,
+          windows: lotWins,
+          isIndoor: true,
+          label: isExtreme ? "OAK RANCH" : isWild ? "CEDAR HOUSE" : "MAPLE COTTAGE"
+        });
       }
     }
 
@@ -5523,16 +5758,19 @@
           }
         }
 
-        const preferredSides = ["N", "W", "E"];
-        let candidates = preferredSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= 40);
+        const isResHome = lot.type === "residential_home";
+        const preferredSides = isResHome ? ["S"] : ["N", "W", "E"];
+        const fallbackSides = isResHome ? ["E", "W", "N"] : ["S"];
+        const minPrefLen = isResHome ? 32 : 40;
+        let candidates = preferredSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= minPrefLen);
         if (!candidates.length) {
-          candidates = segsBySide.S.filter((seg) => seg.len >= 40);
+          candidates = fallbackSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= minPrefLen);
         }
         if (!candidates.length) {
           candidates = preferredSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= 24);
         }
         if (!candidates.length) {
-          candidates = segsBySide.S.filter((seg) => seg.len >= 24);
+          candidates = fallbackSides.flatMap((s) => segsBySide[s]).filter((seg) => seg.len >= 24);
         }
         if (!candidates.length) {
           const allSegs = [...segsBySide.N, ...segsBySide.W, ...segsBySide.E, ...segsBySide.S];
@@ -5581,12 +5819,18 @@
     // Ensure every structure with a security panel has at least one camera
     const camLotsById = new Map();
     for (const l of lots) camLotsById.set(l.id, l);
-    const camInRect = (c, r) => c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h;
+    const camInRect = (c, r, padM = 0) => c.x >= r.x - padM && c.x <= r.x + r.w + padM && c.y >= r.y - padM && c.y <= r.y + r.h + padM;
+    const camMatchesPanel = (c, sp, spLot) => {
+      if (c.lotId !== sp.lotId) return false;
+      if (camInRect(c, sp.structureRect, 0)) return true;
+      if (spLot && spLot.type === "residential_home" && c.isExterior && camInRect(c, sp.structureRect, 28)) return true;
+      return false;
+    };
     for (const sp of securityPanels) {
       const spLot = camLotsById.get(sp.lotId);
       if (!spLot || !resolveArchetype(spLot.type, spLot.tier).hasCameras) continue;
       const r = sp.structureRect;
-      const hasCam = cameras.some((c) => c.lotId === sp.lotId && camInRect(c, r));
+      const hasCam = cameras.some((c) => camMatchesPanel(c, sp, spLot));
       if (!hasCam) {
         addCam(sp.lotId, r.x + r.w - wt - 12, r.y + r.h - wt - 12, Math.PI * 1.25, 0.6, 195);
       }
@@ -5604,9 +5848,11 @@
       keptCameras = [];
       const keptSet = new Set();
       for (const sp of securityPanels) {
-        const structCams = eligibleCameras.filter((c) => c.lotId === sp.lotId && camInRect(c, sp.structureRect));
+        const spLot = camLotsById.get(sp.lotId);
+        const structCams = eligibleCameras.filter((c) => camMatchesPanel(c, sp, spLot));
         if (structCams.length > 0) {
-          const picked = rng.pick(structCams);
+          const extCams = spLot && spLot.type === "residential_home" ? structCams.filter((c) => c.isExterior) : [];
+          const picked = rng.pick(extCams.length ? extCams : structCams);
           if (!keptSet.has(picked)) {
             keptSet.add(picked);
             keptCameras.push(picked);
@@ -7337,6 +7583,18 @@
     for (const z of zones.filter((z) => z.kind === "gas_forecourt")) {
       driveAprons.push({ x: z.x, y: z.y, w: z.w, h: z.h + pad + 24 });
     }
+    for (const z of zones.filter((z) => z.kind === "driveway" && !z.isWalkway)) {
+      driveAprons.push({ x: z.x - 8, y: z.y, w: z.w + 16, h: z.h + pad + 24 });
+    }
+    // Enforce unalarmed loot on every lot whose archetype sets defaultAlarmed === false
+    for (const sock of lootSockets) {
+      const sLot = camLotsById.get(sock.lotId);
+      if (!sLot) continue;
+      const sArch = resolveArchetype(sLot.type, sLot.tier);
+      if (sArch && sArch.defaultAlarmed === false) {
+        sock.alarmed = false;
+      }
+    }
     const pointInApron = (px, py, r, margin) =>
       px >= r.x - margin && px <= r.x + r.w + margin && py >= r.y - margin && py <= r.y + r.h + margin;
 
@@ -8088,6 +8346,8 @@
 
     // Place dual-end animated pedestrian signal posts for every selected crosswalk
     const curbOff = roadW / 2 + 7;
+    const flankOff = cwWidth / 2 + 10;
+    const flankCandidates = [flankOff, cwWidth / 2 + 6, cwWidth / 2 + 14, -(cwWidth / 2 - 2)];
     const streetlightsList = props.filter((p) => p.kind === "streetlight");
     const nudgeFromStreetlight = (px, py, dx, dy) => {
       let rx = px;
@@ -8100,20 +8360,40 @@
       }
       return { x: rx, y: ry };
     };
+    const placeSignalEnd = (baseX, baseY, outDx, outDy) => {
+      let fallback = null;
+      for (let i = 0; i < flankCandidates.length; i++) {
+        const off = flankCandidates[i];
+        const cand = nudgeFromStreetlight(baseX + outDx * off, baseY + outDy * off, outDx, outDy);
+        if (i === 0) fallback = cand;
+        if (hitsAnyWall(cand.x, cand.y, 8)) continue;
+        if (nearAnyDoor(cand.x, cand.y, 28)) continue;
+        if (driveAprons.some((r) => pointInApron(cand.x, cand.y, r, 6))) continue;
+        if (alleyZones.some((z) => pointInApron(cand.x, cand.y, z, 6))) continue;
+        return cand;
+      }
+      return fallback;
+    };
     for (const cw of crosswalks) {
       const sig = interSignals.get(cw.nodeId) || { phase: 0, cycle: 20 };
       const nx = roadCentersX[cw.ix];
       const ny = roadCentersY[cw.iy];
       const ends =
         cw.axis === "h"
-          ? [
-              { end: "A", ...nudgeFromStreetlight(nx - curbOff, cw.cy, 0, cw.arm === "N" ? -1 : 1), angle: 0 },
-              { end: "B", ...nudgeFromStreetlight(nx + curbOff, cw.cy, 0, cw.arm === "N" ? -1 : 1), angle: Math.PI }
-            ]
-          : [
-              { end: "A", ...nudgeFromStreetlight(cw.cx, ny - curbOff, cw.arm === "W" ? -1 : 1, 0), angle: Math.PI / 2 },
-              { end: "B", ...nudgeFromStreetlight(cw.cx, ny + curbOff, cw.arm === "W" ? -1 : 1, 0), angle: -Math.PI / 2 }
-            ];
+          ? (() => {
+              const outY = cw.arm === "N" ? -1 : 1;
+              return [
+                { end: "A", ...placeSignalEnd(nx - curbOff, cw.cy, 0, outY), angle: 0 },
+                { end: "B", ...placeSignalEnd(nx + curbOff, cw.cy, 0, outY), angle: Math.PI }
+              ];
+            })()
+          : (() => {
+              const outX = cw.arm === "W" ? -1 : 1;
+              return [
+                { end: "A", ...placeSignalEnd(cw.cx, ny - curbOff, outX, 0), angle: Math.PI / 2 },
+                { end: "B", ...placeSignalEnd(cw.cx, ny + curbOff, outX, 0), angle: -Math.PI / 2 }
+              ];
+            })();
       for (const e of ends) {
         props.push({
           kind: "crosswalk_signal",

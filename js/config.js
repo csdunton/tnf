@@ -1675,6 +1675,26 @@
         dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
         wet: { roughness: 0.64, metalness: 0.02, color: 0xaab4c2 },
         snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      lawn: {
+        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.72, metalness: 0.01, color: 0x9ab0a2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+      },
+      driveway: {
+        dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.56, metalness: 0.03, color: 0xa4b0be },
+        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+      },
+      porch: {
+        dry: { roughness: 0.90, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.62, metalness: 0.02, color: 0xa8b0ba },
+        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+      },
+      roofShingle: {
+        dry: { roughness: 0.92, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.58, metalness: 0.03, color: 0x9aa4b2 },
+        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
       }
     }
   };
@@ -1724,6 +1744,17 @@
     crosswalk_signal: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
     crosswalk_pole: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
     park_lamp: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 8 },
+    bed: { mode: "rect", navBlock: true, navInflate: 10 },
+    nightstand: { mode: "rect", navBlock: true, navInflate: 9 },
+    dresser: { mode: "rect", navBlock: true, navInflate: 9 },
+    sofa: { mode: "rect", navBlock: true, navInflate: 10 },
+    coffee_table: { mode: "rect", navBlock: true, navInflate: 9 },
+    tv_stand: { mode: "rect", navBlock: true, navInflate: 9 },
+    kitchen_counter: { mode: "rect", navBlock: true, navInflate: 9 },
+    porch_post: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6 },
+    mailbox: { mode: "center", w: 10, h: 10, navBlock: true, navInflate: 7 },
+    patio_table: { mode: "rect", navBlock: true, navInflate: 9 },
+    grill: { mode: "rect", navBlock: true, navInflate: 9 },
     street_clutter: {
       mode: "style_center",
       navBlock: true,
@@ -1830,6 +1861,15 @@
     restaurant: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true },
     gas_station: { ...COMMERCIAL_BASE_FLAGS, hasAwning: false, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
     liquor_store: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
+    residential_home: {
+      ...NON_COMMERCIAL_BASE_FLAGS,
+      category: "residential",
+      hasSecurityPanel: true,
+      hasCameras: true,
+      hasFullLotSidewalk: false,
+      defaultAlarmed: false,
+      allowSameTypeAdjacency: true
+    },
     park: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true, hasStreetClutter: true },
     extract_lot: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true },
     fence_alley: { ...NON_COMMERCIAL_BASE_FLAGS, category: "civic", hasFullLotSidewalk: true },

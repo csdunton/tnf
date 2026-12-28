@@ -2028,7 +2028,7 @@
     };
     const computeLootPitch = (item, px, py) => {
       const d = Math.max(1, Math.hypot(item.x - px, item.y - py));
-      const targetY = item.def && item.def.id === "atm_cash" ? 34 : (item.onDesk ? 35.65 : 33.65);
+      const targetY = item.surfaceY != null ? item.surfaceY + 6 : (item.def && item.def.id === "atm_cash" ? 34 : (item.onDesk ? 35.65 : 33.65));
       return Math.max(-0.82, Math.min(0.82, Math.atan2(targetY - 46, d)));
     };
     const findClearLootStand = (item, prefAngle) => {
@@ -2423,6 +2423,60 @@
       if (!target && matchLots.length) {
         const br = matchLots[0].buildingRect;
         if (br) target = { x: br.x + br.w / 2, y: br.y + br.h + 145, lookX: br.x + br.w / 2, lookY: br.y + br.h, pitch: 0.04 };
+      }
+    } else if (key === "house") {
+      const resLots = (bp.lots || []).filter((l) => l.isIndoor && l.type === "residential_home" && l.buildingRect);
+      const scoredRes = resLots.map((l) => {
+        const hasAdj = resLots.some((o) => o !== l && Math.abs(o.gx - l.gx) + Math.abs(o.gy - l.gy) === 1);
+        const hasPanel = (bp.securityPanels || []).some((sp) => sp.lotId === l.id);
+        const hasExtCam = (bp.cameras || []).some((c) => c.lotId === l.id && c.isExterior);
+        return { lot: l, score: (hasAdj ? 4 : 0) + (hasExtCam ? 2 : 0) + (hasPanel ? 1 : 0) };
+      }).sort((a, b) => b.score - a.score);
+      const picked = scoredRes[0] && scoredRes[0].lot;
+      if (picked) {
+        const br = picked.buildingRect;
+        const lookX = br.x + br.w * 0.56;
+        const lookY = br.y + br.h;
+        const latPref = picked.driveOnEast ? [44, 24, 68, 0, -32] : [-44, -24, -68, 0, 32];
+        const dists = [240, 220, 260, 200, 285];
+        outerHouse: for (const d of dists) {
+          for (const lat of latPref) {
+            const sx = lookX + lat;
+            const sy = lookY + d;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, lookX, lookY + 8)) {
+              target = { x: sx, y: sy, lookX, lookY, pitch: 0.05 };
+              break outerHouse;
+            }
+          }
+        }
+        if (!target) {
+          target = { x: Math.max(40, Math.min(bp.world.width - 40, lookX + (picked.driveOnEast ? 40 : -40))), y: Math.min(bp.world.height - 40, lookY + 235), lookX, lookY, pitch: 0.05 };
+        }
+      }
+    } else if (key === "bedroom") {
+      const resLots = (bp.lots || []).filter((l) => l.isIndoor && l.type === "residential_home" && l.buildingRect);
+      const picked = resLots[0];
+      if (picked) {
+        const rm = (bp.rooms || []).find((r) => r.lotId === picked.id && r.kind === "vault");
+        if (rm) {
+          const lookX = rm.x + rm.w - 18;
+          const lookY = rm.y + rm.h * 0.52;
+          const candPts = [
+            [rm.x + 26, rm.y + rm.h - 46],
+            [rm.x + 24, rm.y + rm.h - 32],
+            [rm.x + 34, rm.y + rm.h * 0.65],
+            [rm.x + 26, rm.y + rm.h * 0.5]
+          ];
+          for (const [sx, sy] of candPts) {
+            if (isStandClear(sx, sy)) {
+              target = { x: sx, y: sy, lookX, lookY, pitch: -0.18 };
+              break;
+            }
+          }
+          if (!target) {
+            target = { x: rm.x + 26, y: rm.y + rm.h - 46, lookX, lookY, pitch: -0.18 };
+          }
+        }
       }
     } else {
       const wantedId = key.startsWith("loot:") ? key.slice(5) : key;

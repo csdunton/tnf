@@ -1490,6 +1490,124 @@
       }
     }, 1, 1);
 
+    // Residential exterior siding textures (clapboard, cedar shake, painted brick)
+    const extResClapboardTex = makeCanvasTex("ext_res_clapboard", 128, (ctx, s) => {
+      const r = makeLcg(81101);
+      ctx.fillStyle = "#e2e6ec";
+      ctx.fillRect(0, 0, s, s);
+      const courses = 8;
+      const ch = s / courses;
+      for (let i = 0; i < courses; i++) {
+        const y0 = i * ch;
+        const shade = Math.floor((r() - 0.5) * 14);
+        const v = 224 + shade;
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 4})`;
+        ctx.fillRect(0, y0, s, ch);
+        const g = ctx.createLinearGradient(0, y0, 0, y0 + ch);
+        g.addColorStop(0, "rgba(255,255,255,0.10)");
+        g.addColorStop(0.75, "rgba(0,0,0,0.03)");
+        g.addColorStop(1, "rgba(18,22,28,0.28)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, y0, s, ch);
+      }
+    }, 1, 1);
+
+    const extResShingleTex = makeCanvasTex("ext_res_shingle", 128, (ctx, s) => {
+      const r = makeLcg(81107);
+      ctx.fillStyle = "#d8dcd6";
+      ctx.fillRect(0, 0, s, s);
+      const rows = 8;
+      const rh = s / rows;
+      for (let row = 0; row < rows; row++) {
+        const y0 = row * rh;
+        const off = (row % 2) * 12;
+        for (let x = -16; x < s + 16; x += 16) {
+          const v = 210 + Math.floor((r() - 0.5) * 28);
+          ctx.fillStyle = `rgb(${v},${v + 2},${v - 2})`;
+          ctx.fillRect(x + off, y0, 15, rh - 1);
+          ctx.fillStyle = "rgba(16,18,16,0.26)";
+          ctx.fillRect(x + off, y0 + rh - 2, 16, 2);
+          ctx.fillRect(x + off + 15, y0, 1, rh);
+        }
+      }
+    }, 1, 1);
+
+    const extResPaintedBrickTex = makeCanvasTex("ext_res_painted_brick", 128, (ctx, s) => {
+      const r = makeLcg(81119);
+      ctx.fillStyle = "#cbd0d6";
+      ctx.fillRect(0, 0, s, s);
+      const rows = 8;
+      const cols = 4;
+      const rh = s / rows;
+      const cw = s / cols;
+      for (let row = 0; row < rows; row++) {
+        const y0 = row * rh;
+        const off = (row % 2) * (cw * 0.5);
+        for (let c = -1; c <= cols; c++) {
+          const x0 = c * cw + off;
+          const v = 214 + Math.floor((r() - 0.5) * 24);
+          ctx.fillStyle = `rgb(${v + 4},${v - 2},${v - 4})`;
+          ctx.fillRect(x0 + 1.5, y0 + 1.5, cw - 3, rh - 3);
+        }
+      }
+    }, 1, 1);
+
+    const floorResHardwoodTex = makeCanvasTex("floor_res_hardwood", 128, (ctx, s) => {
+      const r = makeLcg(82201);
+      ctx.fillStyle = "#6e4e34";
+      ctx.fillRect(0, 0, s, s);
+      const planks = 6;
+      const ph = s / planks;
+      for (let i = 0; i < planks; i++) {
+        const y = i * ph;
+        const rv = 132 + Math.floor((r() - 0.5) * 26);
+        const gv = 94 + Math.floor((r() - 0.5) * 20);
+        const bv = 62 + Math.floor((r() - 0.5) * 14);
+        ctx.fillStyle = `rgb(${rv},${gv},${bv})`;
+        ctx.fillRect(0, y + 0.8, s, ph - 1.6);
+        ctx.fillStyle = "rgba(28,16,8,0.42)";
+        ctx.fillRect(0, y, s, 1);
+        const jx = Math.floor(r() * s);
+        ctx.fillRect(jx, y, 1.2, ph);
+        for (let g = 0; g < 4; g++) {
+          ctx.fillStyle = r() > 0.5 ? "rgba(255,220,175,0.06)" : "rgba(30,18,8,0.12)";
+          ctx.fillRect(0, y + 2 + r() * (ph - 4), s, 1);
+        }
+      }
+    }, 1, 1);
+
+    const floorResTileTex = makeCanvasTex("floor_res_tile", 128, (ctx, s) => {
+      const r = makeLcg(82217);
+      ctx.fillStyle = "#b7afa0";
+      ctx.fillRect(0, 0, s, s);
+      const cell = s / 4;
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 4; x++) {
+          const sh = Math.floor((r() - 0.5) * 10);
+          ctx.fillStyle = (x + y) % 2 === 0 ? `rgb(${212 + sh},${204 + sh},${188 + sh})` : `rgb(${198 + sh},${190 + sh},${176 + sh})`;
+          ctx.fillRect(x * cell + 1, y * cell + 1, cell - 2, cell - 2);
+          ctx.strokeStyle = "rgba(92,84,74,0.38)";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+        }
+      }
+    }, 1, 1);
+
+    const floorResCarpetTex = makeCanvasTex("floor_res_carpet", 128, (ctx, s) => {
+      const r = makeLcg(82231);
+      ctx.fillStyle = "#8c7a69";
+      ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 620; i++) {
+        ctx.fillStyle = r() > 0.5 ? "rgba(235,220,202,0.09)" : "rgba(52,42,34,0.12)";
+        ctx.fillRect(r() * s, r() * s, 2, 2);
+      }
+      ctx.strokeStyle = "rgba(255,245,232,0.04)";
+      ctx.lineWidth = 1;
+      for (let y = 0; y < s; y += 8) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
+      }
+    }, 1, 1);
+
     const floorConcreteTex = makeCanvasTex("floor_concrete", 128, (ctx, s) => {
       const r = makeLcg(59041);
       ctx.fillStyle = "#353c48";
@@ -3067,6 +3185,24 @@
       b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
 
+    function pushWorldTri(mat, p0, p1, p2, nx, ny, nz, u0, v0, u1, v1, u2, v2, renderOrder = 0) {
+      const key = `${mat.uuid}_${renderOrder}`;
+      let b = worldBatches.get(key);
+      if (!b) {
+        b = { mat, renderOrder, pos: [], norm: [], uv: [], idx: [] };
+        worldBatches.set(key, b);
+      }
+      const base = b.pos.length / 3;
+      b.pos.push(
+        p0[0], p0[1], p0[2],
+        p1[0], p1[1], p1[2],
+        p2[0], p2[1], p2[2]
+      );
+      b.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      b.uv.push(u0, v0, u1, v1, u2, v2);
+      b.idx.push(base, base + 1, base + 2);
+    }
+
     function queueWorldBox(x, y0, z, w, h, d, mats, tileU = 64, tileV = 64, renderOrder = 0) {
       if (w <= 0 || h <= 0 || d <= 0) return;
       const x1 = x + w;
@@ -3393,6 +3529,7 @@
       restaurant: { ext: 0x5c3b34, int: 0x6b4a3e, accent: "#fb923c", signBg: "#291512" },
       gas_station: { ext: 0x424d5c, int: 0x526073, accent: "#ef4444", signBg: "#1a1f2e" },
       liquor_store: { ext: 0x3a2c47, int: 0x473854, accent: "#f59e0b", signBg: "#1b1126" },
+      residential_home: { ext: 0x8ea0b5, int: 0xe8dfd1, accent: "#d97706", signBg: "#332920" },
       fence_alley: { ext: 0x414854, int: 0x4a5260, accent: "#34d399", signBg: "#0f1f1a" },
       extract_lot: { ext: 0x414854, int: 0x4a5260, accent: "#f5b942", signBg: "#261f10" }
     };
@@ -3414,6 +3551,7 @@
       if (lot.type === "hideout_tent") return 58;
       if (lot.type === "hideout_rv") return lot.variant === "luxury_rv" ? 84 : 74;
       if (lot.type === "hideout_shed") return 84;
+      if (lot.type === "residential_home") return 78;
       if (lot.type === "bank" || (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) return 112;
       return 92;
     }
@@ -3442,6 +3580,12 @@
     }
 
     function getLotExteriorMat(lot) {
+      if (lot && lot.type === "residential_home") {
+        const v = lot.variant || "cottage_blue";
+        if (v === "craftsman_sage") return getSimpleMat("ext_res_sage", 0x7c947c, { map: extResShingleTex, roughness: 0.9 });
+        if (v === "brick_ranch") return getSimpleMat("ext_res_brick", 0xb8765e, { map: extResPaintedBrickTex, roughness: 0.92 });
+        return getSimpleMat("ext_res_blue", 0x7c93ab, { map: extResClapboardTex, roughness: 0.88 });
+      }
       const palette = getLotAccent(lot);
       const tier = getLotTier(lot);
       const pool = EXT_WALL_POOLS[tier] || EXT_WALL_POOLS[1];
@@ -3450,6 +3594,9 @@
     }
 
     function getLotInteriorMat(lot, isBackroom = false) {
+      if (lot && lot.type === "residential_home") {
+        return getSimpleMat("int_res_drywall", 0xe8dfd1, { map: INT_WALL_TEXTURES.drywall, roughness: 0.92 });
+      }
       const palette = getLotAccent(lot);
       let texKey = "drywall";
       if (isBackroom) {
@@ -4202,6 +4349,128 @@
         snowy: makeCanvasTex("ground_walkway_snowy", 128, (ctx, s) => { drawWalkwayPavers(ctx, s); drawSnowGroundOverlay(ctx, s, 91072, "paver"); })
       };
       const walkwayMat = makeGroundSurface("walkway", walkwayMaps);
+      function drawLawnBase(ctx, s) {
+        const lr = makeLcg(93101);
+        ctx.fillStyle = "#3f6a3b";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "rgba(92,138,76,0.14)" : "rgba(24,48,24,0.10)";
+          ctx.fillRect(0, (i * s) / 4, s, s / 4);
+        }
+        for (let i = 0; i < 460; i++) {
+          ctx.fillStyle = i % 3 === 0 ? "rgba(108,158,84,0.28)" : "rgba(28,54,26,0.24)";
+          ctx.fillRect(lr() * s, lr() * s, 2, 3);
+        }
+      }
+      function drawDrivewayBase(ctx, s) {
+        const dr = makeLcg(93201);
+        ctx.fillStyle = "#525a66";
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = "rgba(18,22,28,0.24)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(1, 1, s - 2, s - 2);
+        ctx.beginPath(); ctx.moveTo(0, s * 0.5); ctx.lineTo(s, s * 0.5); ctx.stroke();
+        for (let i = 0; i < 280; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.12)";
+          ctx.fillRect(dr() * s, dr() * s, 2, 2);
+        }
+      }
+      function drawPorchBase(ctx, s) {
+        const pr = makeLcg(93301);
+        ctx.fillStyle = "#7c5c40";
+        ctx.fillRect(0, 0, s, s);
+        const rows = 8;
+        const rh = s / rows;
+        for (let i = 0; i < rows; i++) {
+          const v = Math.floor((pr() - 0.5) * 18);
+          ctx.fillStyle = `rgb(${128 + v},${94 + v},${64 + v})`;
+          ctx.fillRect(0, i * rh + 0.7, s, rh - 1.4);
+          ctx.fillStyle = "rgba(24,14,8,0.38)";
+          ctx.fillRect(0, i * rh, s, 1);
+        }
+      }
+      function drawRoofShingleBase(ctx, s) {
+        const rr = makeLcg(93401);
+        ctx.fillStyle = "#3a404a";
+        ctx.fillRect(0, 0, s, s);
+        const rows = 8;
+        const cols = 4;
+        const rh = s / rows;
+        const cw = s / cols;
+        for (let row = 0; row < rows; row++) {
+          const y0 = row * rh;
+          const off = (row % 2) * (cw * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            const x0 = c * cw + off;
+            const sh = Math.floor((rr() - 0.5) * 20);
+            ctx.fillStyle = `rgb(${62 + sh},${66 + sh},${74 + sh})`;
+            ctx.fillRect(x0 + 1, y0 + 1, cw - 2, rh - 2);
+            ctx.fillStyle = "rgba(10,12,16,0.42)";
+            ctx.fillRect(x0, y0 + rh - 2, cw, 2);
+          }
+        }
+        for (let i = 0; i < 200; i++) {
+          ctx.fillStyle = rr() > 0.5 ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.16)";
+          ctx.fillRect(rr() * s, rr() * s, 2, 2);
+        }
+      }
+      function drawRoofSnowCap(ctx, s) {
+        drawRoofShingleBase(ctx, s);
+        const sr = makeLcg(93499);
+        ctx.fillStyle = "rgba(232,240,248,0.84)";
+        ctx.fillRect(0, 0, s, s);
+        // Subtle dark shingle eaves peeking through softly
+        for (let i = 0; i < 14; i++) {
+          const px = sr() * s, py = sr() * s, pr = 8 + sr() * 14;
+          const gg = ctx.createRadialGradient(px, py, 1, px, py, pr);
+          gg.addColorStop(0, "rgba(70,80,96,0.22)");
+          gg.addColorStop(1, "rgba(232,240,248,0.0)");
+          ctx.fillStyle = gg;
+          ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "rgba(248,252,255,0.45)";
+        for (let i = 0; i < 180; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+      }
+      function drawLawnSnowOverlay(ctx, s) {
+        const sr = makeLcg(93199);
+        ctx.fillStyle = "rgba(226,236,246,0.68)";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 12; i++) {
+          const px = sr() * s, py = sr() * s, pr = 10 + sr() * 18;
+          const gg = ctx.createRadialGradient(px, py, 2, px, py, pr);
+          gg.addColorStop(0, "rgba(62,92,58,0.34)");
+          gg.addColorStop(1, "rgba(62,92,58,0.0)");
+          ctx.fillStyle = gg;
+          ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "rgba(244,249,255,0.35)";
+        for (let i = 0; i < 200; i++) ctx.fillRect(sr() * s, sr() * s, 2, 2);
+      }
+      const lawnMaps = {
+        dry: makeCanvasTex("ground_lawn_dry", 128, (ctx, s) => drawLawnBase(ctx, s)),
+        wet: makeCanvasTex("ground_lawn_wet", 128, (ctx, s) => { drawLawnBase(ctx, s); drawWetGroundOverlay(ctx, s, 93111); }),
+        snowy: makeCanvasTex("ground_lawn_snowy", 128, (ctx, s) => { drawLawnBase(ctx, s); drawLawnSnowOverlay(ctx, s); })
+      };
+      const lawnMat = makeGroundSurface("lawn", lawnMaps);
+      const drivewayMaps = {
+        dry: makeCanvasTex("ground_driveway_dry", 128, (ctx, s) => drawDrivewayBase(ctx, s)),
+        wet: makeCanvasTex("ground_driveway_wet", 128, (ctx, s) => { drawDrivewayBase(ctx, s); drawWetGroundOverlay(ctx, s, 93211); }),
+        snowy: makeCanvasTex("ground_driveway_snowy", 128, (ctx, s) => { drawDrivewayBase(ctx, s); drawSnowGroundOverlay(ctx, s, 93212, "slab"); })
+      };
+      const drivewayMat = makeGroundSurface("driveway", drivewayMaps);
+      const porchMaps = {
+        dry: makeCanvasTex("ground_porch_dry", 128, (ctx, s) => drawPorchBase(ctx, s)),
+        wet: makeCanvasTex("ground_porch_wet", 128, (ctx, s) => { drawPorchBase(ctx, s); drawWetGroundOverlay(ctx, s, 93311); }),
+        snowy: makeCanvasTex("ground_porch_snowy", 128, (ctx, s) => { drawPorchBase(ctx, s); drawSnowGroundOverlay(ctx, s, 93312, "none"); })
+      };
+      const porchMat = makeGroundSurface("porch", porchMaps);
+      const porchSideMat = getSimpleMat("porchSide", 0x5c4632, { roughness: 0.92 });
+      const roofShingleMaps = {
+        dry: makeCanvasTex("ground_roofShingle_dry", 128, (ctx, s) => drawRoofShingleBase(ctx, s)),
+        wet: makeCanvasTex("ground_roofShingle_wet", 128, (ctx, s) => { drawRoofShingleBase(ctx, s); drawWetGroundOverlay(ctx, s, 93411); }),
+        snowy: makeCanvasTex("ground_roofShingle_snowy", 128, (ctx, s) => drawRoofSnowCap(ctx, s))
+      };
+      const roofShingleMat = makeGroundSurface("roofShingle", roofShingleMaps);
       window.TF._groundSurfaceState = "dry";
       window.TF._groundSurfaceCount = worldGroundSurfaces.length;
       const waterMat = trackDisposable(new THREE.MeshStandardMaterial({
@@ -4230,6 +4499,9 @@
         diner: getSimpleMat("ifl_diner", 0xffffff, { map: floorDinerTex }),
         gas_station: getSimpleMat("ifl_gas", 0xffffff, { map: floorGasTex }),
         liquor: getSimpleMat("ifl_liquor", 0xffffff, { map: floorLiquorTex }),
+        res_hardwood: getSimpleMat("ifl_res_hardwood", 0xffffff, { map: floorResHardwoodTex }),
+        res_tile: getSimpleMat("ifl_res_tile", 0xffffff, { map: floorResTileTex }),
+        res_carpet: getSimpleMat("ifl_res_carpet", 0xffffff, { map: floorResCarpetTex }),
         forecourt: getSimpleMat("fc_concrete", 0xc8ced6, { map: floorConcreteTex, roughness: 0.88 }),
         tent: getSimpleMat("ifl_tent", 0x9aa88c, { map: floorConcreteTex }),
         shed: getSimpleMat("ifl_shed", 0xb89c82, { map: floorWoodTex }),
@@ -4246,6 +4518,9 @@
         diner: { key: "diner", tile: 64 },
         gas_station: { key: "gas_station", tile: 64 },
         liquor: { key: "liquor", tile: 64 },
+        res_hardwood: { key: "res_hardwood", tile: 56 },
+        res_tile: { key: "res_tile", tile: 48 },
+        res_carpet: { key: "res_carpet", tile: 56 },
         rv: { key: "wood", tile: 48 },
         luxury_rv: { key: "luxury_rv", tile: 56 },
         tent: { key: "tent", tile: 48 },
@@ -4312,6 +4587,15 @@
           continue;
         } else if (z.kind === "park") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.25, parkMat, WORLD_POLISH.parkGrassTileSize);
+        } else if (z.kind === "lawn") {
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.24, lawnMat, 96);
+        } else if (z.kind === "driveway") {
+          queueWorldFloor(z.x, z.y, z.w, z.h, 0.25, drivewayMat, 64);
+        } else if (z.kind === "porch") {
+          queueWorldBox(z.x, 0, z.y, z.w, 2.4, z.h, { default: porchSideMat, py: porchMat, ny: null }, 48, 16);
+          if (!z.isPatio) {
+            addBox(worldGroup, z.x + 16, 0, z.y + z.h, z.w - 32, 1.2, 7, porchSideMat);
+          }
         } else if (z.kind === "alley") {
           queueWorldFloor(z.x, z.y, z.w, z.h, 0.20, alleyMat, 96);
         } else if (z.kind === "parking_pad") {
@@ -4819,6 +5103,132 @@
             ridge.rotation.y = Math.PI / 4;
             ridge.scale.set(br.w * 0.75, 36, br.h * 0.75);
             curbLevelGroup.add(ridge);
+          } else if (lot.type === "residential_home") {
+            const plainCeilMat = getSimpleMat("resCeiling", 0xf2ece1, { roughness: 0.95 });
+            queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, plainCeilMat, 64);
+
+            // Warm residential ceiling pendants / flush mounts (no commercial troffers)
+            const bronzeMat = getSimpleMat("resBronze", 0x5c4632, { metalness: 0.45, roughness: 0.45 });
+            const warmGlobeMat = getBasicMat("resWarmGlobe", 0xffebd0);
+            const roomCenters = (bp.rooms || []).filter((rm) => rm.lotId === lot.id);
+            const lightSpots = roomCenters.length
+              ? roomCenters.map((rm) => ({ x: rm.x + rm.w * 0.5, z: rm.y + rm.h * 0.5 }))
+              : [{ x: br.x + br.w * 0.35, z: br.y + br.h * 0.5 }, { x: br.x + br.w * 0.78, z: br.y + br.h * 0.5 }];
+            for (const ls of lightSpots) {
+              queueStaticInstance("cyl", bronzeMat, ls.x, wallH - 1.2, ls.z, 6.2, 2.0, 6.2);
+              queueStaticInstance("dome", warmGlobeMat, ls.x, wallH - 3.6, ls.z, 5.2, 3.2, 5.2);
+              animatedLights.push({
+                key: `res_rm_${ls.x}_${ls.z}`,
+                x: ls.x,
+                y: wallH - 10,
+                z: ls.z,
+                color: 0xffdfb0,
+                intensity: 2.1,
+                distance: 280,
+                kind: "room"
+              });
+            }
+            // Warm exterior front porch sconce light above front door
+            const frontDoor = (lot.doors || []).find((d) => d.side === "S");
+            if (frontDoor) {
+              addBox(worldGroup, frontDoor.x + 24, 52, frontDoor.y, 4.5, 6.5, 4.5, bronzeMat);
+              addBox(worldGroup, frontDoor.x + 24.8, 53.2, frontDoor.y + 3.4, 2.9, 4.0, 1.8, warmGlobeMat);
+              animatedLights.push({
+                key: `res_porch_${frontDoor.x}_${frontDoor.y}`,
+                x: frontDoor.x + 26,
+                y: 56,
+                z: frontDoor.y + 18,
+                color: 0xffd28a,
+                intensity: 1.35,
+                distance: 165,
+                kind: "room"
+              });
+            }
+
+            // Pitched gabled or hipped shingled roof (snow-capped automatically via roofShingleMat in worldGroundSurfaces)
+            const ov = 10;
+            const rx0 = br.x - ov;
+            const rx1 = br.x + br.w + ov;
+            const rz0 = br.y - ov;
+            const rz1 = br.y + br.h + ov;
+            const midZ = (rz0 + rz1) * 0.5;
+            const eaveLocal = wallH - 1;
+            const eaveY = eaveLocal + activeBuildY;
+            const ridgeH = 44;
+            const ridgeY = eaveY + ridgeH;
+            const roofW = rx1 - rx0;
+            const halfD = (rz1 - rz0) * 0.5;
+            const slopeLen = Math.hypot(halfD, ridgeH);
+            const nySlope = halfD / slopeLen;
+            const nzSlope = ridgeH / slopeLen;
+            const fasciaMat = getSimpleMat("resFasciaWhite", 0xf1ede6, { roughness: 0.72 });
+            const ridgeCapMat = getSimpleMat("resRidgeCap", 0x2b313a, { roughness: 0.85 });
+            const brickChimneyMat = getSimpleMat("resChimney", 0x7a4236, { roughness: 0.92 });
+            const gableSidingMat = getLotExteriorMat(lot);
+
+            // Eave fascia trim around roof perimeter
+            addBox(worldGroup, rx0, eaveLocal - 3.5, rz1 - 2, roofW, 4.5, 2.2, fasciaMat);
+            addBox(worldGroup, rx0, eaveLocal - 3.5, rz0, roofW, 4.5, 2.2, fasciaMat);
+            addBox(worldGroup, rx0, eaveLocal - 3.5, rz0, 2.2, 4.5, rz1 - rz0, fasciaMat);
+            addBox(worldGroup, rx1 - 2.2, eaveLocal - 3.5, rz0, 2.2, 4.5, rz1 - rz0, fasciaMat);
+
+            if (lot.roofStyle === "hipped") {
+              const hipInset = Math.min(br.h * 0.45, 92);
+              const ridgeX0 = rx0 + hipInset;
+              const ridgeX1 = rx1 - hipInset;
+              const ridgeSpan = ridgeX1 - ridgeX0;
+              // South trapezoid slope (+Y, +Z)
+              pushWorldQuad(roofShingleMat,
+                [rx0, eaveY, rz1], [rx1, eaveY, rz1], [ridgeX1, ridgeY, midZ], [ridgeX0, ridgeY, midZ],
+                0, nySlope, nzSlope,
+                0, 0, roofW / 72, 0, (hipInset + ridgeSpan) / 72, slopeLen / 72, hipInset / 72, slopeLen / 72);
+              // North trapezoid slope (+Y, -Z)
+              pushWorldQuad(roofShingleMat,
+                [rx1, eaveY, rz0], [rx0, eaveY, rz0], [ridgeX0, ridgeY, midZ], [ridgeX1, ridgeY, midZ],
+                0, nySlope, -nzSlope,
+                0, 0, roofW / 72, 0, (hipInset + ridgeSpan) / 72, slopeLen / 72, hipInset / 72, slopeLen / 72);
+              const hipLen = Math.hypot(hipInset, ridgeH);
+              const nxHip = ridgeH / hipLen;
+              const nyHip = hipInset / hipLen;
+              // West hip triangle (-X, +Y)
+              pushWorldTri(roofShingleMat,
+                [rx0, eaveY, rz0], [rx0, eaveY, rz1], [ridgeX0, ridgeY, midZ],
+                -nxHip, nyHip, 0,
+                0, 0, (rz1 - rz0) / 72, 0, halfD / 72, hipLen / 72);
+              // East hip triangle (+X, +Y)
+              pushWorldTri(roofShingleMat,
+                [rx1, eaveY, rz1], [rx1, eaveY, rz0], [ridgeX1, ridgeY, midZ],
+                nxHip, nyHip, 0,
+                0, 0, (rz1 - rz0) / 72, 0, halfD / 72, hipLen / 72);
+              // Ridge cap bar
+              addBox(worldGroup, ridgeX0, eaveLocal + ridgeH - 1.2, midZ - 3, ridgeSpan, 3.2, 6, ridgeCapMat);
+            } else {
+              // Gabled roof: South & North slope quads + West & East siding gable triangles
+              pushWorldQuad(roofShingleMat,
+                [rx0, eaveY, rz1], [rx1, eaveY, rz1], [rx1, ridgeY, midZ], [rx0, ridgeY, midZ],
+                0, nySlope, nzSlope,
+                0, 0, roofW / 72, 0, roofW / 72, slopeLen / 72, 0, slopeLen / 72);
+              pushWorldQuad(roofShingleMat,
+                [rx1, eaveY, rz0], [rx0, eaveY, rz0], [rx0, ridgeY, midZ], [rx1, ridgeY, midZ],
+                0, nySlope, -nzSlope,
+                0, 0, roofW / 72, 0, roofW / 72, slopeLen / 72, 0, slopeLen / 72);
+              pushWorldTri(gableSidingMat,
+                [br.x, eaveY, br.y], [br.x, eaveY, br.y + br.h], [br.x, ridgeY, midZ],
+                -1, 0, 0,
+                0, 0, br.h / 64, 0, (br.h * 0.5) / 64, ridgeH / 64);
+              pushWorldTri(gableSidingMat,
+                [br.x + br.w, eaveY, br.y + br.h], [br.x + br.w, eaveY, br.y], [br.x + br.w, ridgeY, midZ],
+                1, 0, 0,
+                0, 0, br.h / 64, 0, (br.h * 0.5) / 64, ridgeH / 64);
+              // Ridge cap bar
+              addBox(worldGroup, rx0, eaveLocal + ridgeH - 1.2, midZ - 3, roofW, 3.2, 6, ridgeCapMat);
+            }
+            // Small residential brick chimney
+            const chX = br.x + (lot.driveOnEast ? 62 : br.w - 86);
+            const chZ = br.y + 42;
+            const resChimneyCapMat = getSimpleMat("resChimneyCap", 0x646e7d, { roughness: 0.85, metalness: 0.08 });
+            addBox(worldGroup, chX, eaveLocal + 14, chZ, 22, ridgeH + 4, 22, brickChimneyMat);
+            addBox(worldGroup, chX - 2, eaveLocal + ridgeH + 17, chZ - 2, 26, 3.2, 26, resChimneyCapMat);
           } else {
             // Check neighbor roof edges to avoid overlapping roof slabs, cornices & parapets at interior seams
             const ptInOtherRoof = (px, py) => {
@@ -5881,30 +6291,53 @@
           const horiz = w.w >= w.h;
 
           if (!isCommercialWin) {
-            // Waist-height residential/non-commercial window (24..64) without storefront bars
+            // Framed residential sash window (y = 24..60, cream trim, sill, 2x2 mullions, decorative shutters, breakable glass)
+            const resWinTrimMat = getSimpleMat("resWinTrim", 0xf1ede6, { roughness: 0.72 });
+            const shutterCol = (lot && lot.variant === "brick_ranch") ? 0x2a3d33 : (lot && lot.variant === "craftsman_sage") ? 0x4b3b2c : 0x24344c;
+            const resShutterMat = getSimpleMat(`resShutter_${lot ? lot.variant : "def"}`, shutterCol, { roughness: 0.78 });
             queueWorldBox(w.x, 0, w.y, w.w, 24, w.h, winFaceMats, 64, 120);
-            addBox(worldGroup, w.x - 0.3, 0, w.y - 0.3, w.w + 0.6, 5, w.h + 0.6, frameMat);
-            if (wallH > 64) {
-              queueWorldBox(w.x, 64, w.y, w.w, wallH - 64, w.h, winFaceMats, 64, 120);
+            if (wallH > 60) {
+              queueWorldBox(w.x, 60, w.y, w.w, wallH - 60, w.h, winFaceMats, 64, 120);
             }
+            const extSideRes = lot ? getExteriorDecalSide(lot, w) : null;
             if (horiz) {
-              addBox(worldGroup, w.x, 24, w.y, 3.5, 40, w.h, frameMat);
-              addBox(worldGroup, w.x + w.w - 3.5, 24, w.y, 3.5, 40, w.h, frameMat);
-              addBox(worldGroup, w.x, 24, w.y, w.w, 3, w.h, frameMat);
-              addBox(worldGroup, w.x, 61, w.y, w.w, 3, w.h, frameMat);
+              addBox(worldGroup, w.x, 24, w.y, 3.0, 36, w.h, resWinTrimMat);
+              addBox(worldGroup, w.x + w.w - 3.0, 24, w.y, 3.0, 36, w.h, resWinTrimMat);
+              addBox(worldGroup, w.x, 24, w.y, w.w, 2.8, w.h, resWinTrimMat);
+              addBox(worldGroup, w.x, 57.2, w.y, w.w, 2.8, w.h, resWinTrimMat);
+              // 2x2 sash meeting rail & vertical muntin
+              addBox(worldGroup, w.x + 2.5, 41.2, w.y + w.h * 0.5 - 1.1, w.w - 5, 1.8, 2.2, resWinTrimMat);
+              addBox(worldGroup, w.x + w.w * 0.5 - 0.7, 26, w.y + w.h * 0.5 - 0.9, 1.4, 32, 1.8, resWinTrimMat);
+              // Projecting exterior sill & decorative shutters
+              if (extSideRes === "S" || extSideRes === "N") {
+                const sOff = extSideRes === "S" ? w.y + w.h : w.y - 2.6;
+                const shOff = extSideRes === "S" ? w.y + w.h : w.y - 1.6;
+                addBox(worldGroup, w.x - 2.4, 22.2, sOff, w.w + 4.8, 2.4, 2.6, resWinTrimMat);
+                addBox(worldGroup, w.x - 9.2, 24, shOff, 8.2, 36, 1.6, resShutterMat);
+                addBox(worldGroup, w.x + w.w + 1.0, 24, shOff, 8.2, 36, 1.6, resShutterMat);
+              }
             } else {
-              addBox(worldGroup, w.x, 24, w.y, w.w, 40, 3.5, frameMat);
-              addBox(worldGroup, w.x, 24, w.y + w.h - 3.5, w.w, 40, 3.5, frameMat);
-              addBox(worldGroup, w.x, 24, w.y, w.w, 3, w.h, frameMat);
-              addBox(worldGroup, w.x, 61, w.y, w.w, 3, w.h, frameMat);
+              addBox(worldGroup, w.x, 24, w.y, w.w, 36, 3.0, resWinTrimMat);
+              addBox(worldGroup, w.x, 24, w.y + w.h - 3.0, w.w, 36, 3.0, resWinTrimMat);
+              addBox(worldGroup, w.x, 24, w.y, w.w, 2.8, w.h, resWinTrimMat);
+              addBox(worldGroup, w.x, 57.2, w.y, w.w, 2.8, w.h, resWinTrimMat);
+              addBox(worldGroup, w.x + w.w * 0.5 - 1.1, 41.2, w.y + 2.5, 2.2, 1.8, w.h - 5, resWinTrimMat);
+              addBox(worldGroup, w.x + w.w * 0.5 - 0.9, 26, w.y + w.h * 0.5 - 0.7, 1.8, 32, 1.4, resWinTrimMat);
+              if (extSideRes === "W" || extSideRes === "E") {
+                const sOff = extSideRes === "E" ? w.x + w.w : w.x - 2.6;
+                const shOff = extSideRes === "E" ? w.x + w.w : w.x - 1.6;
+                addBox(worldGroup, sOff, 22.2, w.y - 2.4, 2.6, 2.4, w.h + 4.8, resWinTrimMat);
+                addBox(worldGroup, shOff, 24, w.y - 9.2, 1.6, 36, 8.2, resShutterMat);
+                addBox(worldGroup, shOff, 24, w.y + w.h + 1.0, 1.6, 36, 8.2, resShutterMat);
+              }
             }
             const pane = new THREE.Mesh(unitBoxGeo, glassMat);
             if (horiz) {
-              pane.position.set(w.x + w.w / 2, 44, w.y + w.h / 2);
-              pane.scale.set(Math.max(1, w.w - 4), 36, 2.5);
+              pane.position.set(w.x + w.w / 2, 42, w.y + w.h / 2);
+              pane.scale.set(Math.max(1, w.w - 4), 34, 2.2);
             } else {
-              pane.position.set(w.x + w.w / 2, 44, w.y + w.h / 2);
-              pane.scale.set(2.5, 36, Math.max(1, w.h - 4));
+              pane.position.set(w.x + w.w / 2, 42, w.y + w.h / 2);
+              pane.scale.set(2.2, 34, Math.max(1, w.h - 4));
             }
             pane.renderOrder = 2;
             pane.visible = !w.broken;
@@ -6222,6 +6655,27 @@
               const pz = isHoriz ? fcz : w.y + postR + frac * Math.max(0, w.h - postR * 2);
               queueStaticInstance("cyl", chainLinkSteelMat, px, 22.5, pz, postR, 45, postR);
               queueStaticInstance("dome", chainLinkSteelMat, px, 45, pz, postR * 1.1, postR * 0.8, postR * 1.1);
+            }
+          } else if (w.style === "wood_privacy") {
+            const isHoriz = w.w >= w.h;
+            const span = isHoriz ? w.w : w.h;
+            const cedarMat = getSimpleMat("woodPrivacyCedar", 0x8b6848, { roughness: 0.9 });
+            const postMat = getSimpleMat("woodPrivacyPost", 0x6b4e34, { roughness: 0.92 });
+            addBox(worldGroup, w.x, 0, w.y, w.w, 46, w.h, cedarMat);
+            if (isHoriz) {
+              addBox(worldGroup, w.x, 12, w.y - 0.6, w.w, 3, w.h + 1.2, postMat);
+              addBox(worldGroup, w.x, 34, w.y - 0.6, w.w, 3, w.h + 1.2, postMat);
+            } else {
+              addBox(worldGroup, w.x - 0.6, 12, w.y, w.w + 1.2, 3, w.h, postMat);
+              addBox(worldGroup, w.x - 0.6, 34, w.y, w.w + 1.2, 3, w.h, postMat);
+            }
+            const segCount = Math.max(1, Math.round(span / 48));
+            for (let pi = 0; pi <= segCount; pi++) {
+              const frac = pi / segCount;
+              const px = isHoriz ? w.x + 2 + frac * Math.max(0, w.w - 4) : w.x + w.w * 0.5;
+              const pz = isHoriz ? w.y + w.h * 0.5 : w.y + 2 + frac * Math.max(0, w.h - 4);
+              queueStaticInstance("box", postMat, px, 24.5, pz, 5.2, 49, 5.2);
+              queueStaticInstance("box", postMat, px, 49.8, pz, 6.4, 1.8, 6.4);
             }
           } else {
             addBox(worldGroup, w.x, 0, w.y, w.w, 38, w.h, fenceMat);
@@ -7179,6 +7633,135 @@
           const gateSteelMat = getSimpleMat("chainLinkSteel", 0x64748b, { roughness: 0.45, metalness: 0.6 });
           queueStaticInstance("cyl", gateSteelMat, pr.x, 23, pr.y, gr, 46, gr);
           queueStaticInstance("dome", gateSteelMat, pr.x, 46, pr.y, gr * 1.1, gr * 0.8, gr * 1.1);
+        } else if (pr.kind === "bed") {
+          const bcx = pr.x + pr.w / 2;
+          const bcz = pr.y + pr.h / 2;
+          pushContactShadow(bcx, bcz, pr.w + 6, pr.h + 6, 0.36);
+          const bedWoodMat = getSimpleMat("resBedWood", 0x5c3e26, { roughness: 0.72 });
+          const mattressMat = getSimpleMat("resMattress", 0xf4f1ea, { roughness: 0.9 });
+          const comforterMat = getSimpleMat("resComforter", 0x3b5875, { roughness: 0.85 });
+          const pillowMat = getSimpleMat("resPillow", 0xf8f6f0, { roughness: 0.92 });
+          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 8, pr.h, bedWoodMat);
+          addBox(worldGroup, pr.x + pr.w - 4, 8, pr.y, 4, 24, pr.h, bedWoodMat);
+          addBox(worldGroup, pr.x + 2, 8, pr.y + 2, pr.w - 6, 7.5, pr.h - 4, mattressMat);
+          addBox(worldGroup, pr.x + 1.5, 11, pr.y + 1.5, pr.w * 0.68, 5.2, pr.h - 3, comforterMat);
+          addBox(worldGroup, pr.x + pr.w - 17, 15.5, pr.y + 6, 11, 4.2, 16, pillowMat);
+          addBox(worldGroup, pr.x + pr.w - 17, 15.5, pr.y + pr.h - 22, 11, 4.2, 16, pillowMat);
+        } else if (pr.kind === "nightstand") {
+          // Exact surface top Y = 19.5 for flush loot placement
+          const ncx = pr.x + pr.w / 2;
+          const ncz = pr.y + pr.h / 2;
+          pushContactShadow(ncx, ncz, pr.w + 4, pr.h + 4, 0.36);
+          const nsWoodMat = getSimpleMat("resNsWood", 0x6b472d, { roughness: 0.68 });
+          const nsTopMat = getSimpleMat("resNsTop", 0x7a5436, { roughness: 0.56 });
+          const brassMat = getSimpleMat("resBrass", 0xd4a348, { metalness: 0.72, roughness: 0.32 });
+          addBox(worldGroup, pr.x + 1, 0, pr.y + 1, pr.w - 2, 17.5, pr.h - 2, nsWoodMat);
+          addBox(worldGroup, pr.x, 17.5, pr.y, pr.w, 2.0, pr.h, nsTopMat);
+          addBox(worldGroup, pr.x - 0.5, 11, pr.y + 3, 1.0, 4.5, pr.h - 6, nsTopMat);
+          addBox(worldGroup, pr.x - 0.5, 4, pr.y + 3, 1.0, 4.5, pr.h - 6, nsTopMat);
+          addBox(worldGroup, pr.x - 1.1, 12.6, ncz - 1, 0.8, 1.4, 2, brassMat);
+          addBox(worldGroup, pr.x - 1.1, 5.6, ncz - 1, 0.8, 1.4, 2, brassMat);
+        } else if (pr.kind === "dresser") {
+          // Exact surface top Y = 27.0 for flush loot placement
+          const dcx = pr.x + pr.w / 2;
+          const dcz = pr.y + pr.h / 2;
+          pushContactShadow(dcx, dcz, pr.w + 6, pr.h + 6, 0.36);
+          const drWoodMat = getSimpleMat("resDrWood", 0x5c3c24, { roughness: 0.66 });
+          const drTopMat = getSimpleMat("resDrTop", 0x704a2e, { roughness: 0.52 });
+          const brassMat = getSimpleMat("resBrass", 0xd4a348, { metalness: 0.72, roughness: 0.32 });
+          addBox(worldGroup, pr.x + 1, 0, pr.y + 1, pr.w - 2, 25.0, pr.h - 2, drWoodMat);
+          addBox(worldGroup, pr.x, 25.0, pr.y, pr.w, 2.0, pr.h, drTopMat);
+          for (let ri = 0; ri < 3; ri++) {
+            const ry = 3.5 + ri * 7.2;
+            addBox(worldGroup, pr.x - 0.5, ry, pr.y + 3, 1.0, 5.2, pr.h * 0.43, drTopMat);
+            addBox(worldGroup, pr.x - 0.5, ry, pr.y + pr.h * 0.53, 1.0, 5.2, pr.h * 0.43 - 3, drTopMat);
+            addBox(worldGroup, pr.x - 1.1, ry + 1.9, pr.y + pr.h * 0.25, 0.8, 1.2, 3.0, brassMat);
+            addBox(worldGroup, pr.x - 1.1, ry + 1.9, pr.y + pr.h * 0.72, 0.8, 1.2, 3.0, brassMat);
+          }
+        } else if (pr.kind === "sofa") {
+          const scx = pr.x + pr.w / 2;
+          const scz = pr.y + pr.h / 2;
+          pushContactShadow(scx, scz, pr.w + 6, pr.h + 6, 0.36);
+          const sofaMat = getSimpleMat("resSofa", 0x4b5c6e, { roughness: 0.86 });
+          const cushionMat = getSimpleMat("resSofaCush", 0x5c7084, { roughness: 0.88 });
+          const throwMat = getSimpleMat("resThrow", 0xc88a4b, { roughness: 0.88 });
+          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 9, pr.h, sofaMat);
+          addBox(worldGroup, pr.x, 9, pr.y, 7.5, 16, pr.h, sofaMat);
+          addBox(worldGroup, pr.x, 9, pr.y, pr.w, 8.5, 5.5, sofaMat);
+          addBox(worldGroup, pr.x, 9, pr.y + pr.h - 5.5, pr.w, 8.5, 5.5, sofaMat);
+          addBox(worldGroup, pr.x + 7.5, 9, pr.y + 6, pr.w - 8.5, 4.2, (pr.h - 14) * 0.5, cushionMat);
+          addBox(worldGroup, pr.x + 7.5, 9, pr.y + 7 + (pr.h - 14) * 0.5, pr.w - 8.5, 4.2, (pr.h - 14) * 0.5, cushionMat);
+          addBox(worldGroup, pr.x + 8.5, 13.2, pr.y + 8, 5.5, 5.5, 7, throwMat);
+        } else if (pr.kind === "coffee_table") {
+          // Exact surface top Y = 14.5 for flush loot placement
+          const ccx = pr.x + pr.w / 2;
+          const ccz = pr.y + pr.h / 2;
+          pushContactShadow(ccx, ccz, pr.w + 4, pr.h + 4, 0.36);
+          const ctMat = getSimpleMat("resCtWood", 0x7c5636, { roughness: 0.56 });
+          const ctLegMat = getSimpleMat("resCtLeg", 0x453020, { roughness: 0.72 });
+          for (const lx0 of [pr.x + 2, pr.x + pr.w - 4.4]) {
+            for (const lz0 of [pr.y + 2, pr.y + pr.h - 4.4]) {
+              addBox(worldGroup, lx0, 0, lz0, 2.4, 12.5, 2.4, ctLegMat);
+            }
+          }
+          addBox(worldGroup, pr.x + 2, 4.5, pr.y + 2, pr.w - 4, 1.4, pr.h - 4, ctLegMat);
+          addBox(worldGroup, pr.x, 12.5, pr.y, pr.w, 2.0, pr.h, ctMat);
+        } else if (pr.kind === "tv_stand") {
+          // Exact surface top Y = 18.0 (slim TV mounted near East edge so loot sits flush in front)
+          const tcx = pr.x + pr.w / 2;
+          const tcz = pr.y + pr.h / 2;
+          pushContactShadow(tcx, tcz, pr.w + 4, pr.h + 4, 0.36);
+          const tvCabMat = getSimpleMat("resTvCab", 0x3b3530, { roughness: 0.65 });
+          const tvScreenMat = getSimpleMat("resTvScreen", 0x111827, { roughness: 0.25, metalness: 0.45 });
+          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 16.0, pr.h, tvCabMat);
+          addBox(worldGroup, pr.x - 0.6, 16.0, pr.y - 0.6, pr.w + 1.2, 2.0, pr.h + 1.2, tvCabMat);
+          addBox(worldGroup, pr.x + pr.w - 5.5, 18.0, pr.y + 7, 2.6, 22, pr.h - 14, tvScreenMat);
+        } else if (pr.kind === "kitchen_counter") {
+          // Exact surface top Y = 26.0 for flush loot placement
+          const kcx = pr.x + pr.w / 2;
+          const kcz = pr.y + pr.h / 2;
+          pushContactShadow(kcx, kcz, pr.w + 4, pr.h + 4, 0.36);
+          const kCabMat = getSimpleMat("resKCab", 0xddd4c6, { roughness: 0.72 });
+          const kTopMat = getSimpleMat("resKTop", 0x8b867f, { roughness: 0.42, metalness: 0.08 });
+          const brassMat = getSimpleMat("resBrass", 0xd4a348, { metalness: 0.72, roughness: 0.32 });
+          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 23.6, pr.h - 1, kCabMat);
+          addBox(worldGroup, pr.x - 0.5, 23.6, pr.y - 0.5, pr.w + 1, 2.4, pr.h + 1, kTopMat);
+          addBox(worldGroup, pr.x, 26.0, pr.y, pr.w, 5.0, 2.2, kTopMat);
+          for (let dx = pr.x + 14; dx < pr.x + pr.w - 10; dx += 24) {
+            addBox(worldGroup, dx, 18, pr.y + pr.h - 1, 2.4, 1.0, 1.0, brassMat);
+          }
+        } else if (pr.kind === "porch_post") {
+          const whiteMat = getSimpleMat("resPorchWhite", 0xf1ede6, { roughness: 0.7 });
+          addBox(worldGroup, pr.x - 4.5, 2.4, pr.y - 4.5, 9, 4.5, 9, whiteMat);
+          addBox(worldGroup, pr.x - 3.2, 6.9, pr.y - 3.2, 6.4, 65.5, 6.4, whiteMat);
+          addBox(worldGroup, pr.x - 4.5, 72.4, pr.y - 4.5, 9, 4.2, 9, whiteMat);
+        } else if (pr.kind === "mailbox") {
+          const mbPostMat = getSimpleMat("resMbPost", 0x6e4e34, { roughness: 0.9 });
+          const mbBoxMat = getSimpleMat("resMbBox", 0x2f3b4a, { roughness: 0.45, metalness: 0.5 });
+          const mbFlagMat = getBasicMat("resMbFlag", 0xdc2626);
+          pushContactShadow(pr.x, pr.y, 12, 12, 0.28);
+          addBox(worldGroup, pr.x - 2, 0, pr.y - 2, 4, 28, 4, mbPostMat);
+          addBox(worldGroup, pr.x - 4.2, 28, pr.y - 7, 8.4, 7.2, 14, mbBoxMat);
+          addBox(worldGroup, pr.x + 4.2, 31, pr.y - 1, 1.0, 5.5, 1.6, mbFlagMat);
+        } else if (pr.kind === "patio_table") {
+          const ptcx = pr.x + pr.w / 2;
+          const ptcz = pr.y + pr.h / 2;
+          pushContactShadow(ptcx, ptcz, pr.w + 6, pr.h + 6, 0.28);
+          const ptMat = getSimpleMat("resPatioWood", 0x8b6747, { roughness: 0.78 });
+          for (const lx0 of [pr.x + 3, pr.x + pr.w - 6]) {
+            for (const lz0 of [pr.y + 3, pr.y + pr.h - 6]) {
+              addBox(worldGroup, lx0, 0, lz0, 3, 20, 3, benchMetalMat);
+            }
+          }
+          addBox(worldGroup, pr.x, 20, pr.y, pr.w, 2.2, pr.h, ptMat);
+        } else if (pr.kind === "grill") {
+          const gcx = pr.x + pr.w / 2;
+          const gcz = pr.y + pr.h / 2;
+          pushContactShadow(gcx, gcz, pr.w + 6, pr.h + 6, 0.28);
+          const grillMat = getSimpleMat("resGrillBody", 0x1e222a, { roughness: 0.42, metalness: 0.65 });
+          addBox(worldGroup, pr.x + 2, 0, pr.y + 2, pr.w - 4, 18, pr.h - 4, grillMat);
+          addBox(worldGroup, pr.x, 18, pr.y, pr.w, 7, pr.h, grillMat);
+          addBox(worldGroup, pr.x + 4, 25, pr.y + pr.h - 2, pr.w - 8, 2.5, 2.5, metalMat);
         } else if (pr.kind === "dumpster") {
           const dcx = pr.x + pr.w / 2;
           const dcz = pr.y + pr.h / 2;
@@ -8499,7 +9082,7 @@
       const def = item.def || {};
       const color = new THREE.Color(def.color || "#f5b942").getHex();
       const group = new THREE.Group();
-      const baseY = item.onDesk ? 28.65 : (def.id === "atm_cash" ? 0 : WORLD_POLISH.lootSurfaceTopY);
+      const baseY = item.surfaceY != null ? item.surfaceY : (item.onDesk ? 28.65 : (def.id === "atm_cash" ? 0 : WORLD_POLISH.lootSurfaceTopY));
       const mat = getSimpleMat(`loot_${def.id || "x"}`, color, {
         emissive: color,
         emissiveIntensity: 0.28
@@ -9452,7 +10035,7 @@
         let entry = camMeshes.get(cam.id);
         if (!entry) {
           const camLot = findLotAt(bp.lots || [], cam.x, cam.y, cam.lotId);
-          const ceilY = camLot && camLot.isIndoor ? getLotWallHeight(camLot) - 0.15 : 76;
+          const ceilY = cam.mountY != null ? cam.mountY : (camLot && camLot.isIndoor ? getLotWallHeight(camLot) - 0.15 : 76);
           const pivot = new THREE.Group();
           pivot.position.set(cam.x, ceilY, cam.y);
           const mountMat = getSimpleMat("camMount", 0x334155);
@@ -9540,14 +10123,25 @@
         for (const d of doorList) {
           const g = new THREE.Group();
           const isVault = d.variant === "vault" || d.label === "VAULT";
+          const dLot = (bp.lots || []).find((ll) => ll.id === d.lotId);
+          const isResidential = d.style === "residential" || (dLot && dLot.type === "residential_home");
           const horiz = d.w >= d.h;
           const cx = d.x + d.w / 2;
           const cz = d.y + d.h / 2;
-          const frameMatD = getSimpleMat("secDoorFrame", 0x111827, { roughness: 0.45, metalness: 0.55 });
-          const leafMat = getSimpleMat(isVault ? "vaultDoorLeaf" : "secDoorLeaf", isVault ? 0x9aa8bc : 0x7c8a9e, { map: brushedMetalDoorTex, metalness: 0.55, roughness: 0.44 });
-          const panelMat = getSimpleMat("secDoorPanel", 0x1e2633, { metalness: 0.35, roughness: 0.6 });
+          const frameMatD = isResidential
+            ? getSimpleMat("resDoorTrim", 0xf1ede6, { roughness: 0.72 })
+            : getSimpleMat("secDoorFrame", 0x111827, { roughness: 0.45, metalness: 0.55 });
+          const resLeafHex = dLot && dLot.variant === "brick_ranch" ? 0x244234 : dLot && dLot.variant === "craftsman_sage" ? 0x24344c : 0x6e262c;
+          const leafMat = isResidential
+            ? getSimpleMat(`resDoorLeaf_${dLot ? dLot.variant : "def"}`, resLeafHex, { roughness: 0.65 })
+            : getSimpleMat(isVault ? "vaultDoorLeaf" : "secDoorLeaf", isVault ? 0x9aa8bc : 0x7c8a9e, { map: brushedMetalDoorTex, metalness: 0.55, roughness: 0.44 });
+          const panelMat = isResidential
+            ? getSimpleMat(`resDoorPanel_${dLot ? dLot.variant : "def"}`, resLeafHex, { roughness: 0.78 })
+            : getSimpleMat("secDoorPanel", 0x1e2633, { metalness: 0.35, roughness: 0.6 });
           const stripeMat = getBasicMat(isVault ? "vaultStripe" : "secDoorStripe", isVault ? 0xf5b942 : 0xf97316);
-          const hwMat = getSimpleMat("secDoorHw", 0xb8c4d4, { metalness: 0.72, roughness: 0.28 });
+          const hwMat = isResidential
+            ? getSimpleMat("resBrass", 0xd4a348, { metalness: 0.72, roughness: 0.32 })
+            : getSimpleMat("secDoorHw", 0xb8c4d4, { metalness: 0.72, roughness: 0.28 });
           const plateMat = getSimpleMat("secDoorPlate", 0x475569, { metalness: 0.6, roughness: 0.4 });
 
           const thick = horiz ? d.h : d.w;
@@ -9560,51 +10154,70 @@
             addBox(g, d.x, 0, d.y - 1.2, jambThick, 72, d.h + 2.4, frameMatD);
             addBox(g, d.x + d.w - jambThick, 0, d.y - 1.2, jambThick, 72, d.h + 2.4, frameMatD);
             addBox(g, d.x - 0.5, 68.5, d.y - 1.4, d.w + 1.0, 3.8, d.h + 2.8, frameMatD);
-            // Recessed brushed-metal door leaf
             const leafZ = cz - leafThick / 2;
             const leafW = Math.max(4, d.w - jambThick * 2);
             addBox(g, d.x + jambThick, 0, leafZ, leafW, 68.5, leafThick, leafMat);
-            // Upper/lower recessed molding panels
-            addBox(g, d.x + jambThick + 3, 44, leafZ - 0.45, Math.max(2, leafW - 6), 18, leafThick + 0.9, panelMat);
-            addBox(g, d.x + jambThick + 3, 8, leafZ - 0.45, Math.max(2, leafW - 6), 20, leafThick + 0.9, panelMat);
-            // Slimmer recessed accent/warning strip
-            addBox(g, d.x + jambThick + 1.5, 35.5, leafZ - 0.55, Math.max(2, leafW - 3), 3.5, leafThick + 1.1, stripeMat);
-            // Horizontal metallic crash/push-bar on two mounting brackets
-            const pushW = Math.max(8, leafW * 0.56);
-            const pushX = cx - pushW / 2;
-            addBox(g, pushX, 28.5, leafZ - 2.1, pushW, 2.4, leafThick + 4.2, hwMat);
-            addBox(g, pushX, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
-            addBox(g, pushX + pushW - 2.8, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
-            // Metallic lock plate / cylinder escutcheon & keypad
-            const barX = d.x + d.w - jambThick - Math.min(10, leafW * 0.25);
-            addBox(g, barX - 0.5, 39.5, leafZ - 0.9, 5.2, 9.5, leafThick + 1.8, getSimpleMat("keypad", 0x0f172a));
-            addBox(g, barX + 0.8, 45.2, leafZ - 1.1, 2.6, 2.0, leafThick + 2.2, getBasicMat("kpLed", 0xf5b942));
-            addBox(g, barX - 4.8, 29.0, leafZ - 0.85, 3.2, 6.2, leafThick + 1.7, plateMat);
+            if (isResidential) {
+              // 4-panel recessed wood molding + brass knob (no crash bar, stripe, or keypad)
+              const pw = Math.max(2, leafW * 0.36);
+              addBox(g, d.x + jambThick + 3, 42, leafZ - 0.4, pw, 19, leafThick + 0.8, panelMat);
+              addBox(g, d.x + d.w - jambThick - pw - 3, 42, leafZ - 0.4, pw, 19, leafThick + 0.8, panelMat);
+              addBox(g, d.x + jambThick + 3, 10, leafZ - 0.4, pw, 24, leafThick + 0.8, panelMat);
+              addBox(g, d.x + d.w - jambThick - pw - 3, 10, leafZ - 0.4, pw, 24, leafThick + 0.8, panelMat);
+              const knobX = d.x + d.w - jambThick - 6;
+              addBox(g, knobX - 1.5, 31.5, leafZ - 2.2, 3.0, 3.0, leafThick + 4.4, hwMat);
+            } else {
+              // Upper/lower recessed molding panels
+              addBox(g, d.x + jambThick + 3, 44, leafZ - 0.45, Math.max(2, leafW - 6), 18, leafThick + 0.9, panelMat);
+              addBox(g, d.x + jambThick + 3, 8, leafZ - 0.45, Math.max(2, leafW - 6), 20, leafThick + 0.9, panelMat);
+              // Slimmer recessed accent/warning strip
+              addBox(g, d.x + jambThick + 1.5, 35.5, leafZ - 0.55, Math.max(2, leafW - 3), 3.5, leafThick + 1.1, stripeMat);
+              // Horizontal metallic crash/push-bar on two mounting brackets
+              const pushW = Math.max(8, leafW * 0.56);
+              const pushX = cx - pushW / 2;
+              addBox(g, pushX, 28.5, leafZ - 2.1, pushW, 2.4, leafThick + 4.2, hwMat);
+              addBox(g, pushX, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
+              addBox(g, pushX + pushW - 2.8, 27.6, leafZ - 1.2, 2.8, 4.2, leafThick + 2.4, plateMat);
+              // Metallic lock plate / cylinder escutcheon & keypad
+              const barX = d.x + d.w - jambThick - Math.min(10, leafW * 0.25);
+              addBox(g, barX - 0.5, 39.5, leafZ - 0.9, 5.2, 9.5, leafThick + 1.8, getSimpleMat("keypad", 0x0f172a));
+              addBox(g, barX + 0.8, 45.2, leafZ - 1.1, 2.6, 2.0, leafThick + 2.2, getBasicMat("kpLed", 0xf5b942));
+              addBox(g, barX - 4.8, 29.0, leafZ - 0.85, 3.2, 6.2, leafThick + 1.7, plateMat);
+            }
           } else {
             // Thicker stepped frame/casing trim proud by 1.2 past wall face
             addBox(g, d.x - 1.2, 0, d.y, d.w + 2.4, 72, jambThick, frameMatD);
             addBox(g, d.x - 1.2, 0, d.y + d.h - jambThick, d.w + 2.4, 72, jambThick, frameMatD);
             addBox(g, d.x - 1.4, 68.5, d.y - 0.5, d.w + 2.8, 3.8, d.h + 1.0, frameMatD);
-            // Recessed brushed-metal door leaf
             const leafX = cx - leafThick / 2;
             const leafD = Math.max(4, d.h - jambThick * 2);
             addBox(g, leafX, 0, d.y + jambThick, leafThick, 68.5, leafD, leafMat);
-            // Upper/lower recessed molding panels
-            addBox(g, leafX - 0.45, 44, d.y + jambThick + 3, leafThick + 0.9, 18, Math.max(2, leafD - 6), panelMat);
-            addBox(g, leafX - 0.45, 8, d.y + jambThick + 3, leafThick + 0.9, 20, Math.max(2, leafD - 6), panelMat);
-            // Slimmer recessed accent/warning strip
-            addBox(g, leafX - 0.55, 35.5, d.y + jambThick + 1.5, leafThick + 1.1, 3.5, Math.max(2, leafD - 3), stripeMat);
-            // Horizontal metallic crash/push-bar on two mounting brackets
-            const pushD = Math.max(8, leafD * 0.56);
-            const pushZ = cz - pushD / 2;
-            addBox(g, leafX - 2.1, 28.5, pushZ, leafThick + 4.2, 2.4, pushD, hwMat);
-            addBox(g, leafX - 1.2, 27.6, pushZ, leafThick + 2.4, 4.2, 2.8, plateMat);
-            addBox(g, leafX - 1.2, 27.6, pushZ + pushD - 2.8, leafThick + 2.4, 4.2, 2.8, plateMat);
-            // Metallic lock plate / cylinder escutcheon & keypad
-            const barZ = d.y + d.h - jambThick - Math.min(10, leafD * 0.25);
-            addBox(g, leafX - 0.9, 39.5, barZ - 0.5, leafThick + 1.8, 9.5, 5.2, getSimpleMat("keypad", 0x0f172a));
-            addBox(g, leafX - 1.1, 45.2, barZ + 0.8, leafThick + 2.2, 2.0, 2.6, getBasicMat("kpLed", 0xf5b942));
-            addBox(g, leafX - 0.85, 29.0, barZ - 4.8, leafThick + 1.7, 6.2, 3.2, plateMat);
+            if (isResidential) {
+              const pd = Math.max(2, leafD * 0.36);
+              addBox(g, leafX - 0.4, 42, d.y + jambThick + 3, leafThick + 0.8, 19, pd, panelMat);
+              addBox(g, leafX - 0.4, 42, d.y + d.h - jambThick - pd - 3, leafThick + 0.8, 19, pd, panelMat);
+              addBox(g, leafX - 0.4, 10, d.y + jambThick + 3, leafThick + 0.8, 24, pd, panelMat);
+              addBox(g, leafX - 0.4, 10, d.y + d.h - jambThick - pd - 3, leafThick + 0.8, 24, pd, panelMat);
+              const knobZ = d.y + d.h - jambThick - 6;
+              addBox(g, leafX - 2.2, 31.5, knobZ - 1.5, leafThick + 4.4, 3.0, 3.0, hwMat);
+            } else {
+              // Upper/lower recessed molding panels
+              addBox(g, leafX - 0.45, 44, d.y + jambThick + 3, leafThick + 0.9, 18, Math.max(2, leafD - 6), panelMat);
+              addBox(g, leafX - 0.45, 8, d.y + jambThick + 3, leafThick + 0.9, 20, Math.max(2, leafD - 6), panelMat);
+              // Slimmer recessed accent/warning strip
+              addBox(g, leafX - 0.55, 35.5, d.y + jambThick + 1.5, leafThick + 1.1, 3.5, Math.max(2, leafD - 3), stripeMat);
+              // Horizontal metallic crash/push-bar on two mounting brackets
+              const pushD = Math.max(8, leafD * 0.56);
+              const pushZ = cz - pushD / 2;
+              addBox(g, leafX - 2.1, 28.5, pushZ, leafThick + 4.2, 2.4, pushD, hwMat);
+              addBox(g, leafX - 1.2, 27.6, pushZ, leafThick + 2.4, 4.2, 2.8, plateMat);
+              addBox(g, leafX - 1.2, 27.6, pushZ + pushD - 2.8, leafThick + 2.4, 4.2, 2.8, plateMat);
+              // Metallic lock plate / cylinder escutcheon & keypad
+              const barZ = d.y + d.h - jambThick - Math.min(10, leafD * 0.25);
+              addBox(g, leafX - 0.9, 39.5, barZ - 0.5, leafThick + 1.8, 9.5, 5.2, getSimpleMat("keypad", 0x0f172a));
+              addBox(g, leafX - 1.1, 45.2, barZ + 0.8, leafThick + 2.2, 2.0, 2.6, getBasicMat("kpLed", 0xf5b942));
+              addBox(g, leafX - 0.85, 29.0, barZ - 4.8, leafThick + 1.7, 6.2, 3.2, plateMat);
+            }
           }
 
           let led = null;
@@ -10714,6 +11327,15 @@
           } else if (z.kind === "park") {
             mctx.fillStyle = "#1f4733";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "lawn") {
+            mctx.fillStyle = "#244a32";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "driveway") {
+            mctx.fillStyle = "#3e4654";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
+          } else if (z.kind === "porch") {
+            mctx.fillStyle = "#6b513b";
+            mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
           } else if (z.kind === "pond" || z.kind === "water") {
             mctx.fillStyle = "#1e4e79";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
@@ -10735,6 +11357,7 @@
 
         // Lots
         for (const l of bp.lots || []) {
+          if (l.type === "residential_home") continue;
           let color = "#273041";
           if (l.type === "park") color = "#1f4733";
           else if (l.type === "bank") color = "#544323";
@@ -10765,7 +11388,7 @@
         // Interior floors, extra rooms & vaults
         for (const z of bp.zones || []) {
           if (z.kind === "floor") {
-            mctx.fillStyle = z.theme === "bank" ? "#3b3629" : z.theme === "jewelry" ? "#3d2c48" : z.theme === "tech" ? "#213347" : z.theme === "pawn" ? "#383024" : z.theme === "diner" ? "#473129" : z.theme === "gas_station" ? "#334155" : z.theme === "liquor" ? "#33243b" : "#2f3746";
+            mctx.fillStyle = z.theme === "bank" ? "#3b3629" : z.theme === "jewelry" ? "#3d2c48" : z.theme === "tech" ? "#213347" : z.theme === "pawn" ? "#383024" : z.theme === "diner" ? "#473129" : z.theme === "gas_station" ? "#334155" : z.theme === "liquor" ? "#33243b" : z.theme === "res_hardwood" ? "#6b523e" : z.theme === "res_tile" ? "#5c5248" : z.theme === "res_carpet" ? "#755c48" : "#2f3746";
             mctx.fillRect(z.x * scale, z.y * scale, z.w * scale, z.h * scale);
           } else if (z.kind === "gas_forecourt") {
             mctx.fillStyle = "#3d4554";
