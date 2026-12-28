@@ -8375,15 +8375,18 @@
       swAdj[a].push(b);
       swAdj[b].push(a);
     }
-    const findNearestSidewalkId = (px, py) => {
-      let best = 0;
+    const findNearestSidewalkId = (px, py, skipPerimeter = false) => {
+      let best = -1;
       let bestD = Infinity;
       for (let i = 0; i < sidewalkNodes.length; i++) {
         const sn = sidewalkNodes[i];
+        if (skipPerimeter && sn.isPerimeterSidewalk) continue;
         const d = Math.hypot(px - sn.x, py - sn.y);
         if (d < bestD) { bestD = d; best = i; }
       }
-      return best;
+      if (best >= 0) return best;
+      if (skipPerimeter) return findNearestSidewalkId(px, py, false);
+      return 0;
     };
 
     // Deterministic free-roam / jaywalker waypoints cutting across roads & interior blocks
@@ -8483,7 +8486,7 @@
       const cxLot = lr ? lr.x + lr.w * 0.5 : spawn.x;
       const cyLot = lr ? lr.y + lr.h * 0.5 : spawn.y;
       const d0 = lot.doors && lot.doors[0];
-      const nodeId = findNearestSidewalkId(d0 ? d0.x : cxLot, d0 ? d0.y : cyLot);
+      const nodeId = findNearestSidewalkId(d0 ? d0.x : cxLot, d0 ? d0.y : cyLot, true);
       return { lotId: lot.id, nodeId, cx: cxLot, cy: cyLot };
     });
 
@@ -8906,6 +8909,208 @@
       }
     }
 
+    // Priority 4: Emit deterministic roamingCivSpawns (interior sidewalk graph) and shopBrowseAnchors (unlocked commercial shops only)
+    const roamingCivSpawns = [];
+    const shopBrowseAnchors = [];
+    {
+      const clearOfAllWalls = (cx, cy, rProp, rCounter) => {
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w.shape === "diagonal") continue;
+          const rad = w.kind === "counter" ? rCounter : rProp;
+          const clx = Math.max(w.x, Math.min(cx, w.x + w.w));
+          const cly = Math.max(w.y, Math.min(cy, w.y + w.h));
+          const dx = cx - clx;
+          const dy = cy - cly;
+          if (dx * dx + dy * dy < rad * rad) return false;
+        }
+        for (let i = 0; i < lockedDoors.length; i++) {
+          const d = lockedDoors[i];
+          const clx = Math.max(d.x, Math.min(cx, d.x + d.w));
+          const cly = Math.max(d.y, Math.min(cy, d.y + d.h));
+          const dx = cx - clx;
+          const dy = cy - cly;
+          if (dx * dx + dy * dy < rProp * rProp) return false;
+        }
+        return true;
+      };
+      const isInsideAnyBuilding = (px, py, padB = 6) => {
+        for (let i = 0; i < lots.length; i++) {
+          const lot = lots[i];
+          if (!lot || !lot.isIndoor) continue;
+          const parts = Array.isArray(lot.buildingParts) && lot.buildingParts.length
+            ? lot.buildingParts
+            : [lot.buildingRect, lot.extraRect].filter(Boolean);
+          for (let j = 0; j < parts.length; j++) {
+            const br = parts[j];
+            if (!br) continue;
+            if (px >= br.x - padB && px <= br.x + br.w + padB && py >= br.y - padB && py <= br.y + br.h + padB) return true;
+          }
+        }
+        return false;
+      };
+      const isInAnyVaultRoom = (px, py, padV = 4) => {
+        for (let i = 0; i < rooms.length; i++) {
+          const r = rooms[i];
+          if (r.kind !== "vault") continue;
+          if (px >= r.x - padV && px <= r.x + r.w + padV && py >= r.y - padV && py <= r.y + r.h + padV) return true;
+        }
+        return false;
+      };
+
+      // 1. Roaming civilian spawn points on interior (non-perimeter) connected sidewalk nodes
+      const spawnCandidates = [];
+      for (let i = 0; i < sidewalkNodes.length; i++) {
+        const sn = sidewalkNodes[i];
+        if (!sn || sn.isPerimeterSidewalk) continue;
+        if (!swAdj[sn.id] || swAdj[sn.id].length === 0) continue;
+        if (Math.hypot(sn.x - spawn.x, sn.y - spawn.y) < 90) continue;
+        if (nearAnyDoor(sn.x, sn.y, 24)) continue;
+        let sx = sn.x;
+        let sy = sn.y;
+        let ok = clearOfAllWalls(sx, sy, 13, 10) && !isInsideAnyBuilding(sx, sy, 6);
+        if (!ok) {
+          for (let d = 6; d <= 20 && !ok; d += 4) {
+            for (let k = 0; k < 8; k++) {
+              const ang = (k / 8) * Math.PI * 2;
+              const nx = sn.x + Math.cos(ang) * d;
+              const ny = sn.y + Math.sin(ang) * d;
+              if (nearAnyDoor(nx, ny, 22)) continue;
+              if (clearOfAllWalls(nx, ny, 13, 10) && !isInsideAnyBuilding(nx, ny, 6)) {
+                sx = nx;
+                sy = ny;
+                ok = true;
+                break;
+              }
+            }
+          }
+        }
+        if (ok) spawnCandidates.push({ nodeId: sn.id, x: sx, y: sy });
+      }
+      const rcSpawnRng = createRng(`${seed}_roaming_civ_spawns_${citySize}_${cityShape}`);
+      for (let i = spawnCandidates.length - 1; i > 0; i--) {
+        const j = Math.floor(rcSpawnRng.next() * (i + 1));
+        const tmp = spawnCandidates[i];
+        spawnCandidates[i] = spawnCandidates[j];
+        spawnCandidates[j] = tmp;
+      }
+      const pickWithSpacing = (minDist) => {
+        for (let i = 0; i < spawnCandidates.length && roamingCivSpawns.length < 24; i++) {
+          const c = spawnCandidates[i];
+          if (roamingCivSpawns.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < minDist)) continue;
+          roamingCivSpawns.push({ id: `rcsp_${roamingCivSpawns.length}`, nodeId: c.nodeId, x: c.x, y: c.y });
+        }
+      };
+      pickWithSpacing(90);
+      if (roamingCivSpawns.length < 16) pickWithSpacing(45);
+
+      // 2. Shop browse anchors strictly inside unlocked commercial main public rooms (never residential_home, never vault)
+      const allowedShopTypes = new Set(
+        (TUNING.civilians && TUNING.civilians.shopBrowse && TUNING.civilians.shopBrowse.commercialTypes) ||
+        ["restaurant", "corner_store", "gas_station", "liquor_store", "electronics", "pawn_shop"]
+      );
+      const shopRng = createRng(`${seed}_shop_browse_${citySize}_${cityShape}`);
+      const isDoorLocked = (dx, dy) => {
+        for (let i = 0; i < lockedDoors.length; i++) {
+          const ld = lockedDoors[i];
+          if (Math.hypot((ld.x + ld.w * 0.5) - dx, (ld.y + ld.h * 0.5) - dy) < 24) return true;
+        }
+        return false;
+      };
+      const nearLotDoor = (lot, px, py, rad) => {
+        for (const d of lot.doors || []) {
+          if (Math.hypot(d.x - px, d.y - py) < rad) return true;
+        }
+        for (const ld of lockedDoors) {
+          if (Math.hypot((ld.x + ld.w * 0.5) - px, (ld.y + ld.h * 0.5) - py) < rad) return true;
+        }
+        for (const idr of interiorDoors) {
+          if (Math.hypot(idr.x - px, idr.y - py) < rad) return true;
+        }
+        return false;
+      };
+      for (let li = 0; li < lots.length; li++) {
+        const lot = lots[li];
+        if (!lot || !lot.isIndoor || !allowedShopTypes.has(lot.type)) continue;
+        const mainRoom = rooms.find((r) => r.lotId === lot.id && r.kind === "main");
+        if (!mainRoom) continue;
+        const doors = (lot.doors || []).filter((d) => !isDoorLocked(d.x, d.y));
+        if (!doors.length) continue;
+
+        let chosenEntry = null;
+        for (let di = 0; di < doors.length; di++) {
+          const door = doors[di];
+          let nx = 0;
+          let ny = 1;
+          if (door.side === "N") { nx = 0; ny = -1; }
+          else if (door.side === "S") { nx = 0; ny = 1; }
+          else if (door.side === "W") { nx = -1; ny = 0; }
+          else if (door.side === "E") { nx = 1; ny = 0; }
+          const tx = -ny;
+          const ty = nx;
+          for (const lat of [0, 10, -10]) {
+            const ex = door.x + nx * 36 + tx * lat;
+            const ey = door.y + ny * 36 + ty * lat;
+            const ix = door.x - nx * 34 + tx * lat;
+            const iy = door.y - ny * 34 + ty * lat;
+            if (clearOfAllWalls(ex, ey, 13, 12) && clearOfAllWalls(ix, iy, 13, 12) && !isInAnyVaultRoom(ix, iy, 4)) {
+              chosenEntry = {
+                doorX: door.x,
+                doorY: door.y,
+                entryX: ex,
+                entryY: ey,
+                insideX: ix,
+                insideY: iy,
+                doorNodeId: findNearestSidewalkId(ex, ey, true)
+              };
+              break;
+            }
+          }
+          if (chosenEntry) break;
+        }
+        if (!chosenEntry) continue;
+
+        const cands = [];
+        for (let py = mainRoom.y + 28; py <= mainRoom.y + mainRoom.h - 28; py += 28) {
+          for (let px = mainRoom.x + 28; px <= mainRoom.x + mainRoom.w - 28; px += 28) {
+            if (isInAnyVaultRoom(px, py, 6)) continue;
+            if (!clearOfAllWalls(px, py, 16, 16)) continue;
+            if (nearLotDoor(lot, px, py, 44)) continue;
+            if (civilians.some((cv) => Math.hypot(cv.x - px, cv.y - py) < 40)) continue;
+            cands.push({ x: px, y: py });
+          }
+        }
+        for (let i = cands.length - 1; i > 0; i--) {
+          const j = Math.floor(shopRng.next() * (i + 1));
+          const tmp = cands[i];
+          cands[i] = cands[j];
+          cands[j] = tmp;
+        }
+        const lotPicked = [];
+        for (let i = 0; i < cands.length && lotPicked.length < 2; i++) {
+          const c = cands[i];
+          if (lotPicked.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < 56)) continue;
+          lotPicked.push(c);
+          shopBrowseAnchors.push({
+            id: `sba_${shopBrowseAnchors.length}`,
+            lotId: lot.id,
+            lotType: lot.type,
+            roomId: mainRoom.id,
+            x: c.x,
+            y: c.y,
+            entryX: chosenEntry.entryX,
+            entryY: chosenEntry.entryY,
+            insideX: chosenEntry.insideX,
+            insideY: chosenEntry.insideY,
+            doorX: chosenEntry.doorX,
+            doorY: chosenEntry.doorY,
+            doorNodeId: chosenEntry.doorNodeId,
+            facing: Math.atan2(mainRoom.y + mainRoom.h * 0.5 - c.y, mainRoom.x + mainRoom.w * 0.5 - c.x)
+          });
+        }
+      }
+    }
+
     // Compute tight activeBounds wrapping all active tiles, perimeter walls, roads, and corner transition lots
     let abMinX = Infinity;
     let abMinY = Infinity;
@@ -8994,6 +9199,8 @@
       cameras: keptCameras,
       securityPanels,
       civilians,
+      roamingCivSpawns,
+      shopBrowseAnchors,
       lockedDoors,
       interiorDoors,
       rooms,
@@ -9586,6 +9793,8 @@
       cameras: [],
       securityPanels: [],
       civilians: [],
+      roamingCivSpawns: [],
+      shopBrowseAnchors: [],
       lockedDoors: [],
       interiorDoors: [],
       rooms,
@@ -9640,6 +9849,8 @@
         cameras: bp.cameras.length,
         securityPanels: (bp.securityPanels || []).length,
         civilians: (bp.civilians || []).length,
+        roamingCivSpawns: (bp.roamingCivSpawns || []).length,
+        shopBrowseAnchors: (bp.shopBrowseAnchors || []).length,
         lockedDoors: (bp.lockedDoors || []).length,
         rooms: (bp.rooms || []).length,
         windows: (bp.windows || []).length,

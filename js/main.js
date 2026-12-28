@@ -59,7 +59,7 @@
   let avDragX = 0;
   let avDragY = 0;
   let avHiddenEls = [];
-  const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "player"];
+  const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "civ_commuter", "civ_shopper", "civ_jogger", "player"];
   const AV_POSES = ["idle", "walk", "sprint", "aim", "calling", "scared", "knockout", "downed"];
   const AV_MODES = ["human", "lineup", "van", "van_scale"];
   const AV_PRESETS = ["three_quarter", "front", "side", "back", "lineup", "van_hero", "van_rear"];
@@ -1258,6 +1258,11 @@
       else if (ev.type === "intimidate") audio.intimidate();
       else if (ev.type === "knockout") audio.knockout();
       else if (ev.type === "civ_kill") audio.civKill();
+      else if (ev.type === "civ_gasp" && audio.civGasp) audio.civGasp();
+      else if (ev.type === "civ_dial" && audio.civDial) audio.civDial();
+      else if (ev.type === "civ_call_cancel" && audio.civCallCancel) audio.civCallCancel();
+      else if (ev.type === "civ_report" && audio.civReport) audio.civReport();
+      else if (ev.type === "civ_panic" && audio.civPanic) audio.civPanic();
       else if (ev.type === "cop_gunshot") audio.copGunshot();
       else if (ev.type === "player_hit") audio.playerHit();
       else if (ev.type === "armor_block") audio.armorBlock();
@@ -1392,12 +1397,14 @@
       timings[k] = calcStats(s.map((x) => x[k] || 0));
     }
     const lastInfo = s[s.length - 1].rendererInfo;
+    const lastRoamingCivs = s[s.length - 1].roamingCivs || null;
     const maxCalls = Math.max(...s.map((x) => x.rendererInfo.calls));
     const maxTris = Math.max(...s.map((x) => x.rendererInfo.triangles));
     return {
       count: s.length,
       fps: calcStats(fpsVals),
       timings,
+      roamingCivs: lastRoamingCivs,
       rendererInfo: {
         last: lastInfo,
         calls: calcStats(s.map((x) => x.rendererInfo.calls)),
@@ -1713,8 +1720,54 @@
       ? (cityBp.lots || []).some((l) => l.archetypeKey === activeTT && (cityBp.safes || []).some((sf) => sf.lotId === l.id && sf.anchorKind === "vault"))
       : null;
     const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
+    const hideoutRunState = sim.createRunState(hideoutBp, save);
+    const resLots = (cityBp.lots || []).filter((l) => l.type === "residential_home");
+    const resLotIds = new Set(resLots.map((l) => l.id));
+    const inResBuilding = (x, y) => {
+      for (let i = 0; i < resLots.length; i++) {
+        const l = resLots[i];
+        const parts = Array.isArray(l.buildingParts) && l.buildingParts.length
+          ? l.buildingParts
+          : [l.buildingRect, l.extraRect].filter(Boolean);
+        for (let j = 0; j < parts.length; j++) {
+          const br = parts[j];
+          if (br && x >= br.x && x <= br.x + br.w && y >= br.y && y <= br.y + br.h) return true;
+        }
+      }
+      return false;
+    };
+    let roamingCivColliderOverlaps = 0;
+    for (const rc of checkRunState.roamingCivs || []) {
+      const rRad = rc.radius || 12;
+      for (let i = 0; i < allWalls.length; i++) {
+        const w = allWalls[i];
+        if (w.shape === "diagonal") continue;
+        if (circleHitsRectInv(rc.x, rc.y, rRad, w)) roamingCivColliderOverlaps++;
+      }
+    }
+    let residentialInteriorNpcCount = 0;
+    for (const c of cityBp.civilians || []) {
+      if ((c.lotId && resLotIds.has(c.lotId)) || inResBuilding(c.x, c.y)) residentialInteriorNpcCount++;
+    }
+    for (const c of checkRunState.civilians || []) {
+      if ((c.lotId && resLotIds.has(c.lotId)) || inResBuilding(c.x, c.y)) residentialInteriorNpcCount++;
+    }
+    for (const rc of checkRunState.roamingCivs || []) {
+      if (inResBuilding(rc.x, rc.y)) residentialInteriorNpcCount++;
+    }
+    for (const a of cityBp.shopBrowseAnchors || []) {
+      if ((a.lotId && resLotIds.has(a.lotId)) || inResBuilding(a.x, a.y)) residentialInteriorNpcCount++;
+    }
     const decalStats = window.TF.LAST_DECAL_STATS || {};
     return {
+      copCount: (checkRunState.cops || []).length,
+      roamingCivSpawnCount: (cityBp.roamingCivSpawns || []).length,
+      roamingCivCount: (checkRunState.roamingCivs || []).length,
+      shopBrowseAnchorCount: (cityBp.shopBrowseAnchors || []).length,
+      roamingCivColliderOverlaps,
+      residentialInteriorNpcCount,
+      hideoutRoamingCivCount: (hideoutRunState.roamingCivs || []).length,
+      avRoleCount: AV_ROLES.length,
       safeCount: (cityBp.safes || []).length,
       searchableCount: (cityBp.searchables || []).length,
       orphanSafeIds,
@@ -2022,7 +2075,8 @@
             drawHudOverlayMs: rt.drawHudOverlayMs,
             uiUpdateHudMs: _uiMs,
             hudTotalMs: _uiMs + rt.drawHudOverlayMs,
-            rendererInfo: rPerf.info
+            rendererInfo: rPerf.info,
+            roamingCivs: rPerf.roamingCivs || null
           };
           if (perfState.captureRemaining > 0) {
             perfState.samples.push(sample);
@@ -2057,6 +2111,9 @@
 
   // Dev/inspection teleport helper: snaps player & camera yaw/pitch directly in front of target
   // Deterministic Atmosphere Debug Hooks
+  window.TF.getRunState = function () {
+    return runState;
+  };
   window.TF.getAtmosphere = function () {
     return sim.getAtmosphereSnapshot ? sim.getAtmosphereSnapshot(runState) : null;
   };
@@ -2186,7 +2243,29 @@
     };
 
     let target = null;
-    if (key === "pond") {
+    if (key === "civilian") {
+      const rList = (runState.roamingCivs || []).filter((c) => !c.dead);
+      const rc = rList.find((c) => c.shopPhase === "sidewalk") || rList[0];
+      if (rc) {
+        const dists = [84, 96, 72, 110, 64];
+        const offsets = [0, 0.45, -0.45, 0.9, -0.9, 1.57, -1.57, Math.PI];
+        outerCiv: for (const d of dists) {
+          for (const oa of offsets) {
+            const ang = (rc.angle || 0) + oa;
+            const sx = rc.x + Math.cos(ang) * d;
+            const sy = rc.y + Math.sin(ang) * d;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, rc.x, rc.y)) {
+              const pitch = Math.max(-0.45, Math.min(0.15, Math.atan2(26 - 46, d)));
+              target = { x: sx, y: sy, lookX: rc.x, lookY: rc.y, pitch, targetCiv: rc };
+              break outerCiv;
+            }
+          }
+        }
+        if (!target) {
+          target = { x: rc.x + 84, y: rc.y, lookX: rc.x, lookY: rc.y, pitch: -0.23, targetCiv: rc };
+        }
+      }
+    } else if (key === "pond") {
       const pond = (bp.zones || []).find((z) => z.kind === "pond");
       if (pond) {
         const tx = pond.x + pond.w / 2;
@@ -2684,7 +2763,9 @@
       targetDefId: tgtItem && tgtItem.def ? tgtItem.def.id : null,
       targetedLootId: runState.targetedLoot ? runState.targetedLoot.id : null,
       inCone,
-      dist: distToTarget
+      dist: distToTarget,
+      targetCivId: target.targetCiv ? target.targetCiv.id : null,
+      targetCivRole: target.targetCiv ? target.targetCiv.role : null
     };
   };
 

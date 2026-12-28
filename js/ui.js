@@ -514,6 +514,12 @@
       hudStealthPill: document.getElementById("hudStealthPill"),
       hudHotDemand: document.getElementById("hudHotDemand"),
       hudPrompt: document.getElementById("hudPrompt"),
+      hudWitnessAlert: document.getElementById("hudWitnessAlert"),
+      hudWitnessDot: document.getElementById("hudWitnessDot"),
+      hudWitnessText: document.getElementById("hudWitnessText"),
+      hudWitnessTime: document.getElementById("hudWitnessTime"),
+      hudWitnessBarTrack: document.getElementById("hudWitnessBarTrack"),
+      hudWitnessBar: document.getElementById("hudWitnessBar"),
 
       titleOverlay: document.getElementById("titleOverlay"),
       seedInput: document.getElementById("seedInput"),
@@ -1869,6 +1875,10 @@
         } else {
           els.hudPrompt.classList.add("hidden");
         }
+        if (els.hudWitnessAlert) {
+          els.hudWitnessAlert.classList.add("hidden");
+          els.hudWitnessAlert.classList.remove("is-calling", "is-broken", "is-reported");
+        }
         return;
       }
 
@@ -1912,6 +1922,31 @@
         els.hudPrompt.innerHTML = `<kbd>${state.prompt.key}</kbd>${state.prompt.text}`;
       } else {
         els.hudPrompt.classList.add("hidden");
+      }
+
+      if (els.hudWitnessAlert) {
+        const wa = state.witnessAlert;
+        if (wa && wa.active) {
+          els.hudWitnessAlert.classList.remove("hidden", "is-broken", "is-reported");
+          els.hudWitnessAlert.classList.add("is-calling");
+          if (els.hudWitnessText) els.hudWitnessText.textContent = "WITNESS CALLING COPS!";
+          if (els.hudWitnessTime) {
+            els.hudWitnessTime.classList.remove("hidden");
+            els.hudWitnessTime.textContent = `${Math.max(0, wa.remainingSec || 0).toFixed(1)}s`;
+          }
+          if (els.hudWitnessBarTrack) els.hudWitnessBarTrack.classList.remove("hidden");
+          if (els.hudWitnessBar) els.hudWitnessBar.style.width = `${Math.round(Math.max(0, Math.min(1, wa.progress || 0)) * 100)}%`;
+        } else if (wa && wa.feedback && wa.feedbackTimer > 0) {
+          const isBroken = wa.feedback === "CALL BROKEN";
+          els.hudWitnessAlert.classList.remove("hidden", "is-calling", "is-broken", "is-reported");
+          els.hudWitnessAlert.classList.add(isBroken ? "is-broken" : "is-reported");
+          if (els.hudWitnessText) els.hudWitnessText.textContent = wa.feedback;
+          if (els.hudWitnessTime) els.hudWitnessTime.classList.add("hidden");
+          if (els.hudWitnessBarTrack) els.hudWitnessBarTrack.classList.add("hidden");
+        } else {
+          els.hudWitnessAlert.classList.add("hidden");
+          els.hudWitnessAlert.classList.remove("is-calling", "is-broken", "is-reported");
+        }
       }
     }
 

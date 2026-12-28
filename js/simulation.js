@@ -485,14 +485,77 @@
     return best;
   }
 
+  function ensureClearSpawn(bp, x, y, radius, lockedDoors) {
+    const walls = bp.walls || [];
+    const swNodes = bp.sidewalkNodes || [];
+    const lDoors = lockedDoors || bp.lockedDoors || [];
+    const hitsWall = (cx, cy, r) => {
+      const r2 = r * r;
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.shape === "diagonal") continue;
+        const clx = Math.max(w.x, Math.min(cx, w.x + w.w));
+        const cly = Math.max(w.y, Math.min(cy, w.y + w.h));
+        const dx = cx - clx;
+        const dy = cy - cly;
+        if (dx * dx + dy * dy < r2) return true;
+      }
+      for (let i = 0; i < lDoors.length; i++) {
+        const d = lDoors[i];
+        if (d.locked === false) continue;
+        const clx = Math.max(d.x, Math.min(cx, d.x + d.w));
+        const cly = Math.max(d.y, Math.min(cy, d.y + d.h));
+        const dx = cx - clx;
+        const dy = cy - cly;
+        if (dx * dx + dy * dy < r2) return true;
+      }
+      return false;
+    };
+    const nearPerimNode = (cx, cy) => {
+      for (let i = 0; i < swNodes.length; i++) {
+        const n = swNodes[i];
+        if (n && n.isPerimeterSidewalk && Math.hypot(n.x - cx, n.y - cy) < 16) return true;
+      }
+      return false;
+    };
+    if (!hitsWall(x, y, radius) && !isPointInsideBuilding(bp, x, y, 2) && !nearPerimNode(x, y)) {
+      return { x, y };
+    }
+    const bw = (bp.world && bp.world.borderWall) || 20;
+    for (let d = 6; d <= 36; d += 6) {
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2;
+        const nx = clamp(x + Math.cos(ang) * d, bw + radius, bp.world.width - bw - radius);
+        const ny = clamp(y + Math.sin(ang) * d, bw + radius, bp.world.height - bw - radius);
+        if (!hitsWall(nx, ny, radius) && !isPointInsideBuilding(bp, nx, ny, 2) && !nearPerimNode(nx, ny)) {
+          return { x: nx, y: ny };
+        }
+      }
+    }
+    for (let d = 6; d <= 56; d += 6) {
+      for (let k = 0; k < 16; k++) {
+        const ang = (k / 16) * Math.PI * 2;
+        const nx = clamp(x + Math.cos(ang) * d, bw + radius, bp.world.width - bw - radius);
+        const ny = clamp(y + Math.sin(ang) * d, bw + radius, bp.world.height - bw - radius);
+        if (!hitsWall(nx, ny, radius) && !nearPerimNode(nx, ny)) {
+          return { x: nx, y: ny };
+        }
+      }
+    }
+    return { x, y };
+  }
+
   function spawnCop(state, id, nodeIdx, isReinforcement, roleOpts) {
     const { TUNING } = window.TF.config;
     const bp = state.blueprint;
     const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
     const node = nodes[nodeIdx % nodes.length] || { x: 0, y: 0 };
     const opts = roleOpts || {};
-    const spawnX = opts.spawnPos ? opts.spawnPos.x : node.x;
-    const spawnY = opts.spawnPos ? opts.spawnPos.y : node.y;
+    const rawSpawnX = opts.spawnPos ? opts.spawnPos.x : node.x;
+    const rawSpawnY = opts.spawnPos ? opts.spawnPos.y : node.y;
+    const clearPos = ensureClearSpawn(bp, rawSpawnX, rawSpawnY, TUNING.copRadius || 14, state.lockedDoors);
+    const spawnX = clearPos.x;
+    const spawnY = clearPos.y;
     const idStr = String(id == null ? nodeIdx : id);
     let variantHash = 0;
     for (let i = 0; i < idStr.length; i++) {
@@ -829,6 +892,17 @@
     atmo.weather.blend = 0;
 
     recomputeAtmosphereDerived(atmo);
+    if (!state.blueprint.isHideout && (hasTod || hasWeather)) {
+      state.roamingCivs = createRoamingCivilians(state.blueprint, atmo);
+      state.witnessAlert = {
+        active: false,
+        civId: null,
+        progress: 0,
+        remainingSec: 0,
+        feedback: null,
+        feedbackTimer: 0
+      };
+    }
     return getAtmosphereSnapshot(state);
   }
 
@@ -873,6 +947,178 @@
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.id;
     }
     return null;
+  }
+
+  function getResidentialRects(bp) {
+    if (bp._residentialRects) return bp._residentialRects;
+    const out = [];
+    for (const lot of bp.lots || []) {
+      if (!lot || lot.type !== "residential_home") continue;
+      const parts = Array.isArray(lot.buildingParts) && lot.buildingParts.length
+        ? lot.buildingParts
+        : [lot.buildingRect, lot.extraRect].filter(Boolean);
+      for (const r of parts) {
+        if (r) out.push(r);
+      }
+    }
+    bp._residentialRects = out;
+    return out;
+  }
+
+  function isInsideResidentialBuilding(bp, x, y, pad = 0) {
+    const rects = getResidentialRects(bp);
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return true;
+    }
+    return false;
+  }
+
+  function computeRoamingCivCount(bp, atmo) {
+    if (!bp || bp.isHideout) return 0;
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const citySize = (bp.world && bp.world.citySize) || "medium";
+    const baseCaps = cfg.baseCaps || { small: 5, medium: 9, large: 13 };
+    const todMultMap = cfg.todMult || { day: 1.0, dawn: 0.7, dusk: 0.7, night: 0.35 };
+    const weatherMultMap = cfg.weatherMult || { sunny: 1.0, clouds: 1.0, rain: 0.6, snow: 0.6, thunderstorm: 0.35 };
+    const tod = (atmo && atmo.tod && atmo.tod.current) || "day";
+    const weather = (atmo && atmo.weather && atmo.weather.current) || "sunny";
+    const base = baseCaps[citySize] != null ? baseCaps[citySize] : (baseCaps.medium || 9);
+    const todMult = todMultMap[tod] != null ? todMultMap[tod] : 1.0;
+    const weatherMult = weatherMultMap[weather] != null ? weatherMultMap[weather] : 1.0;
+    let count = Math.round(base * todMult * weatherMult);
+    if (tod === "night" && (citySize === "medium" || citySize === "large")) {
+      count = Math.max(cfg.nightMinMediumLarge || 2, count);
+    }
+    return Math.max(1, count);
+  }
+
+  function createRoamingCivilians(bp, atmo) {
+    if (!bp || bp.isHideout) return [];
+    const { createRng } = window.TF.rng;
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const citySize = (bp.world && bp.world.citySize) || "medium";
+    const tod = (atmo && atmo.tod && atmo.tod.current) || "day";
+    const weather = (atmo && atmo.weather && atmo.weather.current) || "sunny";
+    const count = computeRoamingCivCount(bp, atmo);
+    const rng = createRng(`${bp.seed}_civilians_${citySize}_${tod}_${weather}`);
+    const noJogger = Array.isArray(cfg.noJoggerWeathers) ? cfg.noJoggerWeathers : ["rain", "snow", "thunderstorm"];
+    const allowJoggers = !noJogger.includes(weather);
+    const weights = cfg.roleWeights || { civ_commuter: 0.44, civ_shopper: 0.34, civ_jogger: 0.22 };
+    const wComm = weights.civ_commuter || 0.44;
+    const wShop = weights.civ_shopper || 0.34;
+    const wJog = allowJoggers ? (weights.civ_jogger || 0.22) : 0;
+    const wSum = wComm + wShop + wJog || 1;
+    const pickRole = (idx) => {
+      if (allowJoggers && count >= 3) {
+        if (idx === 0) return "civ_commuter";
+        if (idx === 1) return "civ_shopper";
+        if (idx === 2) return "civ_jogger";
+      } else if (count >= 2 && !allowJoggers) {
+        if (idx === 0) return "civ_commuter";
+        if (idx === 1) return "civ_shopper";
+      }
+      const r = rng.next() * wSum;
+      if (r < wComm) return "civ_commuter";
+      if (r < wComm + wShop) return "civ_shopper";
+      return allowJoggers ? "civ_jogger" : "civ_commuter";
+    };
+
+    const swNodes = bp.sidewalkNodes || [];
+    const adj = createSidewalkAdjacency(bp);
+    const spawnPool = (bp.roamingCivSpawns && bp.roamingCivSpawns.length)
+      ? bp.roamingCivSpawns.slice()
+      : swNodes
+          .filter((n) => n && !n.isPerimeterSidewalk && (!bp.spawn || dist(n.x, n.y, bp.spawn.x, bp.spawn.y) >= 80))
+          .map((n) => ({ nodeId: n.id, x: n.x, y: n.y }));
+    if (!spawnPool.length) return [];
+
+    // Deterministic shuffle so subsets stay spread around the city
+    for (let i = spawnPool.length - 1; i > 0; i--) {
+      const j = Math.floor(rng.next() * (i + 1));
+      const tmp = spawnPool[i];
+      spawnPool[i] = spawnPool[j];
+      spawnPool[j] = tmp;
+    }
+
+    const radius = cfg.radius || 12;
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const sp = spawnPool[i % spawnPool.length];
+      const clear = ensureClearSpawn(bp, sp.x, sp.y, radius, bp.lockedDoors);
+      const sx = clear.x;
+      const sy = clear.y;
+      const curNode = sp.nodeId != null ? sp.nodeId : nearestSidewalkNode(bp, sx, sy);
+      const nbrs = (adj[curNode] || []).filter((nid) => swNodes[nid] && !swNodes[nid].isPerimeterSidewalk);
+      const fallbackNbrs = nbrs.length ? nbrs : (adj[curNode] || []);
+      const tgtNode = fallbackNbrs.length ? fallbackNbrs[Math.floor(rng.next() * fallbackNbrs.length)] : curNode;
+      const tPos = swNodes[tgtNode] || { x: sx, y: sy };
+      const role = pickRole(i);
+      out.push({
+        id: `rciv_${i}`,
+        isRoaming: true,
+        role,
+        variantIdx: Math.floor(rng.next() * 1000) + i,
+        x: sx,
+        y: sy,
+        prevX: sx,
+        prevY: sy,
+        angle: Math.atan2(tPos.y - sy, tPos.x - sx),
+        radius,
+        dead: false,
+        knockoutTimer: 0,
+        scaredTimer: 0,
+        calling: false,
+        callProgress: 0,
+        callCooldown: 0,
+        aiState: "routine", // "routine" | "startled" | "calling" | "fleeing" | "dead"
+        stateTimer: 0,
+        dialBeepTimer: 0,
+        currentNode: curNode,
+        targetNode: tgtNode,
+        prevNode: curNode,
+        shopPhase: "sidewalk", // "sidewalk" | "to_door" | "entering" | "browsing" | "exiting"
+        shopAnchor: null,
+        shopStep: 0,
+        shopTimer: 0,
+        shopCooldown: rng.range(4, 14),
+        path: null,
+        pathIndex: 0,
+        pathTimer: 0,
+        pathGoalX: 0,
+        pathGoalY: 0,
+        detourTimer: 0,
+        detourDirX: 0,
+        detourDirY: 0,
+        detourSide: 0,
+        detourActivations: 0,
+        progressTimer: 0,
+        progressAnchorX: sx,
+        progressAnchorY: sy,
+        progressStartDist: 0,
+        progressTargetKey: "",
+        stuckCount: 0,
+        lastKnownCrimeX: 0,
+        lastKnownCrimeY: 0,
+        walkPhase: rng.range(0, Math.PI * 2),
+        strideAmp: 0,
+        sprinting: false,
+        roomId: null,
+        _roomX: sx,
+        _roomY: sy,
+        _rngState: rng.int(1, 0x7fffffff)
+      });
+    }
+    return out;
+  }
+
+  function civNextRand(civ) {
+    let s = (civ._rngState >>> 0) || 24681;
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    civ._rngState = s;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
   function createRunState(blueprint, save) {
@@ -1144,6 +1390,9 @@
       unlocked: false,
       openAnim: 0
     }));
+    const initialAtmosphere = createAtmosphereState(blueprint.seed, atmoRng);
+    const roamingCivs = blueprint.isHideout ? [] : createRoamingCivilians(blueprint, initialAtmosphere);
+
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
@@ -1167,6 +1416,16 @@
       cameras,
       securityPanels,
       civilians,
+      roamingCivs,
+      witnessAlert: {
+        active: false,
+        civId: null,
+        progress: 0,
+        remainingSec: 0,
+        feedback: null,
+        feedbackTimer: 0
+      },
+      recentCrimeEvent: null,
       lockedDoors,
       cops,
       nextCopId: startingCount,
@@ -1196,7 +1455,7 @@
       events: [], // consumed by main/audio each frame
       prompt: null,
       result: null,
-      atmosphere: createAtmosphereState(blueprint.seed, atmoRng)
+      atmosphere: initialAtmosphere
     };
     updateRoomVisibility(state, players[0], 1);
     return state;
@@ -1442,6 +1701,7 @@
     carveNavOpening(state.nav, cx, cy, isHorizontal);
 
     emitNoise(state, cx, cy, window.TF.config.TUNING.windowBreakNoiseRadius, true);
+    state.recentCrimeEvent = { x: cx, y: cy, time: state.time, kind: "glass" };
     addPopup(state, cx, cy - 16, "GLASS SHATTERED!", "#7dd3fc");
     state.events.push({ type: "window_break" });
 
@@ -2230,6 +2490,15 @@
         return { kind: "civilian", entity: civ };
       }
     }
+    // Conscious roaming civilians (vision cone + night attenuation)
+    if (state.roamingCivs && state.roamingCivs.length) {
+      for (const rc of state.roamingCivs) {
+        if (rc === excludeCiv || rc.dead || rc.knockoutTimer > 0) continue;
+        if (canRoamingCivSeePlayer(state, rc, p, 1.0)) {
+          return { kind: "roaming_civilian", entity: rc };
+        }
+      }
+    }
     return null;
   }
 
@@ -2548,6 +2817,16 @@
           hitCop = null;
         }
       }
+      for (const rc of state.roamingCivs || []) {
+        if (rc.dead || rc.knockoutTimer > 0) continue;
+        const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, rc.x, rc.y, TUNING.civHitRadius);
+        if (t !== null && t < bestHitT) {
+          bestHitT = t;
+          hitCiv = rc;
+          hitCam = null;
+          hitCop = null;
+        }
+      }
       for (const cop of state.cops) {
         if (cop.dead) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
@@ -2601,7 +2880,41 @@
       hitCiv.calling = false;
       hitCiv.callProgress = 0;
       hitCiv.callCooldown = 0;
-      if (witnessed) {
+      if (hitCiv.isRoaming) {
+        const civCfg = (TUNING.civilians) || {};
+        hitCiv.aiState = "dead";
+        hitCiv.sprinting = false;
+        state.committedCrime = true;
+        const spikeStars = witnessed ? 2 : 1;
+        if (witnessed) {
+          state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 1);
+        }
+        const targetLevel = Math.min(4, Math.max(state.permanentHeatStars || 0, state.heatLevel + spikeStars));
+        const targetHeat = minHeatForStars(targetLevel);
+        addHeat(state, Math.max(24, targetHeat - state.heat), hitCiv.x, hitCiv.y);
+        emitNoise(state, hitCiv.x, hitCiv.y, civCfg.lethalNoiseRadius || 460, true);
+        dispatchNearestCop(state, hitCiv.x, hitCiv.y, 560, 20.0);
+        addPopup(state, hitCiv.x, hitCiv.y - 20, witnessed ? "CIVILIAN KILLED! +2 ★" : "CIVILIAN KILLED! +1 ★", "#ef4444");
+        const panicR = civCfg.lethalPanicRadius || 340;
+        let panickedAny = false;
+        for (const other of state.roamingCivs || []) {
+          if (other === hitCiv || other.dead || other.knockoutTimer > 0) continue;
+          if (dist(other.x, other.y, hitCiv.x, hitCiv.y) <= panicR) {
+            other.aiState = "fleeing";
+            other.calling = false;
+            other.callProgress = 0;
+            other.stateTimer = civCfg.fleeDurationSec || 12.0;
+            other.sprinting = true;
+            other.lastKnownCrimeX = hitCiv.x;
+            other.lastKnownCrimeY = hitCiv.y;
+            panickedAny = true;
+          }
+        }
+        if (panickedAny) {
+          state.events.push({ type: "civ_panic" });
+        }
+        state.recentCrimeEvent = { x: hitCiv.x, y: hitCiv.y, time: state.time, kind: "lethal" };
+      } else if (witnessed) {
         state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 1);
         const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 1));
         const targetHeat = minHeatForStars(targetLevel);
@@ -2990,19 +3303,41 @@
         bestKnockoutCiv = civ;
       }
     }
+    for (const rc of state.roamingCivs || []) {
+      if (rc.dead || rc.knockoutTimer > 0) continue;
+      const d = dist(p.x, p.y, rc.x, rc.y);
+      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, rc.x, rc.y, bp.walls, [], state.lockedDoors)) {
+        bestKnockoutD = d;
+        bestKnockoutCiv = rc;
+      }
+    }
 
     if (input.knockoutPressed && bestKnockoutCiv) {
       const usedKnuckles = consumeToolBeltItem(p, "brass_knuckles");
       const koDuration = TUNING.civKnockoutDuration + (usedKnuckles ? 30 : 0);
+      const wasCalling = Boolean(bestKnockoutCiv.calling);
       bestKnockoutCiv.knockoutTimer = koDuration;
       bestKnockoutCiv.scaredTimer = 0;
       bestKnockoutCiv.calling = false;
       bestKnockoutCiv.callProgress = 0;
       bestKnockoutCiv.callCooldown = 0;
       bestKnockoutCiv.wakeUpCall = false;
+      if (bestKnockoutCiv.isRoaming) {
+        bestKnockoutCiv.aiState = "routine";
+        bestKnockoutCiv.stateTimer = 0;
+        bestKnockoutCiv.sprinting = false;
+        if (wasCalling) {
+          if (state.witnessAlert) {
+            state.witnessAlert.feedback = "CALL BROKEN";
+            state.witnessAlert.feedbackTimer = 1.8;
+          }
+          state.events.push({ type: "civ_call_cancel" });
+        }
+      }
       const witness = findWitnessOfPlayer(state, p, bestKnockoutCiv);
       if (witness) {
         state.committedCrime = true;
+        state.recentCrimeEvent = { x: p.x, y: p.y, time: state.time, kind: "knockout" };
         addPopup(state, p.x, p.y - 28, "WITNESSED!", "#fb923c");
       }
       addPopup(
@@ -3175,6 +3510,7 @@
                 }
               }
               emitNoise(state, bestLoot.x, bestLoot.y, 240, true);
+              state.recentCrimeEvent = { x: bestLoot.x, y: bestLoot.y, time: state.time, kind: "glass" };
               addPopup(state, bestLoot.x, bestLoot.y - 22, "CASE SHATTERED!", "#7dd3fc");
               state.events.push({ type: "window_break" });
               if (!state.glassShards) state.glassShards = [];
@@ -3759,6 +4095,609 @@
           }
           state.events.push({ type: "alert" });
         }
+      }
+    }
+  }
+
+  function getRoamingVisionRange(state, rangeMult = 1.0) {
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const vCfg = cfg.vision || { range: 260, nightRangeMult: 0.65 };
+    const nightFactor = (state.atmosphere && state.atmosphere.nightFactor) || 0;
+    const nightMult = vCfg.nightRangeMult != null ? vCfg.nightRangeMult : 0.65;
+    return (vCfg.range || 260) * (1 - nightFactor * (1 - nightMult)) * rangeMult;
+  }
+
+  function canRoamingCivSeePlayer(state, civ, p, rangeMult = 1.0) {
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const vCfg = cfg.vision || { range: 260, halfAngle: 0.96, peripheralRange: 44 };
+    const effRange = getRoamingVisionRange(state, rangeMult);
+    const d = dist(civ.x, civ.y, p.x, p.y);
+    if (d > effRange) return false;
+    const angToP = Math.atan2(p.y - civ.y, p.x - civ.x);
+    const inCone = Math.abs(angleDiff(civ.angle, angToP)) <= (vCfg.halfAngle || 0.96) || d <= (vCfg.peripheralRange || 44);
+    if (!inCone) return false;
+    return hasLineOfSight(civ.x, civ.y, p.x, p.y, state.blueprint.walls, state.smokeClouds, state.lockedDoors);
+  }
+
+  function isPlayerCommittingCrimeForWitness(state, p, distToP, effRange) {
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const vCfg = cfg.vision || { closeSprintRange: 135 };
+    if (p.aiming || p.gunCooldown > 0.05) return true;
+    const act = p.activeAction;
+    if (act) {
+      if (act.kind === "loot" || act.kind === "unlock_safe" || act.kind === "lockpick" || act.kind === "panel") return true;
+      if (act.kind === "search") {
+        const bp = state.blueprint;
+        if (findVaultRoomAt(bp, p.x, p.y)) return true;
+        if (isInsideResidentialBuilding(bp, p.x, p.y, 0)) return true;
+        const rId = findRoomIdAt(bp, p.x, p.y);
+        if (rId) {
+          const rm = (bp.rooms || []).find((r) => r.id === rId);
+          if (rm && rm.kind !== "main") return true;
+        }
+      }
+    }
+    const rce = state.recentCrimeEvent;
+    if (rce && (state.time - rce.time) <= 2.5 && dist(p.x, p.y, rce.x, rce.y) <= (effRange + 80)) {
+      return true;
+    }
+    if (p.sprinting && state.heatLevel >= 1 && distToP <= (vCfg.closeSprintRange || 135)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isShopDoorwayLocked(state, anchor) {
+    if (!anchor) return true;
+    const lDoors = state.lockedDoors || [];
+    for (let i = 0; i < lDoors.length; i++) {
+      const ld = lDoors[i];
+      if (!ld.locked) continue;
+      if (Math.hypot((ld.x + ld.w * 0.5) - anchor.doorX, (ld.y + ld.h * 0.5) - anchor.doorY) < 28) return true;
+    }
+    return false;
+  }
+
+  function pickNextSidewalkNode(state, civ, fleeFromX, fleeFromY) {
+    const bp = state.blueprint;
+    const swNodes = bp.sidewalkNodes || [];
+    const cur = civ.currentNode != null ? civ.currentNode : nearestSidewalkNode(bp, civ.x, civ.y);
+    const rawNbrs = state.sidewalkAdj[cur] || [];
+    if (!rawNbrs.length) return cur;
+    const nonPerim = rawNbrs.filter((nid) => swNodes[nid] && !swNodes[nid].isPerimeterSidewalk);
+    const poolBase = nonPerim.length ? nonPerim : rawNbrs;
+
+    if (fleeFromX != null && fleeFromY != null) {
+      let best = poolBase[0];
+      let bestD = -Infinity;
+      for (let i = 0; i < poolBase.length; i++) {
+        const nid = poolBase[i];
+        const sn = swNodes[nid];
+        if (!sn) continue;
+        let dScore = dist(sn.x, sn.y, fleeFromX, fleeFromY);
+        if (nid === civ.prevNode && poolBase.length > 1) dScore -= 40;
+        if (dScore > bestD) { bestD = dScore; best = nid; }
+      }
+      return best;
+    }
+
+    const noBack = poolBase.filter((nid) => nid !== civ.prevNode);
+    const choices = noBack.length ? noBack : poolBase;
+    return choices[Math.floor(civNextRand(civ) * choices.length) % choices.length];
+  }
+
+  function moveRoamingCivWithStuckDetour(state, civ, targetX, targetY, speed, dt) {
+    const bp = state.blueprint;
+    let moveAng = civ.angle;
+    if (civ.detourTimer > 0) {
+      civ.detourTimer = Math.max(0, civ.detourTimer - dt);
+      moveAng = Math.atan2(civ.detourDirY, civ.detourDirX);
+      civ.angle += angleDiff(civ.angle, moveAng) * clamp(dt * 9, 0, 1);
+      moveEntityWithCollisions(civ, civ.detourDirX * speed, civ.detourDirY * speed, dt, bp, state.lockedDoors);
+      if (isInsideResidentialBuilding(bp, civ.x, civ.y, 1)) {
+        civ.x = civ.prevX;
+        civ.y = civ.prevY;
+        civ.detourTimer = 0;
+        civ.targetNode = pickNextSidewalkNode(state, civ);
+        return;
+      }
+      if (civ.detourTimer < 0.30 && hasClearWalkLine(state, civ.x, civ.y, targetX, targetY, civ.radius)) {
+        civ.detourTimer = 0;
+      }
+      if (civ.detourTimer === 0) {
+        civ.path = null;
+        civ.pathTimer = 0;
+        civ.progressTimer = 0;
+        civ.progressAnchorX = civ.x;
+        civ.progressAnchorY = civ.y;
+        civ.progressStartDist = dist(civ.x, civ.y, targetX, targetY);
+      }
+      return;
+    }
+
+    let moveX = targetX;
+    let moveY = targetY;
+    const isInShopMove = civ.shopPhase === "entering" || civ.shopPhase === "exiting";
+    if (isInShopMove && state.nav && !hasClearWalkLine(state, civ.x, civ.y, targetX, targetY, civ.radius)) {
+      const needReplan =
+        !civ.path ||
+        civ.pathIndex >= civ.path.length ||
+        civ.pathTimer <= 0 ||
+        dist(targetX, targetY, civ.pathGoalX, civ.pathGoalY) > 28;
+      if (needReplan) {
+        civ.path = findPathOnNav(state, civ.x, civ.y, targetX, targetY, false);
+        civ.pathIndex = 0;
+        civ.pathGoalX = targetX;
+        civ.pathGoalY = targetY;
+        civ.pathTimer = 0.75;
+      }
+      if (civ.path && civ.path.length > 0) {
+        while (
+          civ.pathIndex < civ.path.length - 1 &&
+          dist(civ.x, civ.y, civ.path[civ.pathIndex].x, civ.path[civ.pathIndex].y) < 16
+        ) {
+          civ.pathIndex++;
+        }
+        if (civ.pathIndex < civ.path.length) {
+          moveX = civ.path[civ.pathIndex].x;
+          moveY = civ.path[civ.pathIndex].y;
+        }
+      }
+    } else if (!isInShopMove) {
+      civ.path = null;
+    }
+
+    const dx = moveX - civ.x;
+    const dy = moveY - civ.y;
+    const d = Math.hypot(dx, dy);
+    if (d > 2) {
+      moveAng = Math.atan2(dy, dx);
+      civ.angle += angleDiff(civ.angle, moveAng) * clamp(dt * 9, 0, 1);
+      moveEntityWithCollisions(civ, (dx / d) * speed, (dy / d) * speed, dt, bp, state.lockedDoors);
+      if (isInsideResidentialBuilding(bp, civ.x, civ.y, 1)) {
+        civ.x = civ.prevX;
+        civ.y = civ.prevY;
+        civ.targetNode = pickNextSidewalkNode(state, civ);
+        civ.shopPhase = "sidewalk";
+        civ.shopAnchor = null;
+        return;
+      }
+    }
+
+    const targetKey = `${Math.round(targetX)}_${Math.round(targetY)}`;
+    if (civ.progressTargetKey !== targetKey) {
+      civ.progressTargetKey = targetKey;
+      civ.progressTimer = 0;
+      civ.progressAnchorX = civ.x;
+      civ.progressAnchorY = civ.y;
+      civ.progressStartDist = dist(civ.x, civ.y, targetX, targetY);
+    }
+    civ.progressTimer = (civ.progressTimer || 0) + dt;
+    if (civ.progressTimer >= 0.5) {
+      const netDisp = dist(civ.x, civ.y, civ.progressAnchorX, civ.progressAnchorY);
+      const curTargetDist = dist(civ.x, civ.y, targetX, targetY);
+      const forwardProgress = civ.progressStartDist - curTargetDist;
+      if (netDisp < speed * 0.5 * 0.28 || forwardProgress < speed * 0.5 * 0.18) {
+        civ.stuckCount = (civ.stuckCount || 0) + 1;
+        civ.detourActivations = (civ.detourActivations || 0) + 1;
+        const fdx = targetX - civ.x;
+        const fdy = targetY - civ.y;
+        const fd = Math.hypot(fdx, fdy);
+        const fx = fd > 1 ? fdx / fd : Math.cos(moveAng);
+        const fy = fd > 1 ? fdy / fd : Math.sin(moveAng);
+        const lx = -fy;
+        const ly = fx;
+
+        const scoreSide = (s) => {
+          const perpOk = hasClearWalkLine(state, civ.x, civ.y, civ.x + lx * s * 30, civ.y + ly * s * 30, civ.radius);
+          const diagLen = Math.hypot(lx * s * 0.85 + fx * 0.52, ly * s * 0.85 + fy * 0.52) || 1;
+          const ddx = (lx * s * 0.85 + fx * 0.52) / diagLen;
+          const ddy = (ly * s * 0.85 + fy * 0.52) / diagLen;
+          const diagOk = hasClearWalkLine(state, civ.x, civ.y, civ.x + ddx * 34, civ.y + ddy * 34, civ.radius);
+          return { perpOk, diagOk, score: (perpOk ? 1 : 0) + (diagOk ? 2 : 0) };
+        };
+        const leftEval = scoreSide(1);
+        const rightEval = scoreSide(-1);
+        let sideSign;
+        if (leftEval.score > rightEval.score) sideSign = 1;
+        else if (rightEval.score > leftEval.score) sideSign = -1;
+        else sideSign = civ.detourSide ? -civ.detourSide : ((civ.variantIdx & 1) ? 1 : -1);
+        civ.detourSide = sideSign;
+        const chosenEval = sideSign === 1 ? leftEval : rightEval;
+        const rx = chosenEval.diagOk ? (lx * sideSign * 0.88 + fx * 0.47) : (lx * sideSign * 0.92 - fx * 0.39);
+        const ry = chosenEval.diagOk ? (ly * sideSign * 0.88 + fy * 0.47) : (ly * sideSign * 0.92 - fy * 0.39);
+        const rLen = Math.hypot(rx, ry) || 1;
+        civ.detourDirX = rx / rLen;
+        civ.detourDirY = ry / rLen;
+        civ.detourTimer = 0.45;
+        civ.path = null;
+        civ.pathTimer = 0;
+
+        if (civ.stuckCount >= 3) {
+          civ.stuckCount = 0;
+          civ.detourTimer = 0;
+          civ.path = null;
+          civ.pathTimer = 0;
+          if (civ.shopPhase !== "sidewalk") {
+            civ.shopPhase = "sidewalk";
+            civ.shopAnchor = null;
+            civ.shopCooldown = 14.0;
+          }
+          civ.currentNode = nearestSidewalkNode(bp, civ.x, civ.y);
+          civ.prevNode = civ.targetNode;
+          civ.targetNode = pickNextSidewalkNode(state, civ);
+        }
+      } else {
+        civ.stuckCount = 0;
+      }
+      civ.progressTimer = 0;
+      civ.progressAnchorX = civ.x;
+      civ.progressAnchorY = civ.y;
+      civ.progressStartDist = dist(civ.x, civ.y, targetX, targetY);
+    }
+  }
+
+  function updateRoamingCivilians(state, dt) {
+    const list = state.roamingCivs;
+    if (!list || !list.length) {
+      if (state.witnessAlert) {
+        state.witnessAlert.active = false;
+        if (state.witnessAlert.feedbackTimer > 0) {
+          state.witnessAlert.feedbackTimer = Math.max(0, state.witnessAlert.feedbackTimer - dt);
+          if (state.witnessAlert.feedbackTimer <= 0) state.witnessAlert.feedback = null;
+        }
+      }
+      return;
+    }
+
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
+    const speeds = cfg.speeds || {
+      civ_commuter: 68,
+      civ_shopper: 56,
+      civ_jogger: 108,
+      rainHurryMult: 1.22,
+      stormHurryMult: 1.38,
+      flee: 148,
+      callingBackpedal: 22
+    };
+    const browseCfg = cfg.shopBrowse || { minSec: 6.0, maxSec: 12.0, visitChanceAtNode: 0.38, cooldownSec: 22.0, maxAnchorDist: 380 };
+    const startledDur = cfg.startledDuration != null ? cfg.startledDuration : 0.6;
+    const callDur = cfg.callDuration != null ? cfg.callDuration : 2.8;
+    const callCooldownSec = cfg.callCooldownSec != null ? cfg.callCooldownSec : 8.0;
+    const fleeDur = cfg.fleeDurationSec != null ? cfg.fleeDurationSec : 12.0;
+
+    const bp = state.blueprint;
+    const p = state.players[0];
+    const swNodes = bp.sidewalkNodes || [];
+    const weather = (state.atmosphere && state.atmosphere.weather && state.atmosphere.weather.current) || "sunny";
+    const weatherSpeedMult =
+      weather === "thunderstorm"
+        ? (speeds.stormHurryMult || 1.38)
+        : (weather === "rain" || weather === "snow")
+        ? (speeds.rainHurryMult || 1.22)
+        : 1.0;
+
+    let urgentCallingCiv = null;
+
+    for (let i = 0; i < list.length; i++) {
+      const civ = list[i];
+      if (civ.dead) continue;
+      civ.prevX = civ.x;
+      civ.prevY = civ.y;
+      civ.pathTimer = Math.max(0, (civ.pathTimer || 0) - dt);
+      civ.shopCooldown = Math.max(0, (civ.shopCooldown || 0) - dt);
+      civ.callCooldown = Math.max(0, (civ.callCooldown || 0) - dt);
+
+      if (civ.knockoutTimer > 0) {
+        civ.knockoutTimer = Math.max(0, civ.knockoutTimer - dt);
+        civ.calling = false;
+        civ.callProgress = 0;
+        civ.sprinting = false;
+        civ.strideAmp = 0;
+        if (civ.knockoutTimer <= 0) {
+          civ.aiState = "routine";
+          civ.callCooldown = 4.0;
+        }
+        continue;
+      }
+
+      const dToP = dist(civ.x, civ.y, p.x, p.y);
+      const effRange = getRoamingVisionRange(state, 1.0);
+
+      // --- 4-State Witness Machine ---
+      if (civ.aiState === "routine") {
+        civ.sprinting = false;
+        civ.calling = false;
+        civ.callProgress = 0;
+        if (
+          civ.callCooldown <= 0 &&
+          canRoamingCivSeePlayer(state, civ, p, 1.0) &&
+          isPlayerCommittingCrimeForWitness(state, p, dToP, effRange)
+        ) {
+          civ.aiState = "startled";
+          civ.stateTimer = startledDur;
+          civ.lastKnownCrimeX = p.x;
+          civ.lastKnownCrimeY = p.y;
+          civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
+          if (civ.shopPhase === "browsing") {
+            civ.shopPhase = "exiting";
+            civ.shopStep = 0;
+          }
+          addPopup(state, civ.x, civ.y - 20, "!", "#fde047");
+          state.events.push({ type: "civ_gasp" });
+        }
+      } else if (civ.aiState === "startled") {
+        civ.sprinting = false;
+        civ.calling = false;
+        civ.angle += angleDiff(civ.angle, Math.atan2(p.y - civ.y, p.x - civ.x)) * clamp(dt * 14, 0, 1);
+        civ.stateTimer -= dt;
+        if (civ.stateTimer <= 0) {
+          const stillSees = dToP <= effRange * 1.1 && hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+          if (stillSees) {
+            civ.aiState = "calling";
+            civ.calling = true;
+            civ.callProgress = 0;
+            civ.stateTimer = callDur;
+            civ.dialBeepTimer = 0.85;
+            civ.lastKnownCrimeX = p.x;
+            civ.lastKnownCrimeY = p.y;
+            state.events.push({ type: "civ_dial" });
+          } else {
+            civ.aiState = "fleeing";
+            civ.calling = false;
+            civ.callProgress = 0;
+            civ.callCooldown = callCooldownSec;
+            civ.stateTimer = 8.0;
+            civ.sprinting = true;
+          }
+        }
+      } else if (civ.aiState === "calling") {
+        civ.sprinting = false;
+        civ.calling = true;
+        const angToP = Math.atan2(p.y - civ.y, p.x - civ.x);
+        civ.angle += angleDiff(civ.angle, angToP) * clamp(dt * 12, 0, 1);
+
+        // Slow nervous backpedal away from player while holding phone
+        const backSpeed = speeds.callingBackpedal || 22;
+        moveEntityWithCollisions(civ, -Math.cos(angToP) * backSpeed, -Math.sin(angToP) * backSpeed, dt, bp, state.lockedDoors);
+        if (isInsideResidentialBuilding(bp, civ.x, civ.y, 1)) {
+          civ.x = civ.prevX;
+          civ.y = civ.prevY;
+        }
+
+        civ.dialBeepTimer -= dt;
+        if (civ.dialBeepTimer <= 0) {
+          civ.dialBeepTimer = 0.9;
+          state.events.push({ type: "civ_dial" });
+        }
+
+        // LOS-break / smoke counterplay: cancel call immediately with zero Heat & zero dispatch!
+        const hasLosNow =
+          dToP <= effRange * 1.15 &&
+          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+        if (!hasLosNow) {
+          civ.aiState = "fleeing";
+          civ.calling = false;
+          civ.callProgress = 0;
+          civ.callCooldown = callCooldownSec;
+          civ.stateTimer = 10.0;
+          civ.sprinting = true;
+          if (state.witnessAlert) {
+            state.witnessAlert.feedback = "CALL BROKEN";
+            state.witnessAlert.feedbackTimer = 2.0;
+          }
+          addPopup(state, civ.x, civ.y - 22, "CALL BROKEN!", "#34d399");
+          state.events.push({ type: "civ_call_cancel" });
+        } else {
+          civ.lastKnownCrimeX = p.x;
+          civ.lastKnownCrimeY = p.y;
+          civ.callProgress += dt / callDur;
+          civ.stateTimer = Math.max(0, callDur * (1 - civ.callProgress));
+          if (civ.callProgress >= 1) {
+            civ.aiState = "fleeing";
+            civ.calling = false;
+            civ.callProgress = 0;
+            civ.callCooldown = 14.0;
+            civ.stateTimer = fleeDur;
+            civ.sprinting = true;
+            state.committedCrime = true;
+            const targetLevel = Math.min(4, Math.max(1, state.heatLevel + 1));
+            const deltaHeat = Math.max(cfg.callHeatAmount || 24, minHeatForStars(targetLevel) - state.heat);
+            addHeat(state, deltaHeat, civ.lastKnownCrimeX, civ.lastKnownCrimeY);
+            dispatchNearestCop(state, civ.lastKnownCrimeX, civ.lastKnownCrimeY, cfg.callDispatchRadius || 520, 18.0);
+            emitNoise(state, civ.lastKnownCrimeX, civ.lastKnownCrimeY, 380, true);
+            if (state.witnessAlert) {
+              state.witnessAlert.feedback = "WITNESS REPORTED!";
+              state.witnessAlert.feedbackTimer = 2.4;
+            }
+            addPopup(state, civ.x, civ.y - 24, "WITNESS REPORTED!", "#ef4444");
+            state.events.push({ type: "civ_report" });
+          } else if (!urgentCallingCiv || civ.callProgress > urgentCallingCiv.callProgress) {
+            urgentCallingCiv = civ;
+          }
+        }
+      } else if (civ.aiState === "fleeing") {
+        civ.sprinting = true;
+        civ.calling = false;
+        civ.callProgress = 0;
+        civ.stateTimer -= dt;
+        if (civ.stateTimer <= 0 && dToP > 260) {
+          civ.aiState = "routine";
+          civ.sprinting = false;
+        }
+      }
+
+      // --- Movement Execution ---
+      const baseSpeed = speeds[civ.role] || speeds.civ_commuter || 68;
+      if (civ.aiState === "startled" || civ.aiState === "calling") {
+        // Already positioned / backpedaled above
+      } else if (civ.aiState === "fleeing") {
+        const fleeSpeed = speeds.flee || 148;
+        if (civ.shopPhase !== "sidewalk" && civ.shopAnchor) {
+          const sa = civ.shopAnchor;
+          const pt = civ.shopStep === 0 ? { x: sa.insideX, y: sa.insideY } : { x: sa.entryX, y: sa.entryY };
+          moveRoamingCivWithStuckDetour(state, civ, pt.x, pt.y, fleeSpeed, dt);
+          if (dist(civ.x, civ.y, pt.x, pt.y) < 18) {
+            if (civ.shopStep === 0) {
+              civ.shopStep = 1;
+            } else {
+              civ.shopPhase = "sidewalk";
+              civ.currentNode = sa.doorNodeId != null ? sa.doorNodeId : nearestSidewalkNode(bp, civ.x, civ.y);
+              civ.shopAnchor = null;
+              civ.targetNode = pickNextSidewalkNode(state, civ, p.x, p.y);
+            }
+          }
+        } else {
+          const tn = swNodes[civ.targetNode];
+          if (!tn) {
+            civ.currentNode = nearestSidewalkNode(bp, civ.x, civ.y);
+            civ.targetNode = pickNextSidewalkNode(state, civ, p.x, p.y);
+          } else {
+            moveRoamingCivWithStuckDetour(state, civ, tn.x, tn.y, fleeSpeed, dt);
+            if (dist(civ.x, civ.y, tn.x, tn.y) < 22) {
+              civ.prevNode = civ.currentNode;
+              civ.currentNode = civ.targetNode;
+              civ.targetNode = pickNextSidewalkNode(state, civ, p.x, p.y);
+            }
+          }
+        }
+      } else if (civ.aiState === "routine") {
+        const walkSpeed = baseSpeed * weatherSpeedMult;
+        if (civ.shopPhase === "sidewalk") {
+          const tn = swNodes[civ.targetNode];
+          if (!tn) {
+            civ.currentNode = nearestSidewalkNode(bp, civ.x, civ.y);
+            civ.targetNode = pickNextSidewalkNode(state, civ);
+          } else {
+            moveRoamingCivWithStuckDetour(state, civ, tn.x, tn.y, walkSpeed, dt);
+            if (dist(civ.x, civ.y, tn.x, tn.y) < 22) {
+              civ.prevNode = civ.currentNode;
+              civ.currentNode = civ.targetNode;
+              let startedShop = false;
+              if (
+                civ.role === "civ_shopper" &&
+                civ.shopCooldown <= 0 &&
+                bp.shopBrowseAnchors &&
+                bp.shopBrowseAnchors.length > 0 &&
+                civNextRand(civ) < (browseCfg.visitChanceAtNode || 0.38)
+              ) {
+                const maxD = browseCfg.maxAnchorDist || 380;
+                const nearAnchors = bp.shopBrowseAnchors.filter(
+                  (a) => (a.doorNodeId === civ.currentNode || dist(civ.x, civ.y, a.entryX, a.entryY) <= maxD * 0.45) && !isShopDoorwayLocked(state, a)
+                );
+                if (nearAnchors.length > 0) {
+                  civ.shopAnchor = nearAnchors[Math.floor(civNextRand(civ) * nearAnchors.length) % nearAnchors.length];
+                  civ.shopPhase = "to_door";
+                  civ.shopStep = 0;
+                  startedShop = true;
+                }
+              }
+              if (!startedShop) {
+                civ.targetNode = pickNextSidewalkNode(state, civ);
+              }
+            }
+          }
+        } else if (civ.shopPhase === "to_door" && civ.shopAnchor) {
+          const sa = civ.shopAnchor;
+          moveRoamingCivWithStuckDetour(state, civ, sa.entryX, sa.entryY, walkSpeed, dt);
+          if (dist(civ.x, civ.y, sa.entryX, sa.entryY) < 16) {
+            if (isShopDoorwayLocked(state, sa)) {
+              civ.shopPhase = "sidewalk";
+              civ.shopAnchor = null;
+              civ.shopCooldown = 12.0;
+              civ.targetNode = pickNextSidewalkNode(state, civ);
+            } else {
+              civ.shopPhase = "entering";
+              civ.shopStep = 0;
+            }
+          }
+        } else if (civ.shopPhase === "entering" && civ.shopAnchor) {
+          const sa = civ.shopAnchor;
+          const pt = civ.shopStep === 0 ? { x: sa.insideX, y: sa.insideY } : { x: sa.x, y: sa.y };
+          moveRoamingCivWithStuckDetour(state, civ, pt.x, pt.y, walkSpeed * 0.85, dt);
+          if (dist(civ.x, civ.y, pt.x, pt.y) < 16) {
+            if (civ.shopStep === 0) {
+              civ.shopStep = 1;
+              civ.path = null;
+            } else {
+              civ.shopPhase = "browsing";
+              const minS = browseCfg.minSec != null ? browseCfg.minSec : 6.0;
+              const maxS = browseCfg.maxSec != null ? browseCfg.maxSec : 12.0;
+              civ.shopTimer = minS + civNextRand(civ) * (maxS - minS);
+              civ.path = null;
+            }
+          }
+        } else if (civ.shopPhase === "browsing" && civ.shopAnchor) {
+          const sa = civ.shopAnchor;
+          const lookAng = (sa.facing != null ? sa.facing : 0) + Math.sin(state.time * 0.9 + (civ.variantIdx || 0)) * 0.45;
+          civ.angle += angleDiff(civ.angle, lookAng) * clamp(dt * 3.2, 0, 1);
+          civ.shopTimer -= dt;
+          if (civ.shopTimer <= 0) {
+            civ.shopPhase = "exiting";
+            civ.shopStep = 0;
+            civ.path = null;
+          }
+        } else if (civ.shopPhase === "exiting" && civ.shopAnchor) {
+          const sa = civ.shopAnchor;
+          const pt =
+            civ.shopStep === 0
+              ? { x: sa.insideX, y: sa.insideY }
+              : civ.shopStep === 1
+              ? { x: sa.entryX, y: sa.entryY }
+              : (swNodes[sa.doorNodeId] || { x: sa.entryX, y: sa.entryY });
+          moveRoamingCivWithStuckDetour(state, civ, pt.x, pt.y, walkSpeed * 0.9, dt);
+          if (dist(civ.x, civ.y, pt.x, pt.y) < 18) {
+            if (civ.shopStep < 2) {
+              civ.shopStep++;
+              civ.path = null;
+            } else {
+              civ.currentNode = sa.doorNodeId != null ? sa.doorNodeId : nearestSidewalkNode(bp, civ.x, civ.y);
+              civ.shopPhase = "sidewalk";
+              civ.shopAnchor = null;
+              civ.shopCooldown = browseCfg.cooldownSec != null ? browseCfg.cooldownSec : 22.0;
+              civ.targetNode = pickNextSidewalkNode(state, civ);
+              civ.path = null;
+            }
+          }
+        } else {
+          civ.shopPhase = "sidewalk";
+          civ.shopAnchor = null;
+          civ.targetNode = pickNextSidewalkNode(state, civ);
+        }
+      }
+
+      if (civ.x !== civ._roomX || civ.y !== civ._roomY) {
+        civ.roomId = findRoomIdAt(bp, civ.x, civ.y);
+        civ._roomX = civ.x;
+        civ._roomY = civ.y;
+      }
+
+      const moved = dist(civ.x, civ.y, civ.prevX, civ.prevY);
+      if (moved > 0.08 && civ.aiState !== "calling") {
+        const targetAmp = civ.aiState === "fleeing" ? 1.15 : civ.role === "civ_jogger" ? 1.0 : 0.72;
+        civ.walkPhase += moved * (civ.role === "civ_jogger" || civ.aiState === "fleeing" ? 0.165 : 0.14);
+        civ.strideAmp += (targetAmp - civ.strideAmp) * clamp(dt * 14, 0, 1);
+      } else {
+        civ.strideAmp += (0 - civ.strideAmp) * clamp(dt * 12, 0, 1);
+      }
+    }
+
+    // Update global HUD witness alert state
+    if (state.witnessAlert) {
+      if (urgentCallingCiv) {
+        state.witnessAlert.active = true;
+        state.witnessAlert.civId = urgentCallingCiv.id;
+        state.witnessAlert.progress = clamp(urgentCallingCiv.callProgress, 0, 1);
+        state.witnessAlert.remainingSec = Math.max(0, callDur * (1 - state.witnessAlert.progress));
+      } else {
+        state.witnessAlert.active = false;
+        state.witnessAlert.civId = null;
+        state.witnessAlert.progress = 0;
+        state.witnessAlert.remainingSec = 0;
+      }
+      if (state.witnessAlert.feedbackTimer > 0) {
+        state.witnessAlert.feedbackTimer = Math.max(0, state.witnessAlert.feedbackTimer - dt);
+        if (state.witnessAlert.feedbackTimer <= 0) state.witnessAlert.feedback = null;
       }
     }
   }
@@ -4440,6 +5379,7 @@
     if (!state.blueprint.isHideout) {
       updateCameras(state, stepDt);
       updateCivilians(state, stepDt);
+      updateRoamingCivilians(state, stepDt);
       updateCops(state, stepDt);
       if (state.mode !== "playing") return;
 
@@ -4562,6 +5502,8 @@
     setAtmosphereOverride,
     getAtmosphereSnapshot,
     triggerLightning,
-    isPointInsideBuilding
+    isPointInsideBuilding,
+    computeRoamingCivCount,
+    createRoamingCivilians
   };
 })();

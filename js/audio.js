@@ -320,6 +320,27 @@
     },
     safeLocked() {
       tone(180, 140, 0.11, "sawtooth", 0.06);
+    },
+    civGasp() {
+      noiseBurst(0.08, 0.055, "bandpass", 1850);
+      tone(310, 590, 0.11, "triangle", 0.075);
+    },
+    civDial() {
+      tone(697, 697, 0.11, "sine", 0.048, 0);
+      tone(1209, 1209, 0.11, "sine", 0.042, 0);
+      tone(852, 852, 0.09, "sine", 0.042, 0.12);
+    },
+    civCallCancel() {
+      tone(520, 210, 0.11, "triangle", 0.06);
+    },
+    civReport() {
+      tone(820, 1080, 0.10, "sawtooth", 0.065, 0);
+      tone(1080, 880, 0.13, "sawtooth", 0.065, 0.10);
+    },
+    civPanic() {
+      noiseBurst(0.10, 0.05, "bandpass", 1500);
+      tone(460, 740, 0.09, "triangle", 0.07, 0);
+      tone(740, 390, 0.11, "triangle", 0.06, 0.08);
     }
   };
 

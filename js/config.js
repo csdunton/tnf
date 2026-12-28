@@ -746,6 +746,24 @@
       { id: "civ_emerald", skin: "#c68e62", hair: "#1e293b", shirt: "#10b981", shirtAccent: "#064e3b", shirtPattern: "hoodie", pants: "#1f2937", shoes: "#111827", belt: "#111827", shortSleeve: false },
       { id: "civ_amber", skin: "#8d5b3c", hair: "#18181b", shirt: "#f97316", shirtAccent: "#fef3c7", shirtPattern: "casual", pants: "#374151", shoes: "#0f172a", belt: "#1f2937", shortSleeve: true },
       { id: "civ_violet", skin: "#f0cbb0", hair: "#52525b", shirt: "#a855f7", shirtAccent: "#f3e8ff", shirtPattern: "hoodie", pants: "#1e293b", shoes: "#0f172a", belt: "#0f172a", shortSleeve: false }
+    ],
+    civ_commuter: [
+      { id: "comm_navy", skin: "#e8be9e", hair: "#27272a", shirt: "#1e3a5f", shirtAccent: "#cbd5e1", shirtPattern: "suit", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", shortSleeve: false, shorts: false },
+      { id: "comm_camel", skin: "#c88f65", hair: "#1c1917", shirt: "#9a7b56", shirtAccent: "#1f2937", shirtPattern: "vest", pants: "#292524", shoes: "#1c1917", belt: "#1c1917", shortSleeve: false, shorts: false },
+      { id: "comm_charcoal", skin: "#f0cbb0", hair: "#52525b", shirt: "#334155", shirtAccent: "#38bdf8", shirtPattern: "suit", pants: "#0f172a", shoes: "#090d16", belt: "#090d16", shortSleeve: false, shorts: false },
+      { id: "comm_plum", skin: "#8d5b3c", hair: "#141414", shirt: "#5b2140", shirtAccent: "#e2e8f0", shirtPattern: "suit", pants: "#18181b", shoes: "#090d16", belt: "#090d16", shortSleeve: false, shorts: false }
+    ],
+    civ_shopper: [
+      { id: "shop_coral", skin: "#ecc3a5", hair: "#4a3321", shirt: "#fb7185", shirtAccent: "#fff1f2", shirtPattern: "casual", pants: "#334155", shoes: "#1e293b", belt: "#1e293b", shortSleeve: true, shorts: false },
+      { id: "shop_teal", skin: "#c68e62", hair: "#1e1b18", shirt: "#14b8a6", shirtAccent: "#0f172a", shirtPattern: "hoodie", pants: "#1e293b", shoes: "#0f172a", belt: "#111827", shortSleeve: false, shorts: false },
+      { id: "shop_ochre", skin: "#9a6443", hair: "#141414", shirt: "#eab308", shirtAccent: "#422006", shirtPattern: "vest", pants: "#374151", shoes: "#111827", belt: "#111827", shortSleeve: true, shorts: false },
+      { id: "shop_indigo", skin: "#f0c8a8", hair: "#6b3d24", shirt: "#6366f1", shirtAccent: "#e0e7ff", shirtPattern: "hoodie", pants: "#1f2937", shoes: "#0f172a", belt: "#111827", shortSleeve: false, shorts: false }
+    ],
+    civ_jogger: [
+      { id: "jog_lime", skin: "#e8be9e", hair: "#27272a", shirt: "#84cc16", shirtAccent: "#1a2e05", shirtPattern: "workshirt", pants: "#1e293b", shoes: "#f8fafc", belt: "#0f172a", shortSleeve: true, shorts: true },
+      { id: "jog_cyan", skin: "#b87f58", hair: "#141414", shirt: "#06b6d4", shirtAccent: "#ecfeff", shirtPattern: "casual", pants: "#0f172a", shoes: "#fb923c", belt: "#0f172a", shortSleeve: true, shorts: true },
+      { id: "jog_orange", skin: "#f0cbb0", hair: "#78350f", shirt: "#f97316", shirtAccent: "#1e293b", shirtPattern: "workshirt", pants: "#334155", shoes: "#38bdf8", belt: "#1e293b", shortSleeve: true, shorts: true },
+      { id: "jog_magenta", skin: "#8d5b3c", hair: "#0f0f10", shirt: "#ec4899", shirtAccent: "#fdf2f8", shirtPattern: "casual", pants: "#18181b", shoes: "#facc15", belt: "#111827", shortSleeve: true, shorts: true }
     ]
   };
 
@@ -1499,7 +1517,7 @@
       tileCount: 9,
       multiTileMode: "small",
       lClusterTarget: 1,
-      copDelta: -1
+      copDelta: 0
     },
     medium: {
       id: "medium",
@@ -1509,7 +1527,7 @@
       tileCount: 16,
       multiTileMode: "medium",
       lClusterTarget: 1,
-      copDelta: 0
+      copDelta: 1
     },
     large: {
       id: "large",
@@ -1519,7 +1537,7 @@
       tileCount: 25,
       multiTileMode: "large",
       lClusterTarget: 2,
-      copDelta: 1
+      copDelta: 2
     }
   };
 
@@ -1661,6 +1679,49 @@
     copScanAmp: 0.58,
     copScanJunctionAmp: 0.88,
     copScanJunctionSpeedMult: 1.35,
+    civilians: {
+      baseCaps: { small: 5, medium: 9, large: 13 },
+      todMult: { day: 1.0, dawn: 0.7, dusk: 0.7, night: 0.35 },
+      nightMinMediumLarge: 2,
+      weatherMult: { sunny: 1.0, clouds: 1.0, rain: 0.6, snow: 0.6, thunderstorm: 0.35 },
+      noJoggerWeathers: ["rain", "snow", "thunderstorm"],
+      roleWeights: { civ_commuter: 0.44, civ_shopper: 0.34, civ_jogger: 0.22 },
+      radius: 12,
+      speeds: {
+        civ_commuter: 68,
+        civ_shopper: 56,
+        civ_jogger: 108,
+        rainHurryMult: 1.22,
+        stormHurryMult: 1.38,
+        flee: 148,
+        callingBackpedal: 22
+      },
+      shopBrowse: {
+        minSec: 6.0,
+        maxSec: 12.0,
+        visitChanceAtNode: 0.38,
+        cooldownSec: 22.0,
+        maxAnchorDist: 380,
+        commercialTypes: ["restaurant", "corner_store", "gas_station", "liquor_store", "electronics", "pawn_shop"]
+      },
+      vision: {
+        range: 260,
+        halfAngle: 0.96,
+        nightRangeMult: 0.65,
+        closeSprintRange: 135,
+        peripheralRange: 44
+      },
+      startledDuration: 0.6,
+      callDuration: 2.8,
+      callHeatAmount: 24,
+      callDispatchRadius: 520,
+      callCooldownSec: 8.0,
+      fleeDurationSec: 12.0,
+      lethalNoiseRadius: 460,
+      lethalPanicRadius: 340,
+      cullDist: 1050,
+      animThrottleDist: 650
+    },
     atmosphere: {
       todHoldSec: 75,
       todBlendSec: 18,

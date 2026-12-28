@@ -629,6 +629,102 @@ html, body {
   color: var(--muted);
 }
 
+.hud-witness-alert {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 6;
+  min-width: 224px;
+  max-width: 280px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1.5px solid rgba(239, 68, 68, 0.85);
+  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.25);
+  backdrop-filter: blur(6px);
+}
+
+.hud-witness-alert.is-calling {
+  animation: witnessPulse 0.65s ease-in-out infinite alternate;
+}
+
+.hud-witness-alert.is-broken {
+  border-color: rgba(52, 211, 153, 0.9);
+  box-shadow: 0 6px 20px rgba(52, 211, 153, 0.24);
+}
+
+.hud-witness-alert.is-reported {
+  border-color: rgba(239, 68, 68, 0.95);
+  box-shadow: 0 6px 24px rgba(239, 68, 68, 0.4);
+}
+
+@keyframes witnessPulse {
+  from { border-color: rgba(239, 68, 68, 0.88); }
+  to { border-color: rgba(245, 158, 11, 0.96); }
+}
+
+.hud-witness-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.hud-witness-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: #ef4444;
+  flex: 0 0 auto;
+}
+
+.hud-witness-alert.is-broken .hud-witness-dot {
+  background: #34d399;
+}
+
+.hud-witness-text {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.hud-witness-alert.is-broken .hud-witness-text {
+  color: #6ee7b7;
+}
+
+.hud-witness-alert.is-reported .hud-witness-text {
+  color: #fca5a5;
+}
+
+.hud-witness-time {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.hud-witness-bar-track {
+  margin-top: 5px;
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.hud-witness-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+  transition: width 0.06s linear;
+}
+
 .hud-top-right {
   position: absolute;
   top: 14px;
@@ -817,6 +913,14 @@ html, body {
     bottom: 96px;
     max-width: calc(100vw - 24px);
     text-align: center;
+  }
+
+  .hud-witness-alert {
+    top: auto;
+    bottom: 142px;
+    min-width: 200px;
+    max-width: calc(100vw - 32px);
+    padding: 5px 10px;
   }
 }
 

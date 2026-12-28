@@ -8793,7 +8793,7 @@
 
       const amp = Math.min(1.25, entity.strideAmp || 0);
       const phase = entity.walkPhase || 0;
-      const isFast = Boolean(entity.sprinting) || (role === "cop" && entity.state === "chase") || amp > 0.95;
+      const isFast = Boolean(entity.sprinting) || entity.aiState === "fleeing" || (role === "cop" && entity.state === "chase") || amp > 0.95;
 
       fig.bodyPivot.rotation.set(0, 0, 0);
       fig.bodyPivot.position.set(0, Math.abs(Math.sin(phase)) * amp * (isFast ? 1.8 : 1.0), 0);
@@ -8843,6 +8843,14 @@
           fig.armL.rotation.z = 0.22;
           fig.elbowL.rotation.z = 0.45;
           if (fig.phoneMesh) fig.phoneMesh.visible = true;
+        } else if (entity.aiState === "startled") {
+          fig.armL.rotation.z = 1.15;
+          fig.armR.rotation.z = 1.15;
+          fig.elbowL.rotation.z = 1.10;
+          fig.elbowR.rotation.z = 1.10;
+          fig.torsoGroup.rotation.z = 0.08;
+          fig.headGroup.rotation.z = -0.10;
+          if (fig.phoneMesh) fig.phoneMesh.visible = false;
         } else if (entity.scaredTimer > 0) {
           const tremor = Math.sin((time || 0) * 14 + (entity.x || 0) * 0.1) * 0.06;
           fig.armL.rotation.z = 2.05 + tremor;
@@ -8913,6 +8921,18 @@
     // --- Dynamic entity registries ---
     const copMeshes = new Map();
     const civMeshes = new Map();
+    const roamingCivMeshes = new Map();
+    let roamingShadowIm = null;
+    let roamingAnimFrame = 0;
+    const ROAMING_SHADOW_CAP = 32;
+    const roamingCivCullStats = { total: 0, visible: 0, culled: 0, throttled: 0 };
+    const _cullFrustum = new THREE.Frustum();
+    const _cullProjScreen = new THREE.Matrix4();
+    const _cullSphere = new THREE.Sphere();
+    const _shadowMat4 = new THREE.Matrix4();
+    const _shadowPos = new THREE.Vector3();
+    const _shadowScale = new THREE.Vector3(22, 22, 1);
+    const _shadowQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
     const lootMeshes = new Map();
     const glassCaseMeshes = new Map();
     const camMeshes = new Map();
@@ -9081,6 +9101,16 @@
       clearGroup(entityGroup);
       copMeshes.clear();
       civMeshes.clear();
+      roamingCivMeshes.clear();
+      if (roamingShadowIm) {
+        if (roamingShadowIm.parent) roamingShadowIm.parent.remove(roamingShadowIm);
+        if (typeof roamingShadowIm.dispose === "function") roamingShadowIm.dispose();
+        roamingShadowIm = null;
+      }
+      roamingCivCullStats.total = 0;
+      roamingCivCullStats.visible = 0;
+      roamingCivCullStats.culled = 0;
+      roamingCivCullStats.throttled = 0;
       lootMeshes.clear();
       glassCaseMeshes.clear();
       camMeshes.clear();
@@ -9940,6 +9970,102 @@
         if (civ._groundY == null) civ._groundY = civTargetGY;
         else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
         animateHuman(fig, civ, "civ", state.time, civ._groundY);
+      }
+
+      // Roaming Civilians (distance + frustum culling, far animation throttling, single-draw-call contact shadow pool)
+      {
+        const rList = state.roamingCivs || [];
+        roamingAnimFrame++;
+        const civCfg = (TUNING && TUNING.civilians) || {};
+        const cullDist = civCfg.cullDist != null ? civCfg.cullDist : 1050;
+        const animThrottleDist = civCfg.animThrottleDist != null ? civCfg.animThrottleDist : 650;
+        camera.updateMatrixWorld();
+        _cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        _cullFrustum.setFromProjectionMatrix(_cullProjScreen);
+
+        if (rList.length > 0 && !roamingShadowIm) {
+          roamingShadowIm = new THREE.InstancedMesh(unitPlaneGeo, contactShadowMat, ROAMING_SHADOW_CAP);
+          roamingShadowIm.renderOrder = 1;
+          roamingShadowIm.frustumCulled = false;
+          entityGroup.add(roamingShadowIm);
+        }
+
+        roamingCivCullStats.total = rList.length;
+        roamingCivCullStats.visible = 0;
+        roamingCivCullStats.culled = 0;
+        roamingCivCullStats.throttled = 0;
+        const liveRoamingIds = new Set();
+
+        for (let i = 0; i < rList.length; i++) {
+          const rc = rList[i];
+          liveRoamingIds.add(rc.id);
+          const distToCam = Math.hypot(rc.x - camera.position.x, rc.y - camera.position.z);
+          const rcTargetGY = getGroundHeightAt(bp, rc.x, rc.y);
+          if (rc._groundY == null) rc._groundY = rcTargetGY;
+          else rc._groundY += (rcTargetGY - rc._groundY) * Math.min(1, (dt || 0.016) * 14);
+
+          _cullSphere.center.set(rc.x, rc._groundY + 26, rc.y);
+          _cullSphere.radius = 34;
+          const inRangeAndFrustum = isTitleBackdrop
+            ? (distToCam <= cullDist * 1.15)
+            : (distToCam <= cullDist && _cullFrustum.intersectsSphere(_cullSphere));
+
+          let fig = roamingCivMeshes.get(rc.id);
+          if (!inRangeAndFrustum) {
+            if (fig) fig.root.visible = false;
+            if (roamingShadowIm && i < ROAMING_SHADOW_CAP) roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
+            roamingCivCullStats.culled++;
+            continue;
+          }
+
+          if (!fig) {
+            const variant = window.TF.config.resolveHumanoidVariant(
+              rc.role || "civ_commuter",
+              rc.variantIdx != null ? rc.variantIdx : i
+            );
+            fig = createLowPolyHuman(variant, "civ");
+            entityGroup.add(fig.root);
+            roamingCivMeshes.set(rc.id, fig);
+          }
+          fig.root.visible = true;
+
+          if (distToCam > animThrottleDist) {
+            roamingCivCullStats.throttled++;
+            fig.root.position.set(rc.x, rc._groundY, rc.y);
+            fig.root.rotation.y = -rc.angle;
+            if (((roamingAnimFrame + i) % 3) === 0 || !rc._animInit) {
+              animateHuman(fig, rc, "civ", state.time, rc._groundY);
+              rc._animInit = true;
+            }
+          } else {
+            animateHuman(fig, rc, "civ", state.time, rc._groundY);
+            rc._animInit = true;
+          }
+
+          if (roamingShadowIm && i < ROAMING_SHADOW_CAP) {
+            if (!rc.dead && !(rc.knockoutTimer > 0)) {
+              _shadowPos.set(rc.x, rc._groundY + 0.34, rc.y);
+              _shadowMat4.compose(_shadowPos, _shadowQuat, _shadowScale);
+              roamingShadowIm.setMatrixAt(i, _shadowMat4);
+            } else {
+              roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
+            }
+          }
+          roamingCivCullStats.visible++;
+        }
+
+        if (roamingShadowIm) {
+          for (let i = rList.length; i < ROAMING_SHADOW_CAP; i++) {
+            roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
+          }
+          roamingShadowIm.instanceMatrix.needsUpdate = true;
+        }
+        for (const [id, fig] of roamingCivMeshes) {
+          if (!liveRoamingIds.has(id)) {
+            entityGroup.remove(fig.root);
+            roamingCivMeshes.delete(id);
+          }
+        }
       }
 
       // Loot (instanced per geometry+material; pulsing halo rings instanced separately; targeted outline in entityGroup)
@@ -11487,6 +11613,85 @@
         hctx.restore();
       }
 
+      // Roaming civilian overhead state indicators (startled !, calling vector phone + arc, fleeing chevron, KO)
+      for (const rc of state.roamingCivs || []) {
+        if (rc.dead) continue;
+        if (rc.aiState === "routine" && !(rc.knockoutTimer > 0)) continue;
+        if (Math.hypot(rc.x - p.x, rc.y - p.y) > 680) continue;
+        const sp = projectToScreen(rc.x, (rc._groundY || 0) + 64, rc.y, w, h);
+        if (!sp || sp.x < -24 || sp.x > w + 24 || sp.y < -24 || sp.y > h + 24) continue;
+        hctx.save();
+        if (rc.knockoutTimer > 0) {
+          hctx.font = "800 11px Segoe UI, sans-serif";
+          hctx.textAlign = "center";
+          hctx.fillStyle = "#cbd5e1";
+          hctx.fillText(`KO ${Math.ceil(rc.knockoutTimer)}s`, sp.x, sp.y);
+        } else if (rc.aiState === "startled") {
+          hctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+          hctx.strokeStyle = "#fde047";
+          hctx.lineWidth = 2;
+          hctx.beginPath();
+          hctx.arc(sp.x, sp.y - 6, 11, 0, Math.PI * 2);
+          hctx.fill();
+          hctx.stroke();
+          hctx.fillStyle = "#fde047";
+          hctx.font = "900 14px Segoe UI, sans-serif";
+          hctx.textAlign = "center";
+          hctx.textBaseline = "middle";
+          hctx.fillText("!", sp.x, sp.y - 5.5);
+        } else if (rc.aiState === "calling") {
+          const pulse = 0.5 + 0.5 * Math.sin(state.time * 12);
+          const ringColor = pulse > 0.5 ? "#ef4444" : "#f59e0b";
+          const cy = sp.y - 8;
+          // Dark pill + pulsing outer ring
+          hctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+          hctx.beginPath();
+          hctx.arc(sp.x, cy, 14, 0, Math.PI * 2);
+          hctx.fill();
+          hctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+          hctx.lineWidth = 2.5;
+          hctx.beginPath();
+          hctx.arc(sp.x, cy, 14, 0, Math.PI * 2);
+          hctx.stroke();
+          // Radial progress arc
+          const prog = Math.max(0, Math.min(1, rc.callProgress || 0));
+          hctx.strokeStyle = ringColor;
+          hctx.lineWidth = 3;
+          hctx.beginPath();
+          hctx.arc(sp.x, cy, 14, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+          hctx.stroke();
+          // Crisp vector phone-handset glyph
+          hctx.save();
+          hctx.translate(sp.x, cy);
+          hctx.rotate(-0.65);
+          hctx.strokeStyle = ringColor;
+          hctx.lineWidth = 2.4;
+          hctx.lineCap = "round";
+          hctx.beginPath();
+          hctx.arc(0, 2, 6, Math.PI * 1.15, Math.PI * 1.85);
+          hctx.stroke();
+          hctx.fillStyle = ringColor;
+          hctx.beginPath();
+          hctx.arc(-5, -1.8, 1.9, 0, Math.PI * 2);
+          hctx.arc(5, -1.8, 1.9, 0, Math.PI * 2);
+          hctx.fill();
+          hctx.restore();
+          // Compact bar beneath badge
+          const bw = 28;
+          const bh = 3.5;
+          hctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          hctx.fillRect(sp.x - bw / 2, cy + 17, bw, bh);
+          hctx.fillStyle = ringColor;
+          hctx.fillRect(sp.x - bw / 2, cy + 17, bw * prog, bh);
+        } else if (rc.aiState === "fleeing") {
+          hctx.font = "900 13px Segoe UI, sans-serif";
+          hctx.textAlign = "center";
+          hctx.fillStyle = "rgba(252, 165, 165, 0.82)";
+          hctx.fillText("»", sp.x, sp.y - 2);
+        }
+        hctx.restore();
+      }
+
       // Objective waypoints (projected or clamped to screen edge)
       if (!(bp && bp.isDebug)) {
         drawWaypoints(state, w, h);
@@ -11933,6 +12138,36 @@
           hctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
         }
 
+        for (const rc of state.roamingCivs || []) {
+          if (rc.dead || rc.knockoutTimer > 0) continue;
+          if (rc.roomId && isPointHiddenOnMinimap(state, rc.x, rc.y, rc.roomId)) continue;
+          const rx = rc.x * scale;
+          const ry = rc.y * scale;
+          if (rc.aiState === "calling") {
+            const pulse = 0.5 + 0.5 * Math.sin(state.time * 12);
+            const col = pulse > 0.5 ? "#ef4444" : "#f59e0b";
+            hctx.strokeStyle = col;
+            hctx.lineWidth = 1.2;
+            hctx.beginPath();
+            hctx.arc(rx, ry, 4.2 + pulse * 2.2, 0, Math.PI * 2);
+            hctx.stroke();
+            hctx.fillStyle = col;
+            hctx.beginPath();
+            hctx.arc(rx, ry, 2.5 + pulse * 0.8, 0, Math.PI * 2);
+            hctx.fill();
+          } else if (rc.aiState === "startled") {
+            hctx.fillStyle = "#fde047";
+            hctx.beginPath();
+            hctx.arc(rx, ry, 2.1, 0, Math.PI * 2);
+            hctx.fill();
+          } else {
+            hctx.fillStyle = "rgba(203, 213, 225, 0.72)";
+            hctx.beginPath();
+            hctx.arc(rx, ry, 1.7, 0, Math.PI * 2);
+            hctx.fill();
+          }
+        }
+
         for (const d of state.lockedDoors || []) {
           hctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
           hctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(3.5, d.w * scale), Math.max(2, d.h * scale));
@@ -12377,7 +12612,8 @@
           geometries: memInfo.geometries || 0,
           textures: memInfo.textures || 0,
           programs: info.programs ? info.programs.length : 0
-        }
+        },
+        roamingCivs: { ...roamingCivCullStats }
       };
     }
 
@@ -12435,7 +12671,7 @@
     }
 
     // --- Dev/Debug-Only Isolated In-Session Asset Viewer ---
-    const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "player"];
+    const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "civ_commuter", "civ_shopper", "civ_jogger", "player"];
     let av = null;
 
     function roleToRigKind(role) {
@@ -12556,7 +12792,7 @@
           ctx.root.add(fig.root);
           ctx.entries.push({ fig, rigKind, role });
         } else if (mode === "lineup") {
-          const spacing = 36;
+          const spacing = 30;
           const startZ = -((AV_ROLES.length - 1) * spacing) / 2;
           for (let i = 0; i < AV_ROLES.length; i++) {
             const r = AV_ROLES[i];
@@ -12619,7 +12855,7 @@
         else if (preset === "side") { yaw = Math.PI / 2; pitch = 0.12; dist = 96; targetY = 28; }
         else if (preset === "back") { yaw = Math.PI; pitch = 0.16; dist = 96; targetY = 28; }
         else if (preset === "three_quarter") { yaw = 0.65; pitch = 0.22; dist = 96; targetY = 28; }
-        else if (preset === "lineup") { yaw = 0.14; pitch = 0.16; dist = 345; targetY = 27; }
+        else if (preset === "lineup") { yaw = 0.14; pitch = 0.16; dist = 365; targetY = 27; }
         else if (preset === "van_hero") { yaw = 0.68; pitch = 0.24; dist = 250; targetY = 30; targetZ = 10; }
         else if (preset === "van_rear") { yaw = Math.PI - 0.58; pitch = 0.22; dist = 240; targetY = 30; targetZ = 10; }
       } else if (mode === "van" || mode === "van_scale") {
