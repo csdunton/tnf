@@ -3709,7 +3709,7 @@
       addCam(lotId, vCx + (isLeftWing ? -180 : 180), vMainY + (isTopBar ? 28 : vMainH - 28), isTopBar ? Math.PI * 0.45 : -Math.PI * 0.45, 0.55, 225);
 
       windows.push(...lotWins);
-      const extDoors = [...dwH.doors, ...vExtDoors];
+      const extDoors = [...dwH.doors, ...vExtDoors, vaultBackDoor];
       lots.push({
         id: lotId,
         gx: fp.gx,
@@ -3852,6 +3852,19 @@
 
       const seamX0 = Math.max(partA.x, x);
       const seamX1 = Math.min(partA.x + partA.w, x + w);
+
+      // Split any wall segment on partA's south edge that crosses seamX0/seamX1 so recessed notch faces classify as exterior
+      const partASouthY = partA.y + partA.h - wt;
+      for (const splitX of [seamX0, seamX1]) {
+        for (let wi = walls.length - 1; wi >= 0; wi--) {
+          const ww = walls[wi];
+          if (ww.kind === "building" && Math.abs(ww.y - partASouthY) < 1 && Math.abs(ww.h - wt) < 1 && ww.x < splitX - 1 && ww.x + ww.w > splitX + 1) {
+            const rightW = (ww.x + ww.w) - splitX;
+            ww.w = splitX - ww.x;
+            walls.push({ x: splitX, y: ww.y, w: rightW, h: ww.h, kind: "building" });
+          }
+        }
+      }
 
       // Overhanging North wall segments of partB outside the shared seam with partA
       if (x < seamX0) {
@@ -4802,7 +4815,7 @@
           addCam(lotId, partX + wt + 16, by + 32, Math.PI * 0.48, 0.26, 265, { style: "long", speed: 1.2 });
         } else {
           // Extreme: Twin Locked Server Vaults (West & East), opposing vertical partition desks, dome + long cams
-          const vaultW = 84;
+          const vaultW = bw < 380 ? 64 : 84;
           const part1X = bx + wt + vaultW;
           const part2X = bx + bw - wt - vaultW - wt;
           zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: vaultW, h: bh - wt * 2 });
@@ -5258,12 +5271,22 @@
           addLockedDoor(lotId, cx - dwSingle / 2, by, dwSingle, wt, "h", 3.3, "Armored Rear Door", "single");
           addPartitionWithLockedDoor(lotId, bx, bw, wt, by + 132, 18, cx, dwDouble, 3.5, "Reserve Vault Door", "double");
 
-          addDesk(lotId, cx - 102, by + 222, 204, 22, "h", "bank", true);
-          addCiv(lotId, cx - 66, by + 198, "teller", Math.PI / 2);
-          addCiv(lotId, cx, by + 198, "teller", Math.PI / 2);
-          addCiv(lotId, cx + 66, by + 198, "teller", Math.PI / 2);
-          addLoot(lotId, cx - 40, by + 233, "register_cash", { onDesk: true });
-          addLoot(lotId, cx + 40, by + 233, "register_cash", { onDesk: true });
+          if (bh < 360) {
+            // Compact annex bank: flank the center South doorway apron with two teller stations
+            addDesk(lotId, bx + 36, by + 204, 96, 22, "h", "bank", true);
+            addCiv(lotId, bx + 84, by + 180, "teller", Math.PI / 2);
+            addLoot(lotId, bx + 84, by + 215, "register_cash", { onDesk: true });
+            addDesk(lotId, bx + bw - 132, by + 204, 96, 22, "h", "bank", true);
+            addCiv(lotId, bx + bw - 84, by + 180, "teller", Math.PI / 2);
+            addLoot(lotId, bx + bw - 84, by + 215, "register_cash", { onDesk: true });
+          } else {
+            addDesk(lotId, cx - 102, by + 222, 204, 22, "h", "bank", true);
+            addCiv(lotId, cx - 66, by + 198, "teller", Math.PI / 2);
+            addCiv(lotId, cx, by + 198, "teller", Math.PI / 2);
+            addCiv(lotId, cx + 66, by + 198, "teller", Math.PI / 2);
+            addLoot(lotId, cx - 40, by + 233, "register_cash", { onDesk: true });
+            addLoot(lotId, cx + 40, by + 233, "register_cash", { onDesk: true });
+          }
 
           addLoot(lotId, cx - 116, by + 44, pickByRarity(["mint_coins", "bullion_medals", "silver_ingot", "platinum_bar", "gold_bar", "gold_stack"]));
           addLoot(lotId, cx - 82, by + 100, pickByRarity(["gold_bar", "gold_stack", "bearer_bonds", "treasury_plates"]));
@@ -5279,7 +5302,7 @@
           addCam(lotId, bx + bw - 26, by + 168, Math.PI * 0.82, 0.58, 260, { style: "long", speed: 1.25 });
         } else {
           // Extreme: Twin-Vault Citadel Bank (West & East heavy vaults, opposing vertical teller counters, 2 ATMs, dome + fixed + long cams)
-          const vaultW = 86;
+          const vaultW = bw < 380 ? 64 : 86;
           const part1X = bx + wt + vaultW;
           const part2X = bx + bw - wt - vaultW - wt;
           zones.push({ kind: "vault", x: bx + wt, y: by + wt, w: vaultW, h: bh - wt * 2 });
@@ -6199,7 +6222,7 @@
         }
         return null;
       };
-      const isPrimaryClear = (rx, ry, rw, rh, room, selfWall, ownLootSet, ownCiv) => {
+      const isPrimaryClear = (rx, ry, rw, rh, room, selfWall, ownLootSet, ownCivSet) => {
         if (room && (rx < room.x + 4 || ry < room.y + 4 || rx + rw > room.x + room.w - 4 || ry + rh > room.y + room.h - 4)) return false;
         if (rectHitsAnyApron(rx, ry, rw, rh)) return false;
         if (rectBlocksAnyWindow(rx, ry, rw, rh)) return false;
@@ -6215,10 +6238,70 @@
         }
         for (let i = 0; i < civilians.length; i++) {
           const civ = civilians[i];
-          if (civ === ownCiv) continue;
+          if (ownCivSet && ownCivSet.has(civ)) continue;
           if (civ.x >= rx - 10 && civ.x <= rx + rw + 10 && civ.y >= ry - 10 && civ.y <= ry + rh + 10) return false;
         }
         return true;
+      };
+      const CLERK_ROLE_SET = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]);
+      const STRUCT_WALL_KINDS = new Set(["building", "interior", "vault", "window"]);
+      const isStaffSpotClear = (cx, cy, room) => {
+        if (room && (cx < room.x + 12 || cy < room.y + 12 || cx > room.x + room.w - 12 || cy > room.y + room.h - 12)) return false;
+        if (rectHitsAnyApron(cx - 8, cy - 8, 16, 16)) return false;
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          const pad = w.kind === "counter" ? 10 : 12.5;
+          if (cx >= w.x - pad && cx <= w.x + w.w + pad && cy >= w.y - pad && cy <= w.y + w.h + pad) return false;
+        }
+        return true;
+      };
+      const getSideClearance = (rx, ry, rw, rh, dir, room, selfWall) => {
+        const isH = rw >= rh;
+        let gap = Infinity;
+        if (room) {
+          if (isH) gap = Math.min(gap, dir < 0 ? (ry - room.y) : ((room.y + room.h) - (ry + rh)));
+          else gap = Math.min(gap, dir < 0 ? (rx - room.x) : ((room.x + room.w) - (rx + rw)));
+        }
+        for (let i = 0; i < walls.length; i++) {
+          const w = walls[i];
+          if (w === selfWall || !STRUCT_WALL_KINDS.has(w.kind)) continue;
+          if (isH) {
+            if (w.x < rx + rw - 2 && w.x + w.w > rx + 2) {
+              if (dir < 0 && w.y + w.h <= ry + 1) gap = Math.min(gap, ry - (w.y + w.h));
+              if (dir > 0 && w.y >= ry + rh - 1) gap = Math.min(gap, w.y - (ry + rh));
+            }
+          } else {
+            if (w.y < ry + rh - 2 && w.y + w.h > ry + 2) {
+              if (dir < 0 && w.x + w.w <= rx + 1) gap = Math.min(gap, rx - (w.x + w.w));
+              if (dir > 0 && w.x >= rx + rw - 1) gap = Math.min(gap, w.x - (rx + rw));
+            }
+          }
+        }
+        return gap;
+      };
+      const hasStaffAisle = (rx, ry, rw, rh, dir, room, selfWall) => {
+        const isH = rw >= rh;
+        const staffGap = getSideClearance(rx, ry, rw, rh, dir, room, selfWall);
+        const frontGap = getSideClearance(rx, ry, rw, rh, -dir, room, selfWall);
+        if (staffGap < 28) return false;
+        if (frontGap < staffGap - 16 && frontGap < 80) return false;
+        for (const distOff of [14, 15, 16, 18, 20]) {
+          for (const t of [0.5, 0.3, 0.7, 0.2, 0.8]) {
+            const cx = isH ? rx + rw * t : (dir < 0 ? rx - distOff : rx + rw + distOff);
+            const cy = isH ? (dir < 0 ? ry - distOff : ry + rh + distOff) : ry + rh * t;
+            if (room && (cx < room.x + 12 || cy < room.y + 12 || cx > room.x + room.w - 12 || cy > room.y + room.h - 12)) continue;
+            if (rectHitsAnyApron(cx - 8, cy - 8, 16, 16)) continue;
+            let hit = false;
+            for (let i = 0; i < walls.length; i++) {
+              const w = walls[i];
+              if (w === selfWall) continue;
+              const pad = w.kind === "counter" ? 10 : 12.5;
+              if (cx >= w.x - pad && cx <= w.x + w.w + pad && cy >= w.y - pad && cy <= w.y + w.h + pad) { hit = true; break; }
+            }
+            if (!hit) return true;
+          }
+        }
+        return false;
       };
       const findClearSpotInRoom = (room, pad = 12, selfWall = null) => {
         if (!room) return null;
@@ -6239,43 +6322,39 @@
         }
         return null;
       };
-      const alignCivToCounter = (civ, pr, prefDir, room) => {
-        if (!civ) return;
-        const hitsRect = (cx, cy, rx, ry, rw, rh, pad) => cx >= rx - pad && cx <= rx + rw + pad && cy >= ry - pad && cy <= ry + rh + pad;
-        const isCivSpotClear = (cx, cy) => {
-          if (room && (cx < room.x + 12 || cy < room.y + 12 || cx > room.x + room.w - 12 || cy > room.y + room.h - 12)) return false;
-          if (rectHitsAnyApron(cx - 8, cy - 8, 16, 16)) return false;
-          for (let i = 0; i < walls.length; i++) {
-            const w = walls[i];
-            if (hitsRect(cx, cy, w.x, w.y, w.w, w.h, w.kind === "counter" ? 10 : 12.5)) return false;
+      const alignCivsToCounter = (civList, pr, prefDir, room) => {
+        if (!civList || !civList.length) return;
+        const isH = pr.orientation !== "v" && pr.w >= pr.h;
+        const faceAng = isH ? (prefDir < 0 ? Math.PI / 2 : -Math.PI / 2) : (prefDir < 0 ? 0 : Math.PI);
+        const count = civList.length;
+        const fracs = count === 1 ? [0.5] : count === 2 ? [0.28, 0.72] : [0.22, 0.5, 0.78];
+        const used = [];
+        const isFree = (cx, cy) => {
+          if (!isStaffSpotClear(cx, cy, room)) return false;
+          for (let i = 0; i < used.length; i++) {
+            if (Math.hypot(used[i].x - cx, used[i].y - cy) < 18) return false;
           }
           return true;
         };
-        if (isCivSpotClear(civ.x, civ.y) && Math.hypot(civ.x - (pr.x + pr.w * 0.5), civ.y - (pr.y + pr.h * 0.5)) <= Math.max(pr.w, pr.h) * 0.75 + 24) {
-          return;
-        }
-        const isH = pr.orientation !== "v" && pr.w >= pr.h;
-        const cands = [];
-        for (const dir of [prefDir, -prefDir]) {
-          for (const t of [0.5, 0.3, 0.7, 0.15, 0.85]) {
-            if (isH) {
-              cands.push({ x: pr.x + pr.w * t, y: dir < 0 ? pr.y - 16 : pr.y + pr.h + 16 });
-            } else {
-              cands.push({ x: dir < 0 ? pr.x - 16 : pr.x + pr.w + 16, y: pr.y + pr.h * t });
+        for (let ci = 0; ci < count; ci++) {
+          const civ = civList[ci];
+          const baseT = fracs[ci % fracs.length];
+          const tOrder = [baseT, 0.5, 0.3, 0.7, 0.18, 0.82, 0.1, 0.9];
+          let placed = null;
+          for (const distOff of [14, 15, 16, 18, 22, 26]) {
+            for (const t of tOrder) {
+              const cx = isH ? pr.x + pr.w * t : (prefDir < 0 ? pr.x - distOff : pr.x + pr.w + distOff);
+              const cy = isH ? (prefDir < 0 ? pr.y - distOff : pr.y + pr.h + distOff) : pr.y + pr.h * t;
+              if (isFree(cx, cy)) { placed = { x: cx, y: cy }; break; }
             }
+            if (placed) break;
           }
-        }
-        for (const c of cands) {
-          if (isCivSpotClear(c.x, c.y)) {
-            civ.x = c.x;
-            civ.y = c.y;
-            return;
+          if (placed) {
+            civ.x = placed.x;
+            civ.y = placed.y;
+            civ.facing = faceAng;
+            used.push(placed);
           }
-        }
-        const fallback = findClearSpotInRoom(room, 14, null);
-        if (fallback) {
-          civ.x = fallback.x;
-          civ.y = fallback.y;
         }
       };
 
@@ -6297,29 +6376,40 @@
           }
         }
         const ownLootSet = new Set(ownLoot);
-        let ownCiv = null;
-        let bestCivD = 72;
+        const ownCivs = [];
+        const maxSpan = Math.max(pr.w, pr.h) * 0.55 + 34;
         for (let i = 0; i < civilians.length; i++) {
           const civ = civilians[i];
           if (civ.lotId !== pr.lotId) continue;
           const d = Math.hypot(civ.x - origCx, civ.y - origCy);
-          if (d < bestCivD) { bestCivD = d; ownCiv = civ; }
+          if (d <= maxSpan) ownCivs.push(civ);
         }
-        const prefDir = ownCiv ? (isH ? (ownCiv.y <= origCy ? -1 : 1) : (ownCiv.x <= origCx ? -1 : 1)) : -1;
+        const ownCivSet = new Set(ownCivs);
+        let dirSum = 0;
+        for (const civ of ownCivs) {
+          dirSum += isH ? (civ.y <= origCy ? -1 : 1) : (civ.x <= origCx ? -1 : 1);
+        }
+        const prefDir = dirSum > 0 ? 1 : -1;
 
-        const pickBest = (candidates) => {
+        const pickBest = (candidates, isRotated = false) => {
           let best = null;
           let bestScore = Infinity;
+          let bestDir = prefDir;
           for (let i = 0; i < candidates.length; i++) {
             const c = candidates[i];
-            if (!isPrimaryClear(c.x, c.y, c.w, c.h, room, cw, ownLootSet, ownCiv)) continue;
+            if (!isPrimaryClear(c.x, c.y, c.w, c.h, room, cw, ownLootSet, ownCivSet)) continue;
+            const wantDir = isRotated
+              ? (getSideClearance(c.x, c.y, c.w, c.h, -1, room, cw) <= getSideClearance(c.x, c.y, c.w, c.h, 1, room, cw) ? -1 : 1)
+              : prefDir;
+            if (ownCivs.length && !hasStaffAisle(c.x, c.y, c.w, c.h, wantDir, room, cw)) continue;
             const d = Math.hypot((c.x + c.w * 0.5) - origCx, (c.y + c.h * 0.5) - origCy);
-            if (d < bestScore) { bestScore = d; best = c; }
+            if (d < bestScore) { bestScore = d; best = c; bestDir = wantDir; }
           }
-          return best;
+          return best ? { rect: best, dir: bestDir } : null;
         };
 
         let chosen = null;
+        let chosenDir = prefDir;
 
         // 1. Shift (perpendicular, parallel, then 2D grid)
         if (room) {
@@ -6348,7 +6438,8 @@
               shiftCands.push({ x: pr.x + dx, y: pr.y + dy, w: pr.w, h: pr.h });
             }
           }
-          chosen = pickBest(shiftCands);
+          const r1 = pickBest(shiftCands);
+          if (r1) { chosen = r1.rect; chosenDir = r1.dir; }
 
           // 2. Shorten + Shift
           if (!chosen) {
@@ -6370,7 +6461,8 @@
                 }
               }
             }
-            chosen = pickBest(shortCands);
+            const r2 = pickBest(shortCands);
+            if (r2) { chosen = r2.rect; chosenDir = r2.dir; }
           }
 
           // 3. Rotate 90 degrees + Scan room
@@ -6383,7 +6475,8 @@
                 rotCands.push({ x: xx, y: yy, w: rw, h: rh });
               }
             }
-            chosen = pickBest(rotCands);
+            const r3 = pickBest(rotCands, true);
+            if (r3) { chosen = r3.rect; chosenDir = r3.dir; }
           }
         }
 
@@ -6407,7 +6500,7 @@
             ls.x = Math.max(minX, Math.min(maxX, ls.x));
             ls.y = Math.max(minY, Math.min(maxY, ls.y));
           }
-          alignCivToCounter(ownCiv, pr, prefDir, room);
+          alignCivsToCounter(ownCivs, pr, chosenDir, room);
         } else {
           // 4. Fallback remove counter & release onDesk loot sockets for display_unit pass
           const pIdx = props.indexOf(pr);
@@ -6421,10 +6514,7 @@
             const spot = findClearSpotInRoom(room, 14, null);
             if (spot) { ls.x = spot.x; ls.y = spot.y; }
           }
-          if (ownCiv) {
-            const spot = findClearSpotInRoom(room, 14, null);
-            if (spot) { ownCiv.x = spot.x; ownCiv.y = spot.y; }
-          }
+          // ownCivs are re-homed to surviving counters by the post-pass below
         }
       }
 
@@ -6488,6 +6578,97 @@
       }
 
       const baseDesks = props.filter((pr) => pr.kind === "desk");
+
+      // --- Post-Pass Clerk-to-Counter Alignment Guarantee ---
+      for (let ci = 0; ci < civilians.length; ci++) {
+        const civ = civilians[ci];
+        if (!CLERK_ROLE_SET.has(civ.role)) continue;
+        const lotDesks = baseDesks.filter((d) => d.floor !== 1 && d.lotId === civ.lotId);
+        if (!lotDesks.length) continue;
+        let bestD = null, bestDist = Infinity;
+        for (let di = 0; di < lotDesks.length; di++) {
+          const d = lotDesks[di];
+          const nx = Math.max(d.x, Math.min(civ.x, d.x + d.w));
+          const ny = Math.max(d.y, Math.min(civ.y, d.y + d.h));
+          const dist = Math.hypot(civ.x - nx, civ.y - ny);
+          if (dist < bestDist) { bestDist = dist; bestD = d; }
+        }
+        if (!bestD) continue;
+        const isH = bestD.orientation !== "v" && bestD.w >= bestD.h;
+        const dcx = bestD.x + bestD.w * 0.5;
+        const dcy = bestD.y + bestD.h * 0.5;
+        const civDir = isH ? (civ.y <= dcy ? -1 : 1) : (civ.x <= dcx ? -1 : 1);
+        const fx = Math.cos(civ.facing || 0);
+        const fy = Math.sin(civ.facing || 0);
+        const room = findDeskRoom(bestD);
+        const cw = findCounterWall(bestD);
+        const negGap = getSideClearance(bestD.x, bestD.y, bestD.w, bestD.h, -1, room, cw);
+        const posGap = getSideClearance(bestD.x, bestD.y, bestD.w, bestD.h, 1, room, cw);
+        let trueStaffDir;
+        if (negGap < posGap - 16 && negGap < 80) trueStaffDir = -1;
+        else if (posGap < negGap - 16 && posGap < 80) trueStaffDir = 1;
+        else trueStaffDir = isH ? (Math.sin(civ.facing || 0) >= 0 ? -1 : 1) : (Math.cos(civ.facing || 0) >= 0 ? -1 : 1);
+        const custNormX = isH ? 0 : -trueStaffDir;
+        const custNormY = isH ? -trueStaffDir : 0;
+        const dotNorm = fx * custNormX + fy * custNormY;
+        const aisleOk = hasStaffAisle(bestD.x, bestD.y, bestD.w, bestD.h, trueStaffDir, room, cw);
+        if (bestDist <= 42 && civDir === trueStaffDir && dotNorm >= 0.7 && aisleOk && isStaffSpotClear(civ.x, civ.y, room)) continue;
+        // If trueStaffDir lacks a clear staff aisle (e.g. falls inside doorway apron), shift the counter into the open lobby
+        if (!aisleOk && room) {
+          const ownLoot = lootSockets.filter((ls) => ls.onDesk && ls.lotId === bestD.lotId && ls.x >= bestD.x - 6 && ls.x <= bestD.x + bestD.w + 6 && ls.y >= bestD.y - 6 && ls.y <= bestD.y + bestD.h + 6);
+          const ownLootSet = new Set(ownLoot);
+          const sibSet = new Set(civilians.filter((c) => c.lotId === bestD.lotId && Math.hypot(c.x - dcx, c.y - dcy) <= Math.max(bestD.w, bestD.h) * 0.55 + 34));
+          let moved = null;
+          const tryOffsets = [];
+          for (const off of [8, 16, 24, 32, 40, 48, 56, 64]) {
+            tryOffsets.push(isH ? [0, -trueStaffDir * off] : [-trueStaffDir * off, 0]);
+          }
+          for (const off of [8, 16, 24, 32, 40, 48]) {
+            for (const par of [16, -16, 32, -32]) {
+              tryOffsets.push(isH ? [par, -trueStaffDir * off] : [-trueStaffDir * off, par]);
+            }
+          }
+          for (const [dx, dy] of tryOffsets) {
+            const nx = bestD.x + dx, ny = bestD.y + dy;
+            if (!isPrimaryClear(nx, ny, bestD.w, bestD.h, room, cw, ownLootSet, sibSet)) continue;
+            if (hasStaffAisle(nx, ny, bestD.w, bestD.h, trueStaffDir, room, cw)) { moved = { x: nx, y: ny, dx, dy }; break; }
+          }
+          if (moved) {
+            bestD.x = moved.x; bestD.y = moved.y;
+            if (cw) { cw.x = moved.x; cw.y = moved.y; }
+            for (const ls of ownLoot) { ls.x += moved.dx; ls.y += moved.dy; }
+          }
+        }
+        // Re-anchor strictly on trueStaffDir facing outward into the open customer lobby (NEVER flip to lobby side)
+        const faceAng = isH ? (trueStaffDir < 0 ? Math.PI / 2 : -Math.PI / 2) : (trueStaffDir < 0 ? 0 : Math.PI);
+        const tOrder = [0.5, 0.25, 0.75, 0.35, 0.65, 0.15, 0.85, 0.1, 0.9];
+        let placed = null;
+        for (const distOff of [14, 15, 16, 18, 22, 26]) {
+          for (const t of tOrder) {
+            const cx = isH ? bestD.x + bestD.w * t : (trueStaffDir < 0 ? bestD.x - distOff : bestD.x + bestD.w + distOff);
+            const cy = isH ? (trueStaffDir < 0 ? bestD.y - distOff : bestD.y + bestD.h + distOff) : bestD.y + bestD.h * t;
+            if (!isStaffSpotClear(cx, cy, room)) continue;
+            const stacked = civilians.some((other) => other !== civ && Math.hypot(other.x - cx, other.y - cy) < 16);
+            if (!stacked) { placed = { x: cx, y: cy }; break; }
+          }
+          if (placed) break;
+        }
+        if (!placed) {
+          for (const distOff of [14, 15, 16, 18, 22, 26]) {
+            for (const t of tOrder) {
+              const cx = isH ? bestD.x + bestD.w * t : (trueStaffDir < 0 ? bestD.x - distOff : bestD.x + bestD.w + distOff);
+              const cy = isH ? (trueStaffDir < 0 ? bestD.y - distOff : bestD.y + bestD.h + distOff) : bestD.y + bestD.h * t;
+              if (isStaffSpotClear(cx, cy, room)) { placed = { x: cx, y: cy }; break; }
+            }
+            if (placed) break;
+          }
+        }
+        if (placed) {
+          civ.x = placed.x;
+          civ.y = placed.y;
+          civ.facing = faceAng;
+        }
+      }
       const wingClear = (wx, wy, ww, wh, room, parentPr) => {
         if (wx < room.x + 2 || wy < room.y + 2 || wx + ww > room.x + room.w - 2 || wy + wh > room.y + room.h - 2) return false;
         if (rectHitsAnyApron(wx, wy, ww, wh)) return false;

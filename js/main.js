@@ -1871,10 +1871,78 @@
       const hasE = uw.some((w) => Math.abs((w.x + w.w) - (ur.x + ur.w)) < 3);
       if (!hasN || !hasS || !hasW || !hasE) missingUpperWalls++;
     }
+    let missingDoorLintelCount = 0;
+    for (const ld of cityBp.lockedDoors || []) {
+      if (!ld.isExterior) continue;
+      const lot = lotByIdMs.get(ld.lotId);
+      const cx = ld.x + ld.w / 2;
+      const cy = ld.y + ld.h / 2;
+      const hasDoor = lot && (lot.doors || []).some((d) => Math.hypot(d.x - cx, d.y - cy) < 20);
+      if (!hasDoor) missingDoorLintelCount++;
+    }
     for (const fe of fireEscapeList) {
       const ud = fe.upperDoor;
-      const hasLintel = ud && (cityBp.upperWalls || []).some((w) => w.lotId === fe.lotId && w.isLintel && Math.abs(w.x - ud.x) < 2 && Math.abs(w.y - ud.y) < 2);
-      if (!hasLintel) fireEscapeDoorGapCount++;
+      const lot = lotByIdMs.get(fe.lotId);
+      const storyH = (lot && lot.storyHeight) || 92;
+      const dH = (ud && ud.doorH) || 78;
+      const curbHInv = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 0;
+      const topY = ud && ud.baseY != null ? ud.baseY : (fe.topY != null ? fe.topY : (curbHInv + storyH));
+      const hasLintel = ud && (cityBp.upperWalls || []).some((w) => {
+        if (w.lotId !== fe.lotId || !w.isLintel) return false;
+        const coverW = w.x <= ud.x + 1 && (w.x + w.w) >= (ud.x + ud.w - 1) && w.y <= ud.y + 1 && (w.y + w.h) >= (ud.y + ud.h - 1);
+        const expectedLintelH = storyH - dH;
+        const coverH = expectedLintelH <= 1 || (w.height != null && w.height >= expectedLintelH - 1 && Math.abs((w.baseY != null ? w.baseY : topY + dH) - (topY + dH)) < 2);
+        return coverW && coverH;
+      });
+      if (!hasLintel) {
+        fireEscapeDoorGapCount++;
+        missingDoorLintelCount++;
+      }
+    }
+    let concaveExteriorWallMatMismatches = 0;
+    for (const lot of cityBp.lots || []) {
+      if (!lot.isIndoor) continue;
+      const rects = Array.isArray(lot.buildingParts) && lot.buildingParts.length
+        ? lot.buildingParts
+        : [lot.buildingRect, lot.extraRect].filter(Boolean);
+      if (rects.length < 2) continue;
+      const ptInAny = (px, py) => rects.some((o) => px > o.x + 0.5 && px < o.x + o.w - 0.5 && py > o.y + 0.5 && py < o.y + o.h - 0.5);
+      for (const w of cityBp.walls || []) {
+        if (w.kind !== "building" && w.kind !== "window") continue;
+        const midX = w.x + w.w * 0.5;
+        const midZ = w.y + w.h * 0.5;
+        const belongs = w.lotId === lot.id || rects.some((b) => midX >= b.x - 4 && midX <= b.x + b.w + 4 && midZ >= b.y - 4 && midZ <= b.y + b.h + 4);
+        if (!belongs) continue;
+        let isN = !ptInAny(midX, w.y - 4) && ptInAny(midX, w.y + w.h + 4);
+        let isS = !ptInAny(midX, w.y + w.h + 4) && ptInAny(midX, w.y - 4);
+        let isW = !ptInAny(w.x - 4, midZ) && ptInAny(w.x + w.w + 4, midZ);
+        let isE = !ptInAny(w.x + w.w + 4, midZ) && ptInAny(w.x - 4, midZ);
+        for (const rr of rects) {
+          const ox = w.x + w.w > rr.x - 2 && w.x < rr.x + rr.w + 2;
+          const oz = w.y + w.h > rr.y - 2 && w.y < rr.y + rr.h + 2;
+          if (ox && Math.abs(w.y - rr.y) < 1.5 && !ptInAny(midX, rr.y - 4)) isN = true;
+          if (ox && Math.abs(w.y + w.h - (rr.y + rr.h)) < 1.5 && !ptInAny(midX, rr.y + rr.h + 4)) isS = true;
+          if (oz && Math.abs(w.x - rr.x) < 1.5 && !ptInAny(rr.x - 4, midZ)) isW = true;
+          if (oz && Math.abs(w.x + w.w - (rr.x + rr.w)) < 1.5 && !ptInAny(rr.x + rr.w + 4, midZ)) isE = true;
+        }
+        if (w.w >= w.h) {
+          const xs = [w.x + Math.min(4, w.w * 0.25), midX, w.x + w.w - Math.min(4, w.w * 0.25)];
+          const nOut = xs.map((px) => !ptInAny(px, w.y - 4));
+          const sOut = xs.map((px) => !ptInAny(px, w.y + w.h + 4));
+          if (nOut.some((v) => v) && nOut.some((v) => !v)) concaveExteriorWallMatMismatches++;
+          else if (sOut.some((v) => v) && sOut.some((v) => !v)) concaveExteriorWallMatMismatches++;
+          else if (xs.some((px) => !ptInAny(px, w.y - 4) && ptInAny(px, w.y + w.h + 4)) && !isN) concaveExteriorWallMatMismatches++;
+          else if (xs.some((px) => !ptInAny(px, w.y + w.h + 4) && ptInAny(px, w.y - 4)) && !isS) concaveExteriorWallMatMismatches++;
+        } else {
+          const ys = [w.y + Math.min(4, w.h * 0.25), midZ, w.y + w.h - Math.min(4, w.h * 0.25)];
+          const wOut = ys.map((py) => !ptInAny(w.x - 4, py));
+          const eOut = ys.map((py) => !ptInAny(w.x + w.w + 4, py));
+          if (wOut.some((v) => v) && wOut.some((v) => !v)) concaveExteriorWallMatMismatches++;
+          else if (eOut.some((v) => v) && eOut.some((v) => !v)) concaveExteriorWallMatMismatches++;
+          else if (ys.some((py) => !ptInAny(w.x - 4, py) && ptInAny(w.x + w.w + 4, py)) && !isW) concaveExteriorWallMatMismatches++;
+          else if (ys.some((py) => !ptInAny(w.x + w.w + 4, py) && ptInAny(w.x - 4, py)) && !isE) concaveExteriorWallMatMismatches++;
+        }
+      }
     }
     let fireEscapeLandingOverlapCount = 0;
     for (const fe of fireEscapeList) {
@@ -1941,8 +2009,72 @@
         }
       }
     }
+    let counterBackAisleViolations = 0;
+    let clerkCounterAlignmentViolations = 0;
+    let stairwellSlabOverlapCount = 0;
+    const clerkRolesInv = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]);
+    const structWallKindsInv = new Set(["building", "interior", "vault", "window"]);
+    const mainDesksInv = (cityBp.props || []).filter((p) => p.kind === "desk" && p.floor !== 1 && p.counterRole !== "wing");
+    for (const civ of cityBp.civilians || []) {
+      if (!clerkRolesInv.has(civ.role)) continue;
+      const lotDesks = mainDesksInv.filter((d) => d.lotId === civ.lotId);
+      if (!lotDesks.length) continue;
+      let bestD = null, bestDist = Infinity;
+      for (const d of lotDesks) {
+        const nx = Math.max(d.x, Math.min(civ.x, d.x + d.w));
+        const ny = Math.max(d.y, Math.min(civ.y, d.y + d.h));
+        const dist = Math.hypot(civ.x - nx, civ.y - ny);
+        if (dist < bestDist) { bestDist = dist; bestD = d; }
+      }
+      if (!bestD || bestDist > 48) { clerkCounterAlignmentViolations++; continue; }
+      const dcx = bestD.x + bestD.w * 0.5, dcy = bestD.y + bestD.h * 0.5;
+      const isH = bestD.w >= bestD.h;
+      const staffDir = isH ? (civ.y <= dcy ? -1 : 1) : (civ.x <= dcx ? -1 : 1);
+      const custNormX = isH ? 0 : -staffDir;
+      const custNormY = isH ? -staffDir : 0;
+      const dotNorm = Math.cos(civ.facing || 0) * custNormX + Math.sin(civ.facing || 0) * custNormY;
+      if (dotNorm < 0.7) clerkCounterAlignmentViolations++;
+      const roomForD = (cityBp.rooms || []).find((r) => r.lotId === civ.lotId && dcx >= r.x - 4 && dcx <= r.x + r.w + 4 && dcy >= r.y - 4 && dcy <= r.y + r.h + 4);
+      const sideGapInv = (dir) => {
+        let g = Infinity;
+        if (roomForD) {
+          if (isH) g = Math.min(g, dir < 0 ? (bestD.y - roomForD.y) : ((roomForD.y + roomForD.h) - (bestD.y + bestD.h)));
+          else g = Math.min(g, dir < 0 ? (bestD.x - roomForD.x) : ((roomForD.x + roomForD.w) - (bestD.x + bestD.w)));
+        }
+        for (const w of cityBp.walls || []) {
+          if (!structWallKindsInv.has(w.kind)) continue;
+          if (isH) {
+            if (w.x < bestD.x + bestD.w - 2 && w.x + w.w > bestD.x + 2) {
+              if (dir < 0 && w.y + w.h <= bestD.y + 1) g = Math.min(g, bestD.y - (w.y + w.h));
+              if (dir > 0 && w.y >= bestD.y + bestD.h - 1) g = Math.min(g, w.y - (bestD.y + bestD.h));
+            }
+          } else {
+            if (w.y < bestD.y + bestD.h - 2 && w.y + w.h > bestD.y + 2) {
+              if (dir < 0 && w.x + w.w <= bestD.x + 1) g = Math.min(g, bestD.x - (w.x + w.w));
+              if (dir > 0 && w.x >= bestD.x + bestD.w - 1) g = Math.min(g, w.x - (bestD.x + bestD.w));
+            }
+          }
+        }
+        return g;
+      };
+      const staffGap = sideGapInv(staffDir);
+      const frontGap = sideGapInv(-staffDir);
+      if (staffGap < 28) counterBackAisleViolations++;
+      if (frontGap < staffGap - 16 && frontGap < 80) clerkCounterAlignmentViolations++;
+    }
+    for (const sw of cityBp.stairwells || []) {
+      if (sw.kind !== "interior_stair") continue;
+      const lot = lotByIdMs.get(sw.lotId);
+      const ur = lot && lot.upperFloorRect;
+      if (!ur || sw.w < 12 || sw.h < 12 || sw.x < ur.x + 15 || sw.x + sw.w > ur.x + ur.w - 15 || sw.y < ur.y + 15 || sw.y + sw.h > ur.y + ur.h - 15) {
+        stairwellSlabOverlapCount++;
+      }
+    }
     return {
       upperFloorLots,
+      counterBackAisleViolations,
+      clerkCounterAlignmentViolations,
+      stairwellSlabOverlapCount,
       fireEscapeCount,
       skylineFillerCount,
       fireEscapeRoadOverlaps,
@@ -1952,6 +2084,8 @@
       stairwellPropOverlaps,
       stairwellWallClearanceViolations,
       fireEscapeDoorGapCount,
+      missingDoorLintelCount,
+      concaveExteriorWallMatMismatches,
       fireEscapeLandingOverlapCount,
       fillerHeightViolations,
       hiddenUpperContainerCount,

@@ -1775,43 +1775,47 @@
     },
     timeOfDayPresets: {
       dawn: {
-        fogColor: 0x38344c,
-        fogDensity: 0.00105,
-        hemiSkyColor: 0xe8a898,
-        hemiGroundColor: 0x2a2434,
-        hemiIntensity: 0.48,
-        dirColor: 0xffb88c,
-        dirIntensity: 0.55,
-        rimColor: 0x7c8db8,
-        rimIntensity: 0.18,
-        skyTop: "#1f2448",
-        skyMid: "#7c5874",
-        skyHorizon: "#e69c7e",
-        skyBottom: "#2b2336",
+        fogColor: 0x3b3556,
+        fogDensity: 0.00058,
+        ambientColor: 0x7c8eb8,
+        ambientIntensity: 0.76,
+        hemiSkyColor: 0xadc2e8,
+        hemiGroundColor: 0x4e5d7a,
+        hemiIntensity: 1.85,
+        dirColor: 0xffab6e,
+        dirIntensity: 2.35,
+        rimColor: 0x7ea2dc,
+        rimIntensity: 1.05,
+        skyTop: "#242a52",
+        skyMid: "#5c4a70",
+        skyHorizon: "#c4846c",
+        skyBottom: "#28223c",
         sunElev: 0.22,
         moonElev: 0.12,
         sunAzim: -1.1,
-        starOpacity: 0.12,
-        moonOpacity: 0.15,
-        sunOpacity: 0.75,
+        starOpacity: 0.10,
+        moonOpacity: 0.14,
+        sunOpacity: 0.82,
         nightFactor: 0.35,
-        cloudTint: 0xdca090,
-        cloudBaseOpacity: 0.16
+        cloudTint: 0xd89684,
+        cloudBaseOpacity: 0.15
       },
       day: {
-        fogColor: 0x8fb4d8,
-        fogDensity: 0.00058,
-        hemiSkyColor: 0xdbeafe,
-        hemiGroundColor: 0x4a5568,
-        hemiIntensity: 0.85,
-        dirColor: 0xfff5e0,
-        dirIntensity: 1.05,
-        rimColor: 0x9ec5e8,
-        rimIntensity: 0.28,
-        skyTop: "#2b6cb0",
-        skyMid: "#63a4d8",
-        skyHorizon: "#b8d4ec",
-        skyBottom: "#6e88a0",
+        fogColor: 0x86a8cc,
+        fogDensity: 0.00034,
+        ambientColor: 0x9cb4d0,
+        ambientIntensity: 0.78,
+        hemiSkyColor: 0xd8e8fa,
+        hemiGroundColor: 0x62748c,
+        hemiIntensity: 2.25,
+        dirColor: 0xfff2d8,
+        dirIntensity: 3.10,
+        rimColor: 0x94b8e0,
+        rimIntensity: 1.35,
+        skyTop: "#205896",
+        skyMid: "#5490c8",
+        skyHorizon: "#a2c4e2",
+        skyBottom: "#56708a",
         sunElev: 0.92,
         moonElev: -0.5,
         sunAzim: 0.45,
@@ -1819,55 +1823,59 @@
         moonOpacity: 0.0,
         sunOpacity: 0.95,
         nightFactor: 0.0,
-        cloudTint: 0xf1f5f9,
-        cloudBaseOpacity: 0.22
+        cloudTint: 0xe6edf5,
+        cloudBaseOpacity: 0.20
       },
       dusk: {
-        fogColor: 0x2c243a,
-        fogDensity: 0.00112,
-        hemiSkyColor: 0xd98a6c,
-        hemiGroundColor: 0x1e1b2c,
-        hemiIntensity: 0.38,
-        dirColor: 0xff8c5a,
-        dirIntensity: 0.48,
-        rimColor: 0x5c6b9c,
-        rimIntensity: 0.16,
-        skyTop: "#121836",
-        skyMid: "#4b3860",
-        skyHorizon: "#d67454",
-        skyBottom: "#1d1828",
+        fogColor: 0x26223e,
+        fogDensity: 0.00064,
+        ambientColor: 0x6b7ba8,
+        ambientIntensity: 0.68,
+        hemiSkyColor: 0x98aed8,
+        hemiGroundColor: 0x424e6e,
+        hemiIntensity: 1.68,
+        dirColor: 0xff824c,
+        dirIntensity: 2.05,
+        rimColor: 0x6e90d0,
+        rimIntensity: 0.98,
+        skyTop: "#161d3e",
+        skyMid: "#3a2e54",
+        skyHorizon: "#b8644a",
+        skyBottom: "#1b172c",
         sunElev: 0.18,
         moonElev: 0.25,
         sunAzim: 2.15,
-        starOpacity: 0.20,
-        moonOpacity: 0.25,
-        sunOpacity: 0.70,
+        starOpacity: 0.22,
+        moonOpacity: 0.28,
+        sunOpacity: 0.72,
         nightFactor: 0.55,
-        cloudTint: 0xc87a68,
-        cloudBaseOpacity: 0.18
+        cloudTint: 0xc06e58,
+        cloudBaseOpacity: 0.16
       },
       night: {
-        fogColor: 0x090f1c,
-        fogDensity: 0.00135,
-        hemiSkyColor: 0x324a73,
-        hemiGroundColor: 0x0c111b,
-        hemiIntensity: 0.15,
-        dirColor: 0x6b88b8,
-        dirIntensity: 0.09,
-        rimColor: 0x1e2d4a,
-        rimIntensity: 0.045,
-        skyTop: "#02040a",
-        skyMid: "#080e1a",
-        skyHorizon: "#090f1c",
-        skyBottom: "#03060c",
+        fogColor: 0x0b1324,
+        fogDensity: 0.00072,
+        ambientColor: 0x2e4470,
+        ambientIntensity: 0.48,
+        hemiSkyColor: 0x46669a,
+        hemiGroundColor: 0x1e2c46,
+        hemiIntensity: 1.25,
+        dirColor: 0x7a9dd6,
+        dirIntensity: 0.72,
+        rimColor: 0x365284,
+        rimIntensity: 0.52,
+        skyTop: "#030712",
+        skyMid: "#091124",
+        skyHorizon: "#0c162c",
+        skyBottom: "#050914",
         sunElev: -0.35,
         moonElev: 0.72,
         sunAzim: 0.9,
-        starOpacity: 0.48,
-        moonOpacity: 0.52,
+        starOpacity: 0.55,
+        moonOpacity: 0.58,
         sunOpacity: 0.0,
         nightFactor: 1.0,
-        cloudTint: 0x485c7e,
+        cloudTint: 0x425678,
         cloudBaseOpacity: 0.10
       }
     },
@@ -1888,11 +1896,11 @@
         lightningCadence: 0
       },
       clouds: {
-        fogDensityMult: 1.22,
-        fogTint: 0x64748b,
-        fogTintStrength: 0.28,
-        dirMult: 0.55,
-        hemiMult: 0.88,
+        fogDensityMult: 1.12,
+        fogTint: 0x56657a,
+        fogTintStrength: 0.24,
+        dirMult: 0.66,
+        hemiMult: 0.92,
         cloudOpacityMult: 1.9,
         cloudDarken: 0.25,
         rainDensity: 0,
@@ -1903,11 +1911,11 @@
         lightningCadence: 0
       },
       rain: {
-        fogDensityMult: 1.45,
-        fogTint: 0x3b4d63,
-        fogTintStrength: 0.42,
-        dirMult: 0.32,
-        hemiMult: 0.74,
+        fogDensityMult: 1.26,
+        fogTint: 0x2f4054,
+        fogTintStrength: 0.36,
+        dirMult: 0.44,
+        hemiMult: 0.86,
         cloudOpacityMult: 2.3,
         cloudDarken: 0.45,
         rainDensity: 0.72,
@@ -1918,11 +1926,11 @@
         lightningCadence: 0
       },
       thunderstorm: {
-        fogDensityMult: 1.72,
-        fogTint: 0x1e293b,
-        fogTintStrength: 0.58,
-        dirMult: 0.20,
-        hemiMult: 0.60,
+        fogDensityMult: 1.38,
+        fogTint: 0x1a263a,
+        fogTintStrength: 0.48,
+        dirMult: 0.32,
+        hemiMult: 0.78,
         cloudOpacityMult: 2.8,
         cloudDarken: 0.65,
         rainDensity: 1.0,
@@ -1933,11 +1941,11 @@
         lightningCadence: 6.5
       },
       snow: {
-        fogDensityMult: 1.55,
-        fogTint: 0xb8cce0,
-        fogTintStrength: 0.46,
-        dirMult: 0.50,
-        hemiMult: 0.96,
+        fogDensityMult: 1.28,
+        fogTint: 0xaabed4,
+        fogTintStrength: 0.38,
+        dirMult: 0.62,
+        hemiMult: 0.98,
         cloudOpacityMult: 2.1,
         cloudDarken: 0.10,
         rainDensity: 0,
@@ -1949,65 +1957,65 @@
       }
     },
     roadSurfacePresets: {
-      dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
-      wet: { roughness: 0.56, metalness: 0.03, color: 0xaab4c2 },
-      snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+      dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+      wet: { roughness: 0.62, metalness: 0.02, color: 0xaab4c2 },
+      snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
     },
     groundSurfacePresets: {
       sidewalk: {
-        dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.62, metalness: 0.02, color: 0xaab4c2 },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.66, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
       },
       perimWalk: {
-        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.64, metalness: 0.02, color: 0xaab4c2 },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.68, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
       },
       alley: {
-        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.58, metalness: 0.02, color: 0xa4b0be },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.98, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.64, metalness: 0.02, color: 0xa4b0be },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
       },
       walkway: {
-        dry: { roughness: 0.92, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.60, metalness: 0.02, color: 0xaab4c2 },
-        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
-      },
-      parkingPad: {
-        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.58, metalness: 0.02, color: 0xa4b0be },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
-      },
-      serviceYard: {
-        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.62, metalness: 0.02, color: 0xaab4c2 },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
-      },
-      blankConcrete: {
         dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
         wet: { roughness: 0.64, metalness: 0.02, color: 0xaab4c2 },
         snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
       },
+      parkingPad: {
+        dry: { roughness: 0.97, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.64, metalness: 0.02, color: 0xa4b0be },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
+      },
+      serviceYard: {
+        dry: { roughness: 0.97, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.66, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
+      },
+      blankConcrete: {
+        dry: { roughness: 0.97, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.68, metalness: 0.02, color: 0xaab4c2 },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
+      },
       lawn: {
-        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        dry: { roughness: 0.98, metalness: 0.0, color: 0xffffff },
         wet: { roughness: 0.72, metalness: 0.01, color: 0x9ab0a2 },
-        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
       },
       driveway: {
-        dry: { roughness: 0.94, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.56, metalness: 0.03, color: 0xa4b0be },
-        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.96, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.62, metalness: 0.02, color: 0xa4b0be },
+        snowy: { roughness: 0.92, metalness: 0.0, color: 0xffffff }
       },
       porch: {
-        dry: { roughness: 0.90, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.62, metalness: 0.02, color: 0xa8b0ba },
-        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.66, metalness: 0.02, color: 0xa8b0ba },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
       },
       roofShingle: {
-        dry: { roughness: 0.92, metalness: 0.0, color: 0xffffff },
-        wet: { roughness: 0.58, metalness: 0.03, color: 0x9aa4b2 },
-        snowy: { roughness: 0.88, metalness: 0.0, color: 0xffffff }
+        dry: { roughness: 0.95, metalness: 0.0, color: 0xffffff },
+        wet: { roughness: 0.64, metalness: 0.02, color: 0x9aa4b2 },
+        snowy: { roughness: 0.90, metalness: 0.0, color: 0xffffff }
       }
     }
   };

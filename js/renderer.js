@@ -4,7 +4,7 @@
   function createRenderer(canvas) {
     const THREE = window.THREE;
     if (!THREE) {
-      throw new Error("Three.js failed to load. Check js/lib/three.min.js.");
+      throw new Error("Three.js failed to load. Check js/lib/three/three.module.js.");
     }
 
     const hudCanvas = document.getElementById("hudCanvas");
@@ -17,7 +17,9 @@
       powerPreference: "high-performance"
     });
     webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    webgl.outputEncoding = THREE.sRGBEncoding;
+    webgl.outputColorSpace = THREE.SRGBColorSpace;
+    webgl.toneMapping = THREE.NeutralToneMapping;
+    webgl.toneMappingExposure = 1.04;
     webgl.shadowMap.enabled = false;
 
     // Configurable night atmosphere constants (tweak these to dial the mood)
@@ -31,19 +33,19 @@
       moonIntensity: 0.09,
       rimColor: 0x1e2d4a,
       rimIntensity: 0.045,
-      streetLampColor: 0xffb454,
-      streetLampIntensity: 1.35,
-      streetLampDamagedIntensity: 0.65,
-      streetLampDistance: 250,
-      streetLampDecay: 1.85,
+      streetLampColor: 0xffca7a,
+      streetLampIntensity: 2.35,
+      streetLampDamagedIntensity: 1.15,
+      streetLampDistance: 270,
+      streetLampDecay: 0,
       streetGlowColor: 0xffa842,
-      streetGlowOpacity: 0.14,
-      streetGlowSize: 200,
-      roadRoughness: 0.58,
-      roadMetalness: 0.18,
-      haloBulbOpacity: 0.42,
-      haloSignalOpacity: 0.24,
-      haloSignOpacity: 0.16
+      streetGlowOpacity: 0.20,
+      streetGlowSize: 210,
+      roadRoughness: 0.64,
+      roadMetalness: 0.02,
+      haloBulbOpacity: 0.52,
+      haloSignalOpacity: 0.28,
+      haloSignOpacity: 0.22
     };
     window.TF.NIGHT_THEME = NIGHT_THEME;
 
@@ -75,10 +77,13 @@
     scene.background = new THREE.Color(NIGHT_THEME.fogColor);
     scene.fog = new THREE.FogExp2(NIGHT_THEME.fogColor, NIGHT_THEME.fogDensity);
 
-    const camera = new THREE.PerspectiveCamera(72, 16 / 9, 1.5, 2400);
+    const camera = new THREE.PerspectiveCamera(72, 16 / 9, 1.5, 9600);
     scene.add(camera);
 
-    // Cool desaturated slate/indigo night fill carved by warm amber/sodium lamp pools
+    // Ambient bounce + cool desaturated slate/indigo fill carved by warm amber/sodium lamp pools
+    const ambientLight = new THREE.AmbientLight(0x2e4470, 0.48);
+    scene.add(ambientLight);
+
     const hemiLight = new THREE.HemisphereLight(NIGHT_THEME.hemiSkyColor, NIGHT_THEME.hemiGroundColor, NIGHT_THEME.hemiIntensity);
     scene.add(hemiLight);
 
@@ -109,9 +114,9 @@
     sgCtx.fillStyle = sg;
     sgCtx.fillRect(0, 0, 64, 256);
     const skyGradTex = new THREE.CanvasTexture(skyGradCanvas);
-    skyGradTex.encoding = THREE.sRGBEncoding;
+    skyGradTex.colorSpace = THREE.SRGBColorSpace;
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1800, 24, 16),
+      new THREE.SphereGeometry(7600, 24, 16),
       new THREE.MeshBasicMaterial({ map: skyGradTex, side: THREE.BackSide, fog: false, depthWrite: false })
     );
     skyDome.renderOrder = -12;
@@ -134,7 +139,7 @@
     for (let i = 0; i < starCount; i++) {
       const theta = sRand() * Math.PI * 2;
       const phi = Math.acos(0.08 + sRand() * 0.92); // upper hemisphere above horizon
-      const r = 1720;
+      const r = 7200;
       starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
       starPos[i * 3 + 1] = Math.cos(phi) * r;
       starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
@@ -148,7 +153,7 @@
     starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
     starGeo.setAttribute("color", new THREE.BufferAttribute(starCol, 3));
     const starMat = new THREE.PointsMaterial({
-      size: 7.5,
+      size: 28,
       sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
@@ -184,12 +189,12 @@
       mCtx.fill();
     });
     const moonTex = new THREE.CanvasTexture(moonCanvas);
-    moonTex.encoding = THREE.sRGBEncoding;
+    moonTex.colorSpace = THREE.SRGBColorSpace;
     const moonMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 360),
+      new THREE.PlaneGeometry(1400, 1400),
       new THREE.MeshBasicMaterial({ map: moonTex, transparent: true, opacity: 0.52, fog: false, depthWrite: false })
     );
-    const moonDir = new THREE.Vector3(520, 720, -760).normalize().multiplyScalar(1620);
+    const moonDir = new THREE.Vector3(520, 720, -760).normalize().multiplyScalar(6800);
     moonMesh.position.copy(moonDir);
     moonMesh.lookAt(0, 0, 0);
     moonMesh.renderOrder = -10;
@@ -211,7 +216,7 @@
       cCtx.fill();
     });
     const cloudTex = new THREE.CanvasTexture(cloudCanvas);
-    cloudTex.encoding = THREE.sRGBEncoding;
+    cloudTex.colorSpace = THREE.SRGBColorSpace;
     const cloudMat = new THREE.MeshBasicMaterial({
       map: cloudTex,
       transparent: true,
@@ -220,12 +225,12 @@
       depthWrite: false,
       side: THREE.DoubleSide
     });
-    const cloudPlaneGeo = new THREE.PlaneGeometry(520, 220);
+    const cloudPlaneGeo = new THREE.PlaneGeometry(1800, 760);
     const skyClouds = new THREE.Group();
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2 + sRand() * 0.3;
-      const dist = 1080 + sRand() * 400;
-      const h = 260 + sRand() * 420;
+      const dist = 3600 + sRand() * 1600;
+      const h = 900 + sRand() * 1300;
       const cm = new THREE.Mesh(cloudPlaneGeo, cloudMat);
       cm.position.set(Math.cos(ang) * dist, h, Math.sin(ang) * dist);
       cm.lookAt(0, h * 0.3, 0);
@@ -249,9 +254,9 @@
     sunCtx.fillStyle = sunGrad;
     sunCtx.fillRect(0, 0, 256, 256);
     const sunTex = new THREE.CanvasTexture(sunCanvas);
-    sunTex.encoding = THREE.sRGBEncoding;
+    sunTex.colorSpace = THREE.SRGBColorSpace;
     const sunMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 340),
+      new THREE.PlaneGeometry(1400, 1400),
       new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, opacity: 0.0, fog: false, depthWrite: false })
     );
     sunMesh.renderOrder = -10;
@@ -332,7 +337,11 @@
     }
 
     function rgbToHexStr(r, g, b) {
-      const to2 = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
+      const linToSrgb = (v) => {
+        const c = Math.max(0, Math.min(1, v));
+        return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+      };
+      const to2 = (v) => Math.max(0, Math.min(255, Math.round(linToSrgb(v) * 255))).toString(16).padStart(2, "0");
       return `#${to2(r)}${to2(g)}${to2(b)}`;
     }
 
@@ -404,7 +413,7 @@
     snCtx.fillStyle = snGrad;
     snCtx.fillRect(0, 0, 32, 32);
     const snowTex = new THREE.CanvasTexture(snowCanvas);
-    snowTex.encoding = THREE.sRGBEncoding;
+    snowTex.colorSpace = THREE.SRGBColorSpace;
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPositions, 3));
     const snowMat = new THREE.PointsMaterial({
@@ -516,7 +525,7 @@
     const textureCache = new Map();
     const sharedMats = new Map();
 
-    function makeCanvasTex(key, size, drawFn, repeatX = 1, repeatY = 1) {
+    function makeCanvasTex(key, size, drawFn, repeatX = 1, repeatY = 1, isData = false) {
       if (textureCache.has(key)) return textureCache.get(key);
       const c = document.createElement("canvas");
       c.width = size;
@@ -524,7 +533,7 @@
       const ctx = c.getContext("2d");
       drawFn(ctx, size);
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = isData ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(repeatX, repeatY);
@@ -863,7 +872,7 @@
       }
 
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = THREE.SRGBColorSpace;
       textureCache.set(cacheKey, tex);
       return tex;
     }
@@ -942,7 +951,7 @@
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 128, 128);
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = THREE.SRGBColorSpace;
       textureCache.set(key, tex);
       return tex;
     }
@@ -972,6 +981,9 @@
       depthWrite: false
     });
     let msUpperLitWinMat = null;
+    let skylineRingMats = [];
+    let lastSkylineCount = 0;
+    let lastSyncedCounts = { cops: 0, cruisers: 0, civs: 0, roamingTotal: 0, roamingVisible: 0, loot: 0 };
 
     // Cached soft dark ground contact shadow material for trees/props
     function makeContactShadowTex() {
@@ -988,7 +1000,7 @@
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 128, 128);
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = THREE.SRGBColorSpace;
       textureCache.set(key, tex);
       return tex;
     }
@@ -2619,7 +2631,7 @@
     });
 
     const decalAtlasTex = new THREE.CanvasTexture(decalAtlasCanvas);
-    decalAtlasTex.encoding = THREE.sRGBEncoding;
+    decalAtlasTex.colorSpace = THREE.SRGBColorSpace;
     decalAtlasTex.wrapS = THREE.ClampToEdgeWrapping;
     decalAtlasTex.wrapT = THREE.ClampToEdgeWrapping;
     decalAtlasTex.generateMipmaps = true;
@@ -2679,26 +2691,52 @@
     const GRAFFITI_POSTER_VARIANT_COUNT = EXT_DECAL_POOL_STREET.length + EXT_DECAL_LARGE_POOL.length + EXT_DECAL_MEGA_POOL.length;
     const GRAFFITI_TINTS = [0xffffff, 0x7dd3fc, 0xf472b6, 0xfacc15, 0xa3e635, 0xfb923c, 0xc084fc];
 
-    // Sparse nocturnal window-dot texture for distant skyline silhouettes
-    const skylineWinTex = makeCanvasTex("skyline_win_dots", 128, (ctx, s) => {
+    // High-rise architectural facade + sparse lit office window mask for distant 3-ring metropolis skyline
+    const skylineFacadeTex = makeCanvasTex("skyline_facade_128", 128, (ctx, s) => {
       const sr = makeLcg(99431);
-      ctx.fillStyle = "#060a12";
+      ctx.fillStyle = "#52627a";
       ctx.fillRect(0, 0, s, s);
-      // Subtle vertical architectural facade ribs
-      ctx.fillStyle = "rgba(18, 26, 40, 0.55)";
-      for (let x = 0; x < s; x += 16) ctx.fillRect(x, 0, 2, s);
-      // Sparse lit window dots in muted warm amber, cool slate & dim off-white
-      const colors = ["#b88c44", "#5a7ca3", "#8a99ad", "#a67c3b"];
-      for (let y = 14; y < s - 14; y += 9) {
-        for (let x = 5; x < s - 5; x += 8) {
-          if (sr() < 0.11) {
-            ctx.fillStyle = colors[Math.floor(sr() * colors.length)];
-            ctx.globalAlpha = 0.45 + sr() * 0.4;
-            ctx.fillRect(x, y, 4, 5);
-          }
+      // Subtle horizontal spandrel floor bands
+      for (let y = 0; y < s; y += 16) {
+        ctx.fillStyle = "rgba(18, 26, 40, 0.36)";
+        ctx.fillRect(0, y, s, 4);
+        ctx.fillStyle = "rgba(155, 178, 206, 0.08)";
+        ctx.fillRect(0, y + 4, s, 1.5);
+      }
+      // Crisp vertical curtain-wall mullions
+      for (let x = 0; x < s; x += 16) {
+        ctx.fillStyle = "rgba(14, 22, 34, 0.32)";
+        ctx.fillRect(x, 0, 2.5, s);
+      }
+      // Subtle darker glass bays
+      for (let y = 4; y < s; y += 16) {
+        for (let x = 3; x < s; x += 16) {
+          const shade = sr() < 0.35 ? 0.22 : 0.12;
+          ctx.fillStyle = `rgba(12, 20, 34, ${shade})`;
+          ctx.fillRect(x, y + 1, 11, 10);
         }
       }
-      ctx.globalAlpha = 1;
+    }, 1, 1);
+    const skylineLitMaskTex = makeCanvasTex("skyline_lit_mask_128", 128, (ctx, s) => {
+      const sr = makeLcg(44179);
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, s, s);
+      // Clustered office floor strips + sparse warm/cool lit bays (never chaotic confetti)
+      for (let y = 5; y < s - 4; y += 16) {
+        const floorActive = sr() < 0.42;
+        if (!floorActive) continue;
+        const clusterStart = Math.floor(sr() * 6) * 16;
+        const clusterLen = 2 + Math.floor(sr() * 4);
+        for (let k = 0; k < clusterLen; k++) {
+          const x = ((clusterStart + k * 16) % s) + 3;
+          if (sr() < 0.25) continue;
+          const warm = sr() < 0.72;
+          ctx.fillStyle = warm ? "#ffcf7c" : "#8ec5ff";
+          ctx.globalAlpha = 0.50 + sr() * 0.45;
+          ctx.fillRect(x, y, 10, 9);
+        }
+      }
+      ctx.globalAlpha = 1.0;
     }, 1, 1);
 
     // Cached procedural ceiling, door & street-clutter textures
@@ -2898,7 +2936,7 @@
       ctx.fillStyle = "#090d14";
       for (let vy = 166; vy <= 178; vy += 5) ctx.fillRect(26, vy, 76, 2.5);
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = THREE.SRGBColorSpace;
       textureCache.set(key, tex);
       return tex;
     })();
@@ -3019,7 +3057,7 @@
         ctx.fillText("WAIT", 64, 115);
       }
       const tex = new THREE.CanvasTexture(c);
-      tex.encoding = THREE.sRGBEncoding;
+      tex.colorSpace = THREE.SRGBColorSpace;
       textureCache.set(key, tex);
       return tex;
     }
@@ -3032,6 +3070,7 @@
     let cachedBlueprint = null;
     let blueprintDisposables = [];
     let windowPanes = []; // { wall, mesh }
+    let curbStaticCullList = []; // unbatched static curb meshes culled beyond 2400u
     let animatedLights = []; // { x, y, z, color, intensity, distance, kind, phase }
     let vanBeacons = []; // { mesh, phase }
     let signalHeads = []; // { pr, mat }
@@ -3422,7 +3461,11 @@
         geo.setAttribute("normal", new THREE.Float32BufferAttribute(b.norm, 3));
         geo.setAttribute("uv", new THREE.Float32BufferAttribute(b.uv, 2));
         geo.setIndex(b.idx);
+        geo.computeBoundingSphere();
         const mesh = new THREE.Mesh(geo, b.mat);
+        if (b.mat && b.mat.userData && b.mat.userData.noFrustumCull) {
+          mesh.frustumCulled = false;
+        }
         if (b.renderOrder) mesh.renderOrder = b.renderOrder;
         worldGroup.add(mesh);
         trackDisposable(geo);
@@ -3505,6 +3548,7 @@
       }
       blueprintDisposables = [];
       windowPanes = [];
+      curbStaticCullList = [];
       animatedLights = [];
       vanBeacons = [];
       signalHeads = [];
@@ -3512,6 +3556,8 @@
       flickeringSigns = [];
       emissiveSigns = [];
       uplightWashes = [];
+      skylineRingMats = [];
+      lastSkylineCount = 0;
       worldAsphaltMat = null;
       worldRoadSurfaceMaps = null;
       lastRoadSurfaceState = "";
@@ -3577,18 +3623,18 @@
     };
 
     const BUILDING_WALL_COLORS = {
-      bank: { ext: 0x454d5f, int: 0x525d70, accent: "#f5b942", signBg: "#1e293b" },
-      jewelry: { ext: 0x4b385c, int: 0x5c446e, accent: "#f472b6", signBg: "#2e1a36" },
-      electronics: { ext: 0x2f445c, int: 0x3b5470, accent: "#38bdf8", signBg: "#0f172a" },
-      pawn_shop: { ext: 0x544334, int: 0x634f3d, accent: "#eab308", signBg: "#271f17" },
-      corner_store: { ext: 0x414d61, int: 0x4e5c73, accent: "#4ade80", signBg: "#182230" },
-      atm_plaza: { ext: 0x3b4b63, int: 0x495c78, accent: "#38bdf8", signBg: "#132030" },
-      restaurant: { ext: 0x5c3b34, int: 0x6b4a3e, accent: "#fb923c", signBg: "#291512" },
-      gas_station: { ext: 0x424d5c, int: 0x526073, accent: "#ef4444", signBg: "#1a1f2e" },
-      liquor_store: { ext: 0x3a2c47, int: 0x473854, accent: "#f59e0b", signBg: "#1b1126" },
+      bank: { ext: 0x768096, int: 0x8692a8, accent: "#f5b942", signBg: "#1e293b" },
+      jewelry: { ext: 0x7a628c, int: 0x8d74a0, accent: "#f472b6", signBg: "#2e1a36" },
+      electronics: { ext: 0x5c7592, int: 0x6d88a8, accent: "#38bdf8", signBg: "#0f172a" },
+      pawn_shop: { ext: 0x85705c, int: 0x96806b, accent: "#eab308", signBg: "#271f17" },
+      corner_store: { ext: 0x6f7d94, int: 0x8090a8, accent: "#4ade80", signBg: "#182230" },
+      atm_plaza: { ext: 0x667b96, int: 0x788eab, accent: "#38bdf8", signBg: "#132030" },
+      restaurant: { ext: 0x8c645a, int: 0x9c7468, accent: "#fb923c", signBg: "#291512" },
+      gas_station: { ext: 0x707e90, int: 0x8291a6, accent: "#ef4444", signBg: "#1a1f2e" },
+      liquor_store: { ext: 0x6c587d, int: 0x7e6890, accent: "#f59e0b", signBg: "#1b1126" },
       residential_home: { ext: 0x8ea0b5, int: 0xe8dfd1, accent: "#d97706", signBg: "#332920" },
-      fence_alley: { ext: 0x414854, int: 0x4a5260, accent: "#34d399", signBg: "#0f1f1a" },
-      extract_lot: { ext: 0x414854, int: 0x4a5260, accent: "#f5b942", signBg: "#261f10" }
+      fence_alley: { ext: 0x6e7787, int: 0x7c8696, accent: "#34d399", signBg: "#0f1f1a" },
+      extract_lot: { ext: 0x6e7787, int: 0x7c8696, accent: "#f5b942", signBg: "#261f10" }
     };
 
     const DESK_STYLES = {
@@ -3698,11 +3744,10 @@
       if (!lot || !lot.isIndoor) return extMat;
       const rects = getLotBuildingRects(lot);
       if (!rects.length && !forcedExtSide) return intMat;
-      const ptInOther = (px, py, selfR) => {
+      const ptInAny = (px, py) => {
         for (let i = 0; i < rects.length; i++) {
           const o = rects[i];
-          if (o === selfR) continue;
-          if (px > o.x && px < o.x + o.w && py > o.y && py < o.y + o.h) return true;
+          if (px > o.x + 0.5 && px < o.x + o.w - 0.5 && py > o.y + 0.5 && py < o.y + o.h - 0.5) return true;
         }
         return false;
       };
@@ -3712,13 +3757,19 @@
       let isE = forcedExtSide === "E";
       const midX = x + w * 0.5;
       const midZ = y + h * 0.5;
+      // Footprint-membership outside-air check (handles concave L/T/annex elbows)
+      if (!ptInAny(midX, y - 4) && ptInAny(midX, y + h + 4)) isN = true;
+      if (!ptInAny(midX, y + h + 4) && ptInAny(midX, y - 4)) isS = true;
+      if (!ptInAny(x - 4, midZ) && ptInAny(x + w + 4, midZ)) isW = true;
+      if (!ptInAny(x + w + 4, midZ) && ptInAny(x - 4, midZ)) isE = true;
+      // Union with rect-edge check so corner end-caps on buildingParts also classify accurately
       for (const rr of rects) {
         const overlapX = x + w > rr.x - 2 && x < rr.x + rr.w + 2;
         const overlapZ = y + h > rr.y - 2 && y < rr.y + rr.h + 2;
-        if (overlapX && Math.abs(y - rr.y) < 1.5 && !ptInOther(midX, rr.y - 4, rr)) isN = true;
-        if (overlapX && Math.abs(y + h - (rr.y + rr.h)) < 1.5 && !ptInOther(midX, rr.y + rr.h + 4, rr)) isS = true;
-        if (overlapZ && Math.abs(x - rr.x) < 1.5 && !ptInOther(rr.x - 4, midZ, rr)) isW = true;
-        if (overlapZ && Math.abs(x + w - (rr.x + rr.w)) < 1.5 && !ptInOther(rr.x + rr.w + 4, midZ, rr)) isE = true;
+        if (overlapX && Math.abs(y - rr.y) < 1.5 && !ptInAny(midX, rr.y - 4)) isN = true;
+        if (overlapX && Math.abs(y + h - (rr.y + rr.h)) < 1.5 && !ptInAny(midX, rr.y + rr.h + 4)) isS = true;
+        if (overlapZ && Math.abs(x - rr.x) < 1.5 && !ptInAny(rr.x - 4, midZ)) isW = true;
+        if (overlapZ && Math.abs(x + w - (rr.x + rr.w)) < 1.5 && !ptInAny(rr.x + rr.w + 4, midZ)) isE = true;
       }
       if (!isN && !isS && !isW && !isE) return intMat;
       return {
@@ -3861,6 +3912,7 @@
       const isFreeformCity = Boolean(bp.world && bp.world.cityShape === "freeform");
       function cloneRoadTex(baseTex) {
         const tex = trackDisposable(baseTex.clone());
+        tex.colorSpace = baseTex.colorSpace;
         tex.needsUpdate = true;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
@@ -3915,7 +3967,7 @@
           ctx.fillStyle = `rgb(${v},${v},${v})`;
           ctx.fillRect(qr() * s, qr() * s, 3, 3);
         }
-      });
+      }, 1, 1, true);
 
       // 2. Wet asphalt: darkened rain-slicked surface with soft elongated sheen bands (zero circular polka-dots)
       const wetAlbedoBase = makeCanvasTex("asphalt_wet_albedo_256", 256, (ctx, s) => {
@@ -3996,7 +4048,7 @@
           ctx.restore();
         }
         ctx.restore();
-      });
+      }, 1, 1, true);
 
       // 3. Snowy asphalt: dark weathered asphalt with patchy organic snow drifts (~30-45% coverage)
       const snowAlbedoBase = makeCanvasTex("asphalt_snow_albedo_256", 256, (ctx, s) => {
@@ -4089,7 +4141,7 @@
           ctx.fillStyle = `rgb(${v},${v},${v})`;
           ctx.fillRect(qr() * s, qr() * s, 3, 3);
         }
-      });
+      }, 1, 1, true);
 
       const dryAlbedo = cloneRoadTex(dryAlbedoBase);
       const dryRough = cloneRoadTex(dryRoughBase);
@@ -4108,14 +4160,14 @@
         new THREE.MeshStandardMaterial({
           map: dryAlbedo,
           roughnessMap: dryRough,
-          roughness: 0.94,
+          roughness: 0.96,
           metalness: 0.0
         })
       );
       worldAsphaltMat = asphaltTexMat;
       lastRoadSurfaceState = "dry";
       window.TF._roadSurfaceState = "dry";
-      window.TF._roadSurfaceProps = { state: "dry", roughness: 0.94, metalness: 0.0 };
+      window.TF._roadSurfaceProps = { state: "dry", roughness: 0.96, metalness: 0.0 };
 
       // Procedural concrete slab sidewalks with expansion joints, grain, grime & curb wear
       function drawConcreteSlabs(ctx, s, isPerim) {
@@ -5029,6 +5081,10 @@
       activeBuildY = curbH;
       const roofMat = getSimpleMat("roof", 0x1a202c, { roughness: 0.92, metalness: 0.1 });
       const ceilingMat = getSimpleMat("ceiling_acoustic_mat", 0xffffff, { map: ceilingTileTex, roughness: 0.92 });
+      const ceiling2fMat = trackDisposable(ceilingMat.clone());
+      ceiling2fMat.emissive.setHex(0x5c4d38);
+      ceiling2fMat.emissiveIntensity = 0.48;
+      const plainCeil2fMat = getSimpleMat("plainCeiling2f", 0xd8dce3, { roughness: 0.95, emissive: 0x5c4d38, emissiveIntensity: 0.45 });
       const lightHousingMat = getSimpleMat("ceilLightHousing", 0x1b2330, { roughness: 0.45, metalness: 0.55 });
       const lightBezelMat = getSimpleMat("ceilLightBezel", 0x0f141e, { roughness: 0.4, metalness: 0.65 });
       const trimMat = getSimpleMat("roofTrim", 0x334155, { roughness: 0.6, metalness: 0.25 });
@@ -5196,8 +5252,8 @@
                 y: wallH - 10,
                 z: ls.z,
                 color: 0xffdfb0,
-                intensity: 2.1,
-                distance: 280,
+                intensity: 2.9,
+                distance: 290,
                 kind: "room"
               });
             }
@@ -5212,8 +5268,8 @@
                 y: 56,
                 z: frontDoor.y + 18,
                 color: 0xffd28a,
-                intensity: 1.35,
-                distance: 165,
+                intensity: 2.4,
+                distance: 185,
                 kind: "room"
               });
             }
@@ -5361,10 +5417,10 @@
             addBox(worldGroup, br.x - ovW, wallH, br.y - ovN, br.w + ovW + ovE, 8, br.h + ovN + ovS, roofMat);
             const hasTroffers = !arch || arch.hasCeilingTroffers;
             if (hasTroffers) {
-              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, ceilingMat, WORLD_POLISH.ceilingTileSize);
+              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, isUpperPart ? ceiling2fMat : ceilingMat, WORLD_POLISH.ceilingTileSize);
             } else {
               const plainCeilMat = getSimpleMat("plainCeiling", 0xd8dce3, { roughness: 0.95 });
-              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, plainCeilMat, 64);
+              queueWorldCeiling(br.x + 2, br.y + 2, br.w - 4, br.h - 4, wallH - 0.15, isUpperPart ? plainCeil2fMat : plainCeilMat, 64);
             }
             // Interior ceiling fluorescent fixtures wrapped in slim dark metallic housings + warm room light
             const cols = Math.max(1, Math.min(4, Math.round(br.w / 240)));
@@ -5397,8 +5453,8 @@
                   y: wallH - 12,
                   z: lz,
                   color: roomTint,
-                  intensity: 1.85,
-                  distance: 360,
+                  intensity: 2.8,
+                  distance: 370,
                   kind: "room"
                 });
               }
@@ -6197,11 +6253,17 @@
       thresholdMat.polygonOffset = true;
       thresholdMat.polygonOffsetFactor = -2;
 
-      // Lintel headers & threshold strips over INTERIOR locked doors
+      // Lintel headers & threshold strips over locked doors (defense-in-depth for any exterior locked door omitted from lot.doors)
       for (const ld of bp.lockedDoors || []) {
-        if (ld.isExterior) continue;
         const lot = lotsById.get(ld.lotId) || findLotAt(bp.lots || [], ld.x + ld.w / 2, ld.y + ld.h / 2, ld.lotId);
         const wallH = getInteriorWallHeight(lot, ld);
+        if (ld.isExterior) {
+          const coveredByLotDoor = lot && (lot.doors || []).some((d) => Math.hypot(d.x - (ld.x + ld.w / 2), d.y - (ld.y + ld.h / 2)) < 20);
+          if (!coveredByLotDoor && wallH > 72) {
+            queueWorldBox(ld.x, 72, ld.y, ld.w, wallH - 72, ld.h, makeWallFaceMats(getLotExteriorMat(lot), getLotInteriorMat(lot, false), lot, ld.x, ld.y, ld.w, ld.h), 64, 120);
+          }
+          continue;
+        }
         if (wallH > 72) {
           queueWorldBox(ld.x, 72, ld.y, ld.w, wallH - 72, ld.h, getLotInteriorMat(lot, false), 64, 120);
         }
@@ -6258,7 +6320,7 @@
         roughness: 0.1,
         metalness: 0.3,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.22,
         depthWrite: false,
         side: THREE.DoubleSide
       });
@@ -6267,9 +6329,9 @@
       const concreteSillMat = getSimpleMat("winSillConcrete", 0x4b5563, { roughness: 0.9 });
       const metalBayMat = getSimpleMat("winTrimMetal", 0x263142, { roughness: 0.42, metalness: 0.55 });
       const ironBarMat = getSimpleMat("winIronBar", 0x181f2a, { roughness: 0.5, metalness: 0.65 });
-      const perimMat = getSimpleMat("perimeter_tex", 0x3b4454, { map: perimWallTex });
-      const perimPilasterMat = getSimpleMat("perimeter_pilaster", 0x313947, { map: perimWallTex });
-      const perimCopingMat = getSimpleMat("perimeter_coping", 0x222936);
+      const perimMat = getSimpleMat("perimeter_tex", 0x647082, { map: perimWallTex });
+      const perimPilasterMat = getSimpleMat("perimeter_pilaster", 0x556070, { map: perimWallTex });
+      const perimCopingMat = getSimpleMat("perimeter_coping", 0x3f4959);
       const counterMat = getSimpleMat("counter", 0x5c4738, { roughness: 0.78 });
       const pillarMat = getSimpleMat("pillar", 0x64748b, { roughness: 0.7, metalness: 0.15 });
       const hedgeMat = getSimpleMat("hedge_tex", 0x26542d, { map: foliageTex });
@@ -6417,6 +6479,7 @@
               pane.scale.set(2.2, 34, Math.max(1, w.h - 4));
             }
             pane.renderOrder = 2;
+            pane.userData.dynamicVis = true;
             pane.visible = !w.broken;
             curbLevelGroup.add(pane);
             windowPanes.push({ wall: w, mesh: pane });
@@ -6525,6 +6588,7 @@
             pane.scale.set(2.5, 60, Math.max(1, w.h - 4));
           }
           pane.renderOrder = 2;
+          pane.userData.dynamicVis = true;
           pane.visible = !w.broken;
           curbLevelGroup.add(pane);
           windowPanes.push({ wall: w, mesh: pane });
@@ -7048,40 +7112,85 @@
         }
       }
 
-      // --- Distant City Skyline Silhouette Ring (batched in worldBatches, zero collision) ---
+      // --- Distant 3-Ring Stepped Metropolis Skyline (batched in worldBatches, zero collision, zero pop-in) ---
       activeBuildY = 0;
+      skylineRingMats = [];
       if (!bp.isHideout) {
-        const skylineFacadeMat = getBasicMat("skylineFacade", 0xffffff);
-        skylineFacadeMat.map = skylineWinTex;
-        skylineFacadeMat.fog = true;
-        skylineFacadeMat.needsUpdate = true;
-        const skylineRoofMat = getBasicMat("skylineRoof", 0x05080f);
-        skylineRoofMat.fog = true;
-        const skylineMats = { default: skylineFacadeMat, py: skylineRoofMat, ny: null };
+        const ringDefs = [
+          {
+            color: 0x2c394d, outMin: 520, outMax: 820, wMin: 220, wMax: 420, dMin: 200, dMax: 340, hMin: 460, hMax: 820,
+            setbackChance: 0.0, crownChance: 0.45, spireChance: 0.0, gapMin: 36, gapMax: 120, emMult: 1.45
+          },
+          {
+            color: 0x36465e, outMin: 1020, outMax: 1580, wMin: 280, wMax: 520, dMin: 260, dMax: 420, hMin: 780, hMax: 1320,
+            setbackChance: 0.65, crownChance: 0.70, spireChance: 0.12, gapMin: 55, gapMax: 180, emMult: 1.65
+          },
+          {
+            color: 0x425470, outMin: 1780, outMax: 2550, wMin: 360, wMax: 640, dMin: 320, dMax: 480, hMin: 1180, hMax: 1850,
+            setbackChance: 0.75, crownChance: 0.75, spireChance: 0.35, gapMin: 90, gapMax: 260, emMult: 1.55
+          }
+        ];
+        const skylineCrownMat = trackDisposable(new THREE.MeshLambertMaterial({ color: 0x1e283b, fog: true }));
+        skylineCrownMat.userData = { noFrustumCull: true };
         const skyRand = makeLcg(314159);
-        const addSkylineSide = (side, rowDistMin, rowDistMax, hMin, hMax, wMin, wMax) => {
-          const isHoriz = side === "N" || side === "S";
-          const span = isHoriz ? worldW : worldH;
-          for (let along = -260; along <= span + 260; ) {
-            const tw = wMin + skyRand() * (wMax - wMin);
-            const td = 95 + skyRand() * 75;
-            const th = hMin + skyRand() * (hMax - hMin);
-            const outOff = rowDistMin + skyRand() * (rowDistMax - rowDistMin);
-            let tx, tz, bxW, bxD;
-            if (side === "N") { tx = along; tz = -outOff - td; bxW = tw; bxD = td; }
-            else if (side === "S") { tx = along; tz = worldH + outOff; bxW = tw; bxD = td; }
-            else if (side === "W") { tx = -outOff - td; tz = along; bxW = td; bxD = tw; }
-            else { tx = worldW + outOff; tz = along; bxW = td; bxD = tw; }
-            queueWorldBox(tx, 0, tz, bxW, th, bxD, skylineMats, 160, 280);
-            _skylineCount++;
-            along += tw + 18 + skyRand() * 56;
+        const addTower = (ringMat, tx, tz, bxW, bxD, th, rd) => {
+          const mats = { default: ringMat, py: skylineCrownMat, ny: null };
+          queueWorldBox(tx, 0, tz, bxW, th, bxD, mats, 260, 420);
+          _skylineCount++;
+          let topY = th;
+          let topX = tx, topZ = tz, topW = bxW, topD = bxD;
+          if (skyRand() < rd.setbackChance) {
+            const sFrac = 0.66 + skyRand() * 0.12;
+            const sw = bxW * sFrac, sd = bxD * sFrac;
+            const sx = tx + (bxW - sw) * 0.5, sz = tz + (bxD - sd) * 0.5;
+            const sh = 220 + skyRand() * (rd.spireChance > 0.2 ? 160 : 120);
+            queueWorldBox(sx, topY, sz, sw, sh, sd, mats, 220, 380);
+            topY += sh; topX = sx; topZ = sz; topW = sw; topD = sd;
+          }
+          if (skyRand() < rd.crownChance) {
+            const cw = topW * (0.38 + skyRand() * 0.24);
+            const cd = topD * (0.38 + skyRand() * 0.24);
+            const ch = 45 + skyRand() * 55;
+            queueWorldBox(topX + (topW - cw) * 0.5, topY, topZ + (topD - cd) * 0.5, cw, ch, cd, skylineCrownMat, 220, 220);
+            topY += ch;
+          }
+          if (skyRand() < rd.spireChance) {
+            const spH = 180 + skyRand() * 120;
+            queueWorldBox(topX + topW * 0.5 - 7, topY, topZ + topD * 0.5 - 7, 14, spH, 14, skylineCrownMat, 64, 64);
           }
         };
-        ["N", "S", "W", "E"].forEach((s) => {
-          addSkylineSide(s, 150, 230, 220, 410, 95, 185);
-          addSkylineSide(s, 300, 460, 340, 620, 120, 230);
-        });
+        for (let ri = 0; ri < ringDefs.length; ri++) {
+          const rd = ringDefs[ri];
+          const rMat = trackDisposable(new THREE.MeshLambertMaterial({
+            color: rd.color,
+            map: skylineFacadeTex,
+            emissiveMap: skylineLitMaskTex,
+            emissive: 0xffd280,
+            emissiveIntensity: currentNightEmissive * rd.emMult,
+            fog: true
+          }));
+          rMat.userData = { emMult: rd.emMult, noFrustumCull: true };
+          skylineRingMats.push(rMat);
+          ["N", "S", "W", "E"].forEach((side) => {
+            const isHoriz = side === "N" || side === "S";
+            const span = isHoriz ? worldW : worldH;
+            for (let along = -1800; along <= span + 1800; ) {
+              const tw = rd.wMin + skyRand() * (rd.wMax - rd.wMin);
+              const td = rd.dMin + skyRand() * (rd.dMax - rd.dMin);
+              const th = rd.hMin + skyRand() * (rd.hMax - rd.hMin);
+              const outOff = rd.outMin + skyRand() * (rd.outMax - rd.outMin);
+              let tx, tz, bxW, bxD;
+              if (side === "N") { tx = along; tz = -outOff - td; bxW = tw; bxD = td; }
+              else if (side === "S") { tx = along; tz = worldH + outOff; bxW = tw; bxD = td; }
+              else if (side === "W") { tx = -outOff - td; tz = along; bxW = td; bxD = tw; }
+              else { tx = worldW + outOff; tz = along; bxW = td; bxD = tw; }
+              addTower(rMat, tx, tz, bxW, bxD, th, rd);
+              along += tw + rd.gapMin + skyRand() * (rd.gapMax - rd.gapMin);
+            }
+          });
+        }
       }
+      lastSkylineCount = _skylineCount;
 
       // --- Props (elevated onto curb plane) ---
       activeBuildY = curbH;
@@ -7098,32 +7207,25 @@
         const msStairHighMat = getSimpleMat("msStairHigh", 0x64748b, { roughness: 0.7, metalness: 0.22 });
         const msStairSkirtMat = getSimpleMat("msStairSkirt", 0x2c3543, { roughness: 0.88, metalness: 0.08 });
         const msRailMat = getSimpleMat("msRail", 0x1e293b, { roughness: 0.45, metalness: 0.75 });
-        const msFeIronMat = getSimpleMat("msFeIron", 0x1f2733, { roughness: 0.52, metalness: 0.78 });
-        const msFeDeckMat = getSimpleMat("msFeDeck", 0x2b3441, { roughness: 0.68, metalness: 0.65 });
-        const msFeBraceMat = getSimpleMat("msFeBrace", 0x181f29, { roughness: 0.58, metalness: 0.75 });
-        const msFeRustIronMat = getSimpleMat("msFeRustIron", 0x6f2d24, { roughness: 0.66, metalness: 0.54 });
-        const msFeRustDeckMat = getSimpleMat("msFeRustDeck", 0x57241e, { roughness: 0.74, metalness: 0.46 });
-        const msFeRustBraceMat = getSimpleMat("msFeRustBrace", 0x4e211b, { roughness: 0.7, metalness: 0.5 });
+        const msFeIronMat = getSimpleMat("msFeIron", 0x343f4f, { roughness: 0.56, metalness: 0.68 });
+        const msFeDeckMat = getSimpleMat("msFeDeck", 0x404c5c, { roughness: 0.68, metalness: 0.58 });
+        const msFeBraceMat = getSimpleMat("msFeBrace", 0x2b3544, { roughness: 0.60, metalness: 0.65 });
+        const msFeRustIronMat = getSimpleMat("msFeRustIron", 0x582821, { roughness: 0.72, metalness: 0.44 });
+        const msFeRustDeckMat = getSimpleMat("msFeRustDeck", 0x44201b, { roughness: 0.78, metalness: 0.38 });
+        const msFeRustBraceMat = getSimpleMat("msFeRustBrace", 0x381b16, { roughness: 0.76, metalness: 0.40 });
         const msTrimMat = getSimpleMat("msFillerTrim", 0x475569, { roughness: 0.72, metalness: 0.22 });
         const msHvacMat = getSimpleMat("msHvac", 0x64748b, { roughness: 0.65, metalness: 0.45 });
         const msHvacDarkMat = getSimpleMat("msHvacDark", 0x1f2937, { roughness: 0.78, metalness: 0.35 });
         const msDoorTrimMat = getSimpleMat("msDoorTrimDark", 0x111827, { roughness: 0.48, metalness: 0.65 });
         const msUpperWinFrameMat = getSimpleMat("msUpperWinFrame", 0x1e293b, { roughness: 0.46, metalness: 0.58 });
         const msUpperWinSillMat = getSimpleMat("msUpperWinSill", 0x64748b, { roughness: 0.82, metalness: 0.12 });
-        const msUpperWinGlassMat = getSimpleMat("msUpperWinGlass", 0x93c5fd, {
-          roughness: 0.1,
-          metalness: 0.3,
-          transparent: true,
-          opacity: 0.30,
-          depthWrite: false,
-          side: THREE.DoubleSide
-        });
+        const msUpperWinGlassMat = glassMat;
         const msUpperDarkWinMat = getSimpleMat("msUpperDarkWin", 0x162030, { roughness: 0.22, metalness: 0.35 });
         if (!msUpperLitWinMat) {
           msUpperLitWinMat = new THREE.MeshLambertMaterial({
             color: 0x1c2838,
-            emissive: 0xffcb6b,
-            emissiveIntensity: currentNightEmissive * 1.15
+            emissive: 0xffd278,
+            emissiveIntensity: currentNightEmissive * 2.8
           });
         }
 
@@ -7246,11 +7348,21 @@
           }
         }
 
-        // 2. Upper-floor perimeter walls (host ext outside / host int inside) & interior partitions (host int)
+        // 2. Upper-floor perimeter walls (host ext outside / softly lit interior bounce inside) & interior partitions
+        const int2fMatCache = new Map();
+        const get2fInteriorMat = (baseMat) => {
+          if (!baseMat) return baseMat;
+          if (int2fMatCache.has(baseMat.uuid)) return int2fMatCache.get(baseMat.uuid);
+          const m = trackDisposable(baseMat.clone());
+          m.emissive.setHex(0x4a3f30);
+          m.emissiveIntensity = 0.42;
+          int2fMatCache.set(baseMat.uuid, m);
+          return m;
+        };
         for (const uw of bp.upperWalls || []) {
           const lot = lotMapMs.get(uw.lotId);
           const extMat = getLotExteriorMat(lot);
-          const intMat = getLotInteriorMat(lot, false);
+          const intMat = get2fInteriorMat(getLotInteriorMat(lot, false));
           const bY = uw.baseY != null ? uw.baseY : (curbH + 92);
           const h = uw.height || 92;
           if (uw.kind === "interior") {
@@ -7281,8 +7393,8 @@
             // Projecting exterior sill & lintel
             qBox(msUpperWinSillMat, win.x - 1.6, bY - 2.0, offZ, win.w + 3.2, 2.4, proj);
             qBox(msUpperWinSillMat, win.x - 1.6, bY + wh - 0.4, offZ, win.w + 3.2, 2.4, proj);
-            // Transparent glass pane
-            qBox(msUpperWinGlassMat, win.x + 2.6, bY + 2.4, win.y + win.h * 0.5 - 0.8, win.w - 5.2, wh - 4.8, 1.6);
+            // Transparent glass pane (reuses 1F glassMat, sorted cleanly at renderOrder=2 in one batched InstancedMesh)
+            queueStaticInstance("box", msUpperWinGlassMat, win.x + 2.6 + (win.w - 5.2) * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + win.h * 0.5, win.w - 5.2, wh - 4.8, 1.6, 0, 0, 0, 2);
           } else {
             const offX = win.side === "E" ? (win.x + win.w - 0.4) : (win.x - proj + 0.4);
             qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, wh, 2.6);
@@ -7293,7 +7405,7 @@
             qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.0, bY + wh * 0.55, win.y + 2.6, 2.0, 1.5, win.h - 5.2);
             qBox(msUpperWinSillMat, offX, bY - 2.0, win.y - 1.6, proj, 2.4, win.h + 3.2);
             qBox(msUpperWinSillMat, offX, bY + wh - 0.4, win.y - 1.6, proj, 2.4, win.h + 3.2);
-            qBox(msUpperWinGlassMat, win.x + win.w * 0.5 - 0.8, bY + 2.4, win.y + 2.6, 1.6, wh - 4.8, win.h - 5.2);
+            queueStaticInstance("box", msUpperWinGlassMat, win.x + win.w * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + 2.6 + (win.h - 5.2) * 0.5, 1.6, wh - 4.8, win.h - 5.2, 0, 0, 0, 2);
           }
         }
 
@@ -7442,27 +7554,32 @@
               addSlopedBeam(ironMat, flX0, bY + 13.5, botZ, flX1, tY + 13.5, botZ, 1.3, 1.3);
             }
           } else {
-            // Interior stairwell: solid enclosed base skirt + alternating treads + continuous sloped handrails
+            // Interior stairwell: solid enclosed base skirt + uniform wood treads + continuous sloped handrails
             const stepH = rise / STEPS;
             for (let i = 0; i < STEPS; i++) {
               const frac = i / STEPS;
-              const yTop = bY + (i + 1) * stepH;
+              const isTopStep = i === STEPS - 1;
+              const yTop = isTopStep ? (tY - 0.35) : (bY + (i + 1) * stepH);
               const capT = Math.min(2.6, stepH);
-              const treadMat = i < STEPS * 0.5 ? msStairLowMat : msStairHighMat;
+              const treadMat = msStairLowMat;
               if (!isHoriz) {
                 const segD = sw.h / STEPS;
                 const z0 = dir === "s" ? (sw.y + frac * sw.h) : (sw.y + sw.h - (frac + 1 / STEPS) * sw.h);
+                const dSkirt = isTopStep ? segD : (segD + 0.2);
+                const dTread = isTopStep ? segD : (segD + 0.2);
                 if (yTop - capT > bY + 0.2) {
-                  qBox(msStairSkirtMat, sw.x + 1, bY, z0, sw.w - 2, (yTop - capT) - bY, segD + 0.4);
+                  qBox(msStairSkirtMat, sw.x + 2.0, bY, z0, sw.w - 4.0, (yTop - capT) - bY, dSkirt);
                 }
-                qBox(treadMat, sw.x + 0.5, yTop - capT, z0, sw.w - 1, capT, segD + 0.6);
+                qBox(treadMat, sw.x + 2.0, yTop - capT, z0, sw.w - 4.0, capT, dTread);
               } else {
                 const segW = sw.w / STEPS;
                 const x0 = dir === "e" ? (sw.x + frac * sw.w) : (sw.x + sw.w - (frac + 1 / STEPS) * sw.w);
+                const wSkirt = isTopStep ? segW : (segW + 0.2);
+                const wTread = isTopStep ? segW : (segW + 0.2);
                 if (yTop - capT > bY + 0.2) {
-                  qBox(msStairSkirtMat, x0, bY, sw.y + 1, segW + 0.4, (yTop - capT) - bY, sw.h - 2);
+                  qBox(msStairSkirtMat, x0, bY, sw.y + 2.0, wSkirt, (yTop - capT) - bY, sw.h - 4.0);
                 }
-                qBox(treadMat, x0, yTop - capT, sw.y + 0.5, segW + 0.6, capT, sw.h - 1);
+                qBox(treadMat, x0, yTop - capT, sw.y + 2.0, wTread, capT, sw.h - 4.0);
               }
             }
             // Continuous sloped handrails (+23 top, +12 mid) + stanchions at start, 1/3, 2/3, end
@@ -7616,6 +7733,16 @@
       flushStaticBatches();
       const _decalDrawCalls = flushDecalBatches();
       const _shadowDrawCalls = flushContactShadows();
+
+      curbStaticCullList = [];
+      if (curbLevelGroup) {
+        for (let i = 0; i < curbLevelGroup.children.length; i++) {
+          const ch = curbLevelGroup.children[i];
+          if (ch && (!ch.userData || !ch.userData.dynamicVis)) {
+            curbStaticCullList.push(ch);
+          }
+        }
+      }
 
       // Pre-warm decal atlas texture & compile shaders on world build to prevent corner-turn stutter
       if (!opts.skipCompile) {
@@ -7802,13 +7929,13 @@
 
         // 1–2 overhead dynamic point lights illuminating pumps, bollards & forecourt concrete at dusk/night
         if (c.w >= 620) {
-          animatedLights.push({ key: `can_${c.lotId}_0`, x: c.x + c.w * 0.3, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.2, distance: 360, kind: "canopy" });
-          animatedLights.push({ key: `can_${c.lotId}_1`, x: c.x + c.w * 0.7, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.2, distance: 360, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: c.x + c.w * 0.3, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 3.1, distance: 370, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_1`, x: c.x + c.w * 0.7, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 3.1, distance: 370, kind: "canopy" });
         } else if (c.h >= 280) {
-          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.3, color: 0xf8fafc, intensity: 2.2, distance: 340, kind: "canopy" });
-          animatedLights.push({ key: `can_${c.lotId}_1`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.7, color: 0xf8fafc, intensity: 2.2, distance: 340, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.3, color: 0xf8fafc, intensity: 3.1, distance: 350, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_1`, x: ccx, y: canopyBotY - 2, z: c.y + c.h * 0.7, color: 0xf8fafc, intensity: 3.1, distance: 350, kind: "canopy" });
         } else {
-          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 2.35, distance: 360, kind: "canopy" });
+          animatedLights.push({ key: `can_${c.lotId}_0`, x: ccx, y: canopyBotY - 2, z: ccz, color: 0xf8fafc, intensity: 3.25, distance: 370, kind: "canopy" });
         }
       }
 
@@ -8445,8 +8572,8 @@
             const fz = pr.y + Math.cos(yaw) * 5.65;
             queueStaticInstance("plane", nbFrontMat, fx, 17, fz, 10.6, 20, 1, 0, yaw, 0, 0);
           } else {
-            // fire_hydrant
-            const hyMat = getSimpleMat("hydrantRed", 0x9f2c2c, { metalness: 0.3, roughness: 0.55 });
+            // fire_hydrant (weathered matte-satin municipal red under NeutralToneMapping)
+            const hyMat = getSimpleMat("hydrantRed", 0x7d2d2a, { metalness: 0.12, roughness: 0.72 });
             const hyCapMat = getSimpleMat("hydrantCap", 0xb8b2a6, { metalness: 0.6, roughness: 0.4 });
             queueStaticInstance("cyl", hyMat, pr.x, 1.5, pr.y, 5.8, 3, 5.8);
             queueStaticInstance("cyl", hyMat, pr.x, 11, pr.y, 4.4, 17, 4.4);
@@ -8623,11 +8750,11 @@
           queueStaticInstance("sphere", warmGlowMat, pr.x, h + 3, pr.y, 4.5, 4.5, 4.5);
           const poolR = pr.kind === "park_lamp" ? 180 : pr.kind === "gate_lamp" ? 150 : 130;
           queueStaticInstance("plane", lampGlowPoolMat, pr.x, 0.29, pr.y, poolR, poolR, 1, -Math.PI / 2, 0, 0, 1);
-          animatedLights.push({ key: `lp_${pr.x}_${pr.y}`, x: pr.x, y: h, z: pr.y, color: 0xffc970, intensity: 1.75, distance: 260, kind: "lamp" });
+          animatedLights.push({ key: `lp_${pr.x}_${pr.y}`, x: pr.x, y: h, z: pr.y, color: 0xffc970, intensity: 2.8, distance: 270, kind: "lamp" });
         } else if (pr.kind === "rv_porch_light" || pr.kind === "tent_lantern") {
           const by = pr.kind === "rv_porch_light" ? 64 : 26;
           queueStaticInstance("sphere", warmGlowMat, pr.x, by, pr.y, 3.5, 3.5, 3.5);
-          animatedLights.push({ key: `pr_${pr.x}_${pr.y}`, x: pr.x, y: by - 2, z: pr.y, color: 0xffe4a8, intensity: 1.6, distance: 210, kind: "porch" });
+          animatedLights.push({ key: `pr_${pr.x}_${pr.y}`, x: pr.x, y: by - 2, z: pr.y, color: 0xffe4a8, intensity: 2.6, distance: 225, kind: "porch" });
         } else if (pr.kind === "van") {
           buildCargoVan(pr, "getaway_black");
         } else if (pr.kind === "rv_computer" || pr.kind === "rv_luxury_computer" || pr.kind === "tent_laptop") {
@@ -9573,8 +9700,8 @@
 
     // --- First-person arm & pistol viewmodel attached to camera ---
     const viewmodel = new THREE.Group();
-    const vmSleeveMat = new THREE.MeshStandardMaterial({ color: 0xf5b942, roughness: 0.75 });
-    const vmHandMat = new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.75 });
+    const vmSleeveMat = new THREE.MeshStandardMaterial({ color: 0xf5b942, roughness: 0.88 });
+    const vmHandMat = new THREE.MeshStandardMaterial({ color: 0xe8be9e, roughness: 0.88 });
     const vmGunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.7 });
     const vmSlideMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.3, metalness: 0.8 });
 
@@ -9612,7 +9739,7 @@
     camera.add(viewmodel);
 
     // --- First-person action sleeve & cuff materials (dark jacket, decoupled from player shirt tint) ---
-    const vmJacketMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 });
+    const vmJacketMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
     const vmCuffMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
     const _sleeveZ = new THREE.Vector3(0, 0, 1);
     function addAnchoredSleeve(parent, dirX, dirY, dirZ, length, width, height) {
@@ -9891,7 +10018,7 @@
         bodyGeo,
         bodyMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
         glassGeo,
-        glassMat: new THREE.MeshLambertMaterial({ color: 0x1c293a, emissive: 0x0b1522, emissiveIntensity: 0.25 }),
+        glassMat: new THREE.MeshLambertMaterial({ color: 0x26384f, emissive: 0x16263b, emissiveIntensity: 0.42 }),
         wheelGeo,
         wheelMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
         headlightGeo,
@@ -9915,8 +10042,8 @@
       const headlightMesh = new THREE.Mesh(a.headlightGeo, a.headlightMat);
 
       const tailMat = new THREE.MeshBasicMaterial({ color: 0x881414 });
-      const redMat = new THREE.MeshBasicMaterial({ color: 0x441016 });
-      const blueMat = new THREE.MeshBasicMaterial({ color: 0x102244 });
+      const redMat = new THREE.MeshBasicMaterial({ color: 0x5c141c });
+      const blueMat = new THREE.MeshBasicMaterial({ color: 0x163266 });
       const taillightMesh = new THREE.Mesh(a.taillightGeo, tailMat);
       const redBarMesh = new THREE.Mesh(a.redBarGeo, redMat);
       const blueBarMesh = new THREE.Mesh(a.blueBarGeo, blueMat);
@@ -9966,11 +10093,11 @@
       if (c.lightbarActive) {
         const ph = Math.sin(c.lightbarPhase || 0);
         const redOn = ph > 0;
-        rig.redMat.color.setHex(redOn ? 0xff2233 : 0x441016);
-        rig.blueMat.color.setHex(!redOn ? 0x2288ff : 0x102244);
+        rig.redMat.color.setHex(redOn ? 0xff2a3c : 0x5c141c);
+        rig.blueMat.color.setHex(!redOn ? 0x2a94ff : 0x163266);
       } else {
-        rig.redMat.color.setHex(0x441016);
-        rig.blueMat.color.setHex(0x102244);
+        rig.redMat.color.setHex(0x5c141c);
+        rig.blueMat.color.setHex(0x163266);
       }
       rig.headlightConeMesh.visible = nightFactor > 0.25;
     }
@@ -10234,11 +10361,16 @@
       }
     }
 
-    function buildLootMesh(item) {
+    function buildLootMesh(item, curbH = 0) {
       const def = item.def || {};
       const color = new THREE.Color(def.color || "#f5b942").getHex();
       const group = new THREE.Group();
-      const baseY = item.surfaceY != null ? item.surfaceY : (item.onDesk ? 28.65 : (def.id === "atm_cash" ? 0 : WORLD_POLISH.lootSurfaceTopY));
+      // Loot renders inside cEnt (offset by +curbH). Ground-floor surfaceY is curb-relative,
+      // while 2F+ surfaceY is world-absolute (topY + 26, which already includes curbH).
+      const rawSurfaceY = item.surfaceY != null
+        ? ((item.floor || 0) >= 1 ? (item.surfaceY - curbH) : item.surfaceY)
+        : null;
+      const baseY = rawSurfaceY != null ? rawSurfaceY : (item.onDesk ? 28.65 : (def.id === "atm_cash" ? 0 : WORLD_POLISH.lootSurfaceTopY));
       const mat = getSimpleMat(`loot_${def.id || "x"}`, color, {
         emissive: color,
         emissiveIntensity: 0.28
@@ -10841,10 +10973,25 @@
         lastStateRef = state;
       }
 
-      // Sync breakable window glass panes
+      // Sync breakable window glass panes + distance-cull unbatched curbLevelGroup meshes beyond 2400u
+      const cullFarSq = 2400 * 2400;
+      const camX = camera.position.x;
+      const camZ = camera.position.z;
       for (let i = 0; i < windowPanes.length; i++) {
         const wp = windowPanes[i];
-        wp.mesh.visible = !wp.wall.broken;
+        if (wp.wall.broken) {
+          wp.mesh.visible = false;
+        } else {
+          const dx = wp.mesh.position.x - camX;
+          const dz = wp.mesh.position.z - camZ;
+          wp.mesh.visible = (dx * dx + dz * dz) <= cullFarSq;
+        }
+      }
+      for (let i = 0; i < curbStaticCullList.length; i++) {
+        const obj = curbStaticCullList[i];
+        const dx = obj.position.x - camX;
+        const dz = obj.position.z - camZ;
+        obj.visible = (dx * dx + dz * dz) <= cullFarSq;
       }
 
       // Van roof beacons
@@ -10901,7 +11048,7 @@
         fs.lightEntry.intensity = fs.baseIntensity * fe;
         fs.glowMat.opacity = fs.baseGlowOpacity * fe;
         if (fs.haloMat) fs.haloMat.opacity = NIGHT_THEME.haloBulbOpacity * 0.5 * fe;
-        fs.bulbMat.color.setRGB(0.10 + 0.62 * fe, 0.09 + 0.48 * fe, 0.10 + 0.24 * fe);
+        fs.bulbMat.color.setRGB(0.10 + 0.62 * fe, 0.09 + 0.48 * fe, 0.10 + 0.24 * fe, THREE.SRGBColorSpace);
       }
 
       // Gentle rare flicker on buzzing storefront signs (stays readable during dips)
@@ -10917,7 +11064,7 @@
           const p1 = Math.sin(t * 34.0) * Math.sin(t * 57.0 + 1.1);
           f = p1 > 0.14 ? 0.24 : p1 < -0.22 ? 0.48 : 0.85;
         }
-        fsg.mat.color.setRGB(f, f, f);
+        fsg.mat.color.setRGB(f, f, f, THREE.SRGBColorSpace);
         if (fsg.haloMat) {
           fsg.haloMat.opacity = fsg.baseHaloOpacity * signHaloFactor * Math.max(0.08, (f - 0.18) / 0.82);
         }
@@ -11219,7 +11366,7 @@
         const ringBuckets = new Map();
         for (let i = 0; i < lootList.length; i++) {
           const item = lootList[i];
-          const entry = buildLootMesh(item);
+          const entry = buildLootMesh(item, curbH);
           lootBatch.addGroup(item.id, entry.group, new Set([entry.ring]));
           const rMat = entry.ring.material;
           let rb = ringBuckets.get(rMat.uuid);
@@ -11368,7 +11515,7 @@
 
       // Shared LED on/off lens materials (physical lens stays visible at all times)
       const ledOnMat = getBasicMat("ledOnRed", 0xff3838);
-      ledOnMat.color.setRGB(0.93 + 0.07 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive);
+      ledOnMat.color.setRGB(0.93 + 0.07 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive, 0.22 + 0.05 * currentNightEmissive, THREE.SRGBColorSpace);
       const ledOffMat = getSimpleMat("ledOffLens", 0x2a0f14, { roughness: 0.2, metalness: 0.15 });
       const ledBezelMat = getSimpleMat("ledBezel", 0x111827, { roughness: 0.4, metalness: 0.6 });
 
@@ -11721,7 +11868,7 @@
           const rz = hz + Math.sin(openAng) * (doorW / 2);
           const wx = sf.cx + rx * cosY + rz * sinY;
           const wz = sf.cy - rx * sinY + rz * cosY;
-          const sBaseY = sf.baseY || 0;
+          const sBaseY = sf.baseY != null ? (sf.baseY - curbH) : 0;
           _safeDummy.position.set(wx, sBaseY + 15.6, wz);
           _safeDummy.rotation.set(0, yaw - openAng, 0);
           _safeDummy.scale.set(doorW, 22.4, 2.0);
@@ -11795,7 +11942,8 @@
             const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
             const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
             const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
-            const topY = (sr.baseY || 0) + (sr.propKind === "nightstand" ? 19.9
+            const srBaseY = sr.baseY != null ? (sr.baseY - curbH) : 0;
+            const topY = srBaseY + (sr.propKind === "nightstand" ? 19.9
               : sr.propKind === "dresser" ? 27.4
               : sr.propKind === "desk" ? 26.8
               : sr.propKind === "locker" ? 46.4
@@ -11818,7 +11966,7 @@
           if (!searchedDrawerIm) {
             searchedDrawerIm = new THREE.InstancedMesh(
               unitBoxGeo,
-              new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.65, metalness: 0.25 }),
+              new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.82, metalness: 0.10 }),
               srchList.length
             );
             searchedDrawerIm.frustumCulled = false;
@@ -11840,7 +11988,8 @@
             const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
             const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
             const fwd = cabD * 0.5 + 3.2;
-            const dy = (sr.baseY || 0) + (sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0);
+            const srBaseY = sr.baseY != null ? (sr.baseY - curbH) : 0;
+            const dy = srBaseY + (sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0);
             const wx = sr.cx + Math.sin(yaw) * fwd;
             const wz = sr.cy + Math.cos(yaw) * fwd;
             _safeDummy.position.set(wx, dy, wz);
@@ -12347,6 +12496,14 @@
           webgl.compile(scene, camera);
         } catch (_) {}
       }
+      lastSyncedCounts = {
+        cops: (state.cops || []).length,
+        cruisers: (state.cruisers || []).length,
+        civs: (state.civilians || []).length,
+        roamingTotal: roamingCivCullStats.total,
+        roamingVisible: roamingCivCullStats.visible,
+        loot: (state.loot || []).length
+      };
       if (_perf) {
         const _tSyncEnd = performance.now();
         perfTimers.syncEntitiesCoreMs = _tFx0 - _tSync0;
@@ -12369,8 +12526,8 @@
           y: 40,
           z: tr.y1,
           color: 0xffe49e,
-          intensity: 1.8,
-          distance: 220,
+          intensity: 3.0,
+          distance: 240,
           prio: 950
         });
       }
@@ -12387,8 +12544,8 @@
           y: 48,
           z: cop.y,
           color: Math.sin(cop.sirenPhase || 0) > 0 ? 0xef4444 : 0x3b82f6,
-          intensity: 1.35 * fade,
-          distance: 240,
+          intensity: 3.0 * fade,
+          distance: 260,
           prio: 700 - d * 0.3
         });
       }
@@ -12406,8 +12563,8 @@
             y: 24,
             z: it.y,
             color: 0xf97316,
-            intensity: 1.6 * fade,
-            distance: 280,
+            intensity: 2.8 * fade,
+            distance: 290,
             prio: 680 - d * 0.25
           });
         }
@@ -13692,6 +13849,7 @@
       const ww = (atmo && atmo.weights && atmo.weights.weather) || { sunny: 1, clouds: 0, rain: 0, thunderstorm: 0, snow: 0 };
 
       let fogDensity = 0;
+      let ambientIntensity = 0;
       let hemiIntensity = 0;
       let dirIntensity = 0;
       let rimIntensity = 0;
@@ -13709,6 +13867,7 @@
         if (w <= 0) continue;
         const p = todPresets[k];
         fogDensity += w * p.fogDensity;
+        ambientIntensity += w * (p.ambientIntensity != null ? p.ambientIntensity : 0.45);
         hemiIntensity += w * p.hemiIntensity;
         dirIntensity += w * p.dirIntensity;
         rimIntensity += w * p.rimIntensity;
@@ -13723,6 +13882,7 @@
       }
 
       const fogRgb = blendHexChannels(tw, todKeys, todPresets, "fogColor");
+      const ambientRgb = blendHexChannels(tw, todKeys, todPresets, "ambientColor");
       const hemiSkyRgb = blendHexChannels(tw, todKeys, todPresets, "hemiSkyColor");
       const hemiGroundRgb = blendHexChannels(tw, todKeys, todPresets, "hemiGroundColor");
       const dirRgb = blendHexChannels(tw, todKeys, todPresets, "dirColor");
@@ -13791,6 +13951,9 @@
       scene.fog.color.copy(atmoScratch.fog);
       scene.fog.density = fogDensity * fogDensityMult;
 
+      ambientLight.color.setRGB(ambientRgb.r, ambientRgb.g, ambientRgb.b);
+      ambientLight.intensity = ambientIntensity * (0.7 + 0.3 * hemiMult) + flash * 0.4;
+
       hemiLight.color.setRGB(hemiSkyRgb.r, hemiSkyRgb.g, hemiSkyRgb.b);
       hemiLight.groundColor.setRGB(hemiGroundRgb.r, hemiGroundRgb.g, hemiGroundRgb.b);
       hemiLight.intensity = hemiIntensity * hemiMult + flash * 0.85;
@@ -13803,17 +13966,17 @@
       rimLight.intensity = rimIntensity * (0.65 + 0.35 * hemiMult) + flash * 0.35;
 
       const activeElev = sunOpacity >= moonOpacity ? sunElev : moonElev;
-      const distSky = 1620;
+      const distSky = 6800;
       const clampedElev = Math.max(-0.2, activeElev);
       const horiz = Math.cos(clampedElev) * distSky;
-      moonLight.position.set(Math.cos(sunAzim) * horiz * 0.85, Math.max(220, Math.sin(Math.max(0.18, clampedElev)) * 1350), Math.sin(sunAzim) * horiz * 0.85);
+      moonLight.position.set(Math.cos(sunAzim) * horiz * 0.85, Math.max(850, Math.sin(Math.max(0.18, clampedElev)) * 5600), Math.sin(sunAzim) * horiz * 0.85);
 
       const sunVis = Math.max(0, sunOpacity * (1 - Math.min(0.88, cloudDarken * 1.15)));
       sunMesh.material.opacity = sunVis;
       sunMesh.visible = sunVis > 0.01;
       if (sunMesh.visible) {
-        const sh = Math.cos(Math.max(0.05, sunElev)) * 1580;
-        sunMesh.position.set(Math.cos(sunAzim) * sh, Math.sin(Math.max(0.05, sunElev)) * 1580, Math.sin(sunAzim) * sh);
+        const sh = Math.cos(Math.max(0.05, sunElev)) * 6800;
+        sunMesh.position.set(Math.cos(sunAzim) * sh, Math.sin(Math.max(0.05, sunElev)) * 6800, Math.sin(sunAzim) * sh);
         sunMesh.lookAt(0, 0, 0);
       }
 
@@ -13821,8 +13984,8 @@
       moonMesh.material.opacity = moonVis;
       moonMesh.visible = moonVis > 0.01;
       if (moonMesh.visible) {
-        const mh = Math.cos(Math.max(0.08, moonElev)) * 1620;
-        moonMesh.position.set(-Math.cos(sunAzim + 0.35) * mh, Math.sin(Math.max(0.08, moonElev)) * 1620, -Math.sin(sunAzim + 0.35) * mh);
+        const mh = Math.cos(Math.max(0.08, moonElev)) * 6800;
+        moonMesh.position.set(-Math.cos(sunAzim + 0.35) * mh, Math.sin(Math.max(0.08, moonElev)) * 6800, -Math.sin(sunAzim + 0.35) * mh);
         moonMesh.lookAt(0, 0, 0);
       }
 
@@ -13857,6 +14020,7 @@
       // Emissive signage, uplights & street glow tie-in
       const stormW = ww.thunderstorm || 0;
       currentNightEmissive = Math.min(1, nightFactor + rainDensity * 0.18 + stormW * 0.25);
+      webgl.toneMappingExposure = 1.04 + 0.10 * nightFactor;
       const signScale = 0.28 + 0.72 * currentNightEmissive;
       for (let i = 0; i < emissiveSigns.length; i++) {
         const es = emissiveSigns[i];
@@ -13872,7 +14036,11 @@
       streetGlowPoolMat.opacity = NIGHT_THEME.streetGlowOpacity * (0.12 + 0.88 * currentNightEmissive);
       bulbHaloMat.opacity = NIGHT_THEME.haloBulbOpacity * (0.15 + 0.85 * currentNightEmissive);
       if (msUpperLitWinMat) {
-        msUpperLitWinMat.emissiveIntensity = currentNightEmissive * 1.15;
+        msUpperLitWinMat.emissiveIntensity = currentNightEmissive * 2.8;
+      }
+      for (let i = 0; i < skylineRingMats.length; i++) {
+        const sm = skylineRingMats[i];
+        if (sm) sm.emissiveIntensity = currentNightEmissive * ((sm.userData && sm.userData.emMult) || 1.55);
       }
 
       // Weather-driven road surface state (dry / wet / snowy)
@@ -14118,14 +14286,14 @@
       avScene.background = new THREE.Color(0x141b26);
 
       const avCamera = new THREE.PerspectiveCamera(44, currentWidth / Math.max(1, currentHeight), 1, 2000);
-      avScene.add(new THREE.AmbientLight(0xcbd5e1, 0.72));
-      avScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.65));
+      avScene.add(new THREE.AmbientLight(0xcbd5e1, 1.6));
+      avScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.4));
 
-      const keyLight = new THREE.DirectionalLight(0xfff4df, 1.15);
+      const keyLight = new THREE.DirectionalLight(0xfff4df, 2.8);
       keyLight.position.set(180, 260, 160);
       avScene.add(keyLight);
 
-      const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+      const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.5);
       rimLight.position.set(-200, 140, -180);
       avScene.add(rimLight);
 
@@ -14331,6 +14499,53 @@
       if (hctx) hctx.clearRect(0, 0, currentWidth, currentHeight);
       void dt;
     }
+
+    window.TF.getLightingAudit = () => ({
+      ambient: { color: "#" + ambientLight.color.getHexString(), intensity: Number(ambientLight.intensity.toFixed(3)) },
+      hemi: {
+        sky: "#" + hemiLight.color.getHexString(),
+        ground: "#" + hemiLight.groundColor.getHexString(),
+        intensity: Number(hemiLight.intensity.toFixed(3))
+      },
+      dir: {
+        color: "#" + moonLight.color.getHexString(),
+        intensity: Number(moonLight.intensity.toFixed(3)),
+        pos: moonLight.position.toArray().map((n) => Math.round(n))
+      },
+      rim: {
+        color: "#" + rimLight.color.getHexString(),
+        intensity: Number(rimLight.intensity.toFixed(3)),
+        pos: rimLight.position.toArray().map((n) => Math.round(n))
+      },
+      fog: {
+        type: scene.fog ? scene.fog.type || "FogExp2" : null,
+        color: scene.fog ? "#" + scene.fog.color.getHexString() : null,
+        density: scene.fog ? Number(scene.fog.density.toFixed(6)) : 0
+      },
+      toneMapping: webgl.toneMapping,
+      toneMappingExposure: Number(webgl.toneMappingExposure.toFixed(3)),
+      cameraNear: camera.near,
+      cameraFar: camera.far,
+      farNearRatio: Math.round(camera.far / camera.near),
+      skylineCount: lastSkylineCount,
+      skylineDrawCalls: skylineRingMats.length ? skylineRingMats.length + 1 : 0,
+      viewmodelMinZCheck: (() => {
+        const vmZ = viewmodel.position.z;
+        return {
+          pistolGroupZ: vmZ,
+          chopSleeveTipDistEstimate: Number(Math.abs(Math.min(0, -14 * 0.45) - 0).toFixed(2)),
+          cameraNear: camera.near,
+          safeClearance: Math.abs(vmZ) - 7.5 > camera.near
+        };
+      })(),
+      syncedEntityCounts: lastSyncedCounts,
+      worldRenderInfo: {
+        calls: webgl.info.render.calls,
+        triangles: webgl.info.render.triangles,
+        geometries: webgl.info.memory.geometries,
+        textures: webgl.info.memory.textures
+      }
+    });
 
     return { render, prepareScene, resetCamera, screenToWorld, setCameraPitch, setPointerLocked, getPerfInfo, renderAssetViewer, disposeAssetViewer };
   }
