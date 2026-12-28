@@ -456,6 +456,41 @@
     scene.add(entityGroup);
     scene.add(fxGroup);
 
+    // Keep pooled weather FX permanently attached to fxGroup (toggle .visible)
+    rainLines.visible = false;
+    snowPoints.visible = false;
+    fxGroup.add(rainLines);
+    fxGroup.add(snowPoints);
+
+    // Pooled instanced/reusable FX (zero per-frame allocations)
+    const _fxDummy = new THREE.Object3D();
+    let smokePoolIm = null;
+    let smokePoolCap = 32;
+    let glassShardIm = null;
+    const GLASS_SHARD_POOL_CAP = 64;
+    let lastGlassShardKey = "";
+    let noiseRingPool = [];
+
+    let tracerRedCap = 32;
+    let tracerGoldCap = 32;
+    let tracerRedIm = null;
+    let tracerGoldIm = null;
+
+    function ensureFxPoolIm(existing, cap, geo, mat, required) {
+      if (existing && required <= cap) return { im: existing, cap };
+      const newCap = Math.max(cap, required * 2);
+      if (existing) {
+        fxGroup.remove(existing);
+        if (typeof existing.dispose === "function") existing.dispose();
+      }
+      const im = new THREE.InstancedMesh(geo, mat, newCap);
+      im.frustumCulled = false;
+      im.visible = false;
+      im.count = 0;
+      fxGroup.add(im);
+      return { im, cap: newCap };
+    }
+
     // --- FPS camera state ---
     let camPitch = 0;
     let pointerLocked = false;
@@ -3004,6 +3039,8 @@
     let fountainAnims = []; // { x, y, r, waterDisc, ripples, droplets, streams }
     let glassCaseSpecs = []; // { id, x, y, w, h, lotId, isElec }
     let minimapCache = { bp: null, canvas: null, scale: 1 };
+    let minimapMidCache = { bp: null, canvas: null, ctx: null, lastTime: -999, scrollY: -1, revealedCount: -1, hideoutSig: "", lootSig: "" };
+    let trackedLotCache = { bp: null, lotId: null, parts: null, center: null };
 
     function trackDisposable(obj) {
       blueprintDisposables.push(obj);
@@ -3473,6 +3510,14 @@
       fountainAnims = [];
       glassCaseSpecs = [];
       minimapCache = { bp: null, canvas: null, scale: 1 };
+      minimapMidCache = { bp: null, canvas: null, ctx: null, lastTime: -999, scrollY: -1, revealedCount: -1, hideoutSig: "", lootSig: "" };
+      trackedLotCache = { bp: null, lotId: null, parts: null, center: null };
+      lastGlassShardKey = "";
+      if (smokePoolIm) { smokePoolIm.visible = false; smokePoolIm.count = 0; }
+      if (tracerRedIm) { tracerRedIm.visible = false; tracerRedIm.count = 0; }
+      if (tracerGoldIm) { tracerGoldIm.visible = false; tracerGoldIm.count = 0; }
+      if (glassShardIm) { glassShardIm.visible = false; glassShardIm.count = 0; }
+      for (let i = 0; i < noiseRingPool.length; i++) noiseRingPool[i].visible = false;
       activeBuildY = 0;
       curbLevelGroup = worldGroup;
     }
@@ -9468,6 +9513,9 @@
     let searchedDrawerIm = null;
     let searchableBeaconIm = null;
     const _safeDummy = new THREE.Object3D();
+    const _safeEulerQ = new THREE.Quaternion();
+    const _safeWheelQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+    const _safeEulerTmp = new THREE.Euler();
     const _safeColorRed = new THREE.Color(0xff3838);
     const _safeColorGreen = new THREE.Color(0x22c55e);
 
@@ -10352,15 +10400,34 @@
       const curbH = getCurbHeight(bp);
       const cEnt = getCurbEntityGroup(curbH);
 
-      // Cops
+      // Update frustum once per frame before culling cops, civilians, roaming civs & cruisers
+      camera.updateMatrixWorld();
+      _cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _cullFrustum.setFromProjectionMatrix(_cullProjScreen);
+
+      // Cops (distance + frustum culled on fig.root)
       const liveCopIds = new Set();
       const rangeMult = state.heatLevel >= 3 ? 1.12 : 1;
       const { TUNING } = window.TF.config;
       const defCopRange = TUNING.copVisionRange || 340;
       const defCopHalfAngle = TUNING.copVisionHalfAngle || 0.68;
+      const copCullDist = 1150;
       for (const cop of state.cops || []) {
         liveCopIds.add(cop.id);
+        const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
+        const copTargetGY = getGroundHeightAt(bp, cop.x, cop.y);
+        if (cop._groundY == null) cop._groundY = copTargetGY;
+        else cop._groundY += (copTargetGY - cop._groundY) * Math.min(1, (dt || 0.016) * 14);
+        _cullSphere.center.set(cop.x, cop._groundY + 26, cop.y);
+        _cullSphere.radius = 42;
+        const copVisible = isTitleBackdrop
+          ? (distToCam <= copCullDist * 1.15)
+          : (distToCam <= copCullDist && _cullFrustum.intersectsSphere(_cullSphere));
         let fig = copMeshes.get(cop.id);
+        if (!copVisible) {
+          if (fig) fig.root.visible = false;
+          continue;
+        }
         if (!fig) {
           const variant = window.TF.config.resolveHumanoidVariant(
             "cop",
@@ -10370,16 +10437,11 @@
           entityGroup.add(fig.root);
           copMeshes.set(cop.id, fig);
         }
-        const copTargetGY = getGroundHeightAt(bp, cop.x, cop.y);
-        if (cop._groundY == null) cop._groundY = copTargetGY;
-        else cop._groundY += (copTargetGY - cop._groundY) * Math.min(1, (dt || 0.016) * 14);
+        fig.root.visible = true;
         animateHuman(fig, cop, "cop", state.time, cop._groundY);
-        if (!cop.dead) {
-          const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
-          if (distToCam < 950) {
-            const col = cop.state === "chase" ? 0xef4444 : cop.state === "investigate" ? 0xf59e0b : 0x3b82f6;
-            coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || defCopHalfAngle, (cop.viewRange || defCopRange) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14, cop._groundY + 1.6]);
-          }
+        if (!cop.dead && distToCam < 950) {
+          const col = cop.state === "chase" ? 0xef4444 : cop.state === "investigate" ? 0xf59e0b : 0x3b82f6;
+          coneFrameQueue.push([`cop_${cop.id}`, cop.x, cop.y, cop.angle, cop.viewHalfAngle || defCopHalfAngle, (cop.viewRange || defCopRange) * rangeMult, col, cop.state === "chase" ? 0.22 : 0.14, cop._groundY + 1.6]);
         }
       }
       for (const [id, fig] of copMeshes) {
@@ -10389,10 +10451,24 @@
         }
       }
 
-      // Civilians & Shopkeepers (shared rig with role-specific variant textures/palettes)
+      // Civilians & Shopkeepers (shared rig with role-specific variant textures/palettes; distance + frustum culled)
+      const civCullDist = 1050;
       for (let i = 0; i < (state.civilians || []).length; i++) {
         const civ = state.civilians[i];
+        const distToCam = Math.hypot(civ.x - camera.position.x, civ.y - camera.position.z);
+        const civTargetGY = getGroundHeightAt(bp, civ.x, civ.y);
+        if (civ._groundY == null) civ._groundY = civTargetGY;
+        else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
+        _cullSphere.center.set(civ.x, civ._groundY + 26, civ.y);
+        _cullSphere.radius = 42;
+        const civVisible = isTitleBackdrop
+          ? (distToCam <= civCullDist * 1.15)
+          : (distToCam <= civCullDist && _cullFrustum.intersectsSphere(_cullSphere));
         let fig = civMeshes.get(civ.id);
+        if (!civVisible) {
+          if (fig) fig.root.visible = false;
+          continue;
+        }
         if (!fig) {
           const variant = window.TF.config.resolveHumanoidVariant(
             civ.role || "civilian",
@@ -10402,9 +10478,7 @@
           entityGroup.add(fig.root);
           civMeshes.set(civ.id, fig);
         }
-        const civTargetGY = getGroundHeightAt(bp, civ.x, civ.y);
-        if (civ._groundY == null) civ._groundY = civTargetGY;
-        else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
+        fig.root.visible = true;
         animateHuman(fig, civ, "civ", state.time, civ._groundY);
       }
 
@@ -10415,9 +10489,6 @@
         const civCfg = (TUNING && TUNING.civilians) || {};
         const cullDist = civCfg.cullDist != null ? civCfg.cullDist : 1050;
         const animThrottleDist = civCfg.animThrottleDist != null ? civCfg.animThrottleDist : 650;
-        camera.updateMatrixWorld();
-        _cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-        _cullFrustum.setFromProjectionMatrix(_cullProjScreen);
 
         if ((rList.length > 0 || (state.cruisers && state.cruisers.length > 0)) && !roamingShadowIm) {
           roamingShadowIm = new THREE.InstancedMesh(unitPlaneGeo, contactShadowMat, TOTAL_SHADOW_CAP);
@@ -11063,8 +11134,6 @@
             safeMeshes.set(sf.id, { idx: i, led: { visible: true, mesh: safeLedIm } });
           }
         }
-        const _eulerQ = new THREE.Quaternion();
-        const _wheelQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
         for (let i = 0; i < safeList.length; i++) {
           const sf = safeList[i];
           const sw = sf.w || 22;
@@ -11097,8 +11166,9 @@
           const wwx = sf.cx + lxW * cosY + lzW * sinY;
           const wwz = sf.cy - lxW * sinY + lzW * cosY;
           _safeDummy.position.set(wwx, 15.6, wwz);
-          _eulerQ.setFromEuler(new THREE.Euler(0, yaw - openAng, 0));
-          _safeDummy.quaternion.copy(_eulerQ).multiply(_wheelQ);
+          _safeEulerTmp.set(0, yaw - openAng, 0);
+          _safeEulerQ.setFromEuler(_safeEulerTmp);
+          _safeDummy.quaternion.copy(_safeEulerQ).multiply(_safeWheelQ);
           _safeDummy.scale.set(3.8, 1.4, 3.8);
           _safeDummy.updateMatrix();
           safeWheelIm.setMatrixAt(i, _safeDummy.matrix);
@@ -11287,26 +11357,37 @@
         playerThirdPerson.root.visible = false;
       }
 
-      // --- FX Group (smoke clouds, tracers, noise rings, glass shards) ---
+      // --- FX Group (pooled smoke clouds, tracers, noise rings, glass shards, rain & snow — zero per-frame allocations) ---
       const _tFx0 = _perf ? performance.now() : 0;
-      clearGroup(fxGroup);
 
-      // Smoke clouds
-      if (state.smokeClouds && state.smokeClouds.length) {
+      // Smoke clouds (pooled InstancedMesh)
+      const smokeList = state.smokeClouds;
+      if (smokeList && smokeList.length) {
         const smokeMat = getSimpleMat("smokePuff", 0xcbd5e1, {
           roughness: 1,
           transparent: true,
           opacity: 0.72,
           depthWrite: false
         });
-        for (const s of state.smokeClouds) {
+        const ensured = ensureFxPoolIm(smokePoolIm, smokePoolCap, lowPolySphereGeo, smokeMat, smokeList.length);
+        smokePoolIm = ensured.im;
+        smokePoolCap = ensured.cap;
+        for (let i = 0; i < smokeList.length; i++) {
+          const s = smokeList[i];
           const ratio = Math.min(1, s.life / Math.max(0.01, s.maxLife || 1));
           const r = s.r * (0.75 + (1 - ratio) * 0.25);
-          const puff = new THREE.Mesh(lowPolySphereGeo, smokeMat);
-          puff.position.set(s.x, getGroundHeightAt(bp, s.x, s.y) + 30, s.y);
-          puff.scale.set(r, 42, r);
-          fxGroup.add(puff);
+          _fxDummy.position.set(s.x, getGroundHeightAt(bp, s.x, s.y) + 30, s.y);
+          _fxDummy.rotation.set(0, 0, 0);
+          _fxDummy.scale.set(r, 42, r);
+          _fxDummy.updateMatrix();
+          smokePoolIm.setMatrixAt(i, _fxDummy.matrix);
         }
+        smokePoolIm.count = smokeList.length;
+        smokePoolIm.visible = true;
+        smokePoolIm.instanceMatrix.needsUpdate = true;
+      } else if (smokePoolIm && smokePoolIm.visible) {
+        smokePoolIm.visible = false;
+        smokePoolIm.count = 0;
       }
 
       // Update FPS viewmodel BEFORE tracers so muzzle world position matches the gun barrel
@@ -11424,11 +11505,32 @@
         vmStealGroup.visible = false;
       }
 
-      // Bullet tracers
-      if (state.tracers && state.tracers.length) {
-        for (const tr of state.tracers) {
+      // Bullet tracers (pooled InstancedMeshes, zero per-frame allocations)
+      const tracerList = state.tracers;
+      if (tracerList && tracerList.length) {
+        let redCount = 0;
+        let goldCount = 0;
+        for (let i = 0; i < tracerList.length; i++) {
+          const tr = tracerList[i];
           const red = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player" || tr.hitKind === "cop_shot";
-          const beam = new THREE.Mesh(unitBoxGeo, red ? tracerRedMat : tracerGoldMat);
+          if (red) redCount++;
+          else goldCount++;
+        }
+        if (redCount > 0 && (!tracerRedIm || redCount > tracerRedCap)) {
+          const er = ensureFxPoolIm(tracerRedIm, tracerRedCap, unitBoxGeo, tracerRedMat, redCount);
+          tracerRedIm = er.im;
+          tracerRedCap = er.cap;
+        }
+        if (goldCount > 0 && (!tracerGoldIm || goldCount > tracerGoldCap)) {
+          const eg = ensureFxPoolIm(tracerGoldIm, tracerGoldCap, unitBoxGeo, tracerGoldMat, goldCount);
+          tracerGoldIm = eg.im;
+          tracerGoldCap = eg.cap;
+        }
+        let rIdx = 0;
+        let gIdx = 0;
+        for (let i = 0; i < tracerList.length; i++) {
+          const tr = tracerList[i];
+          const red = tr.hitKind === "civ" || tr.hitKind === "cop" || tr.hitKind === "player" || tr.hitKind === "cop_shot";
           if (tr.fromPlayer && !isTitleBackdrop) {
             if (!tr._muzzle3d) {
               vmMuzzleFlash.getWorldPosition(tmpVec);
@@ -11440,46 +11542,98 @@
             tmpVec.set(tr._muzzle3d.x, tr._muzzle3d.y, tr._muzzle3d.z);
             tmpTarget.set(tr._end3d.x, tr._end3d.y, tr._end3d.z);
             const len3d = Math.max(1, tmpVec.distanceTo(tmpTarget));
-            beam.position.copy(tmpVec).add(tmpTarget).multiplyScalar(0.5);
-            beam.lookAt(tmpTarget);
-            beam.scale.set(0.65, 0.65, len3d);
+            _fxDummy.position.copy(tmpVec).add(tmpTarget).multiplyScalar(0.5);
+            _fxDummy.lookAt(tmpTarget);
+            _fxDummy.scale.set(0.65, 0.65, len3d);
           } else {
             const dx = tr.x2 - tr.x1;
             const dz = tr.y2 - tr.y1;
             const len = Math.max(1, Math.hypot(dx, dz));
-            beam.position.set((tr.x1 + tr.x2) / 2, 39, (tr.y1 + tr.y2) / 2);
-            beam.scale.set(len, 1.4, 1.4);
-            beam.rotation.y = -Math.atan2(dz, dx);
+            _fxDummy.position.set((tr.x1 + tr.x2) / 2, 39, (tr.y1 + tr.y2) / 2);
+            _fxDummy.rotation.set(0, -Math.atan2(dz, dx), 0);
+            _fxDummy.scale.set(len, 1.4, 1.4);
           }
-          fxGroup.add(beam);
+          _fxDummy.updateMatrix();
+          if (red) tracerRedIm.setMatrixAt(rIdx++, _fxDummy.matrix);
+          else tracerGoldIm.setMatrixAt(gIdx++, _fxDummy.matrix);
         }
+        if (tracerRedIm) {
+          tracerRedIm.count = rIdx;
+          tracerRedIm.visible = rIdx > 0;
+          if (rIdx > 0) tracerRedIm.instanceMatrix.needsUpdate = true;
+        }
+        if (tracerGoldIm) {
+          tracerGoldIm.count = gIdx;
+          tracerGoldIm.visible = gIdx > 0;
+          if (gIdx > 0) tracerGoldIm.instanceMatrix.needsUpdate = true;
+        }
+      } else {
+        if (tracerRedIm && tracerRedIm.visible) { tracerRedIm.visible = false; tracerRedIm.count = 0; }
+        if (tracerGoldIm && tracerGoldIm.visible) { tracerGoldIm.visible = false; tracerGoldIm.count = 0; }
       }
 
-      // Expanding noise rings on ground (reuses shared unitRingGeo & pooled opacity-stepped materials)
-      if (state.noiseRings && state.noiseRings.length) {
-        for (const nr of state.noiseRings) {
-          const progress = 1 - Math.max(0, nr.life / Math.max(0.01, nr.maxLife));
-          const r = Math.max(4, nr.r * progress);
-          const matIdx = Math.max(0, Math.min(7, Math.floor((1 - progress) * 7.99)));
-          const ring = new THREE.Mesh(unitRingGeo, noiseRingMats[matIdx]);
-          ring.rotation.x = -Math.PI / 2;
-          ring.position.set(nr.x, getGroundHeightAt(bp, nr.x, nr.y) + 1.2, nr.y);
-          ring.scale.set(r, r, 1);
-          fxGroup.add(ring);
-        }
+      // Expanding noise rings on ground (reusable mesh pool + shared unitRingGeo + opacity-stepped materials)
+      const ringList = state.noiseRings;
+      const ringCount = ringList ? ringList.length : 0;
+      while (noiseRingPool.length < ringCount) {
+        const ring = new THREE.Mesh(unitRingGeo, noiseRingMats[0]);
+        ring.rotation.x = -Math.PI / 2;
+        ring.visible = false;
+        fxGroup.add(ring);
+        noiseRingPool.push(ring);
+      }
+      for (let i = 0; i < ringCount; i++) {
+        const nr = ringList[i];
+        const progress = 1 - Math.max(0, nr.life / Math.max(0.01, nr.maxLife));
+        const r = Math.max(4, nr.r * progress);
+        const matIdx = Math.max(0, Math.min(7, Math.floor((1 - progress) * 7.99)));
+        const ring = noiseRingPool[i];
+        if (ring.material !== noiseRingMats[matIdx]) ring.material = noiseRingMats[matIdx];
+        ring.position.set(nr.x, getGroundHeightAt(bp, nr.x, nr.y) + 1.2, nr.y);
+        ring.scale.set(r, r, 1);
+        ring.visible = true;
+      }
+      for (let i = ringCount; i < noiseRingPool.length; i++) {
+        if (noiseRingPool[i].visible) noiseRingPool[i].visible = false;
       }
 
-      // Floor glass shards
-      if (state.glassShards && state.glassShards.length) {
-        const shardMat = getBasicMat("shard", 0xbae6fd, { transparent: true, opacity: 0.72, side: THREE.DoubleSide });
-        for (let i = 0; i < Math.min(state.glassShards.length, 64); i++) {
-          const sh = state.glassShards[i];
-          const sm = new THREE.Mesh(unitBoxGeo, shardMat);
-          sm.position.set(sh.x, getGroundHeightAt(bp, sh.x, sh.y) + 0.8, sh.y);
-          sm.rotation.y = sh.rot || 0;
-          sm.scale.set(4.5, 0.5, 3.0);
-          fxGroup.add(sm);
+      // Floor glass shards (pooled InstancedMesh, cap 64, dirty-checked for settled shards)
+      const shardList = state.glassShards;
+      const shardCount = shardList ? Math.min(shardList.length, GLASS_SHARD_POOL_CAP) : 0;
+      if (shardCount > 0) {
+        if (!glassShardIm) {
+          const shardMat = getBasicMat("shard", 0xbae6fd, { transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+          glassShardIm = new THREE.InstancedMesh(unitBoxGeo, shardMat, GLASS_SHARD_POOL_CAP);
+          glassShardIm.frustumCulled = false;
+          glassShardIm.visible = false;
+          glassShardIm.count = 0;
+          fxGroup.add(glassShardIm);
         }
+        const s0 = shardList[0];
+        const sLast = shardList[shardCount - 1];
+        let anyMoving = false;
+        for (let i = 0; i < shardCount; i++) {
+          if (shardList[i].settleTime > 0) { anyMoving = true; break; }
+        }
+        const shardKey = `${shardCount}|${s0.x.toFixed(1)},${s0.y.toFixed(1)},${(s0.rot || 0).toFixed(2)}|${sLast.x.toFixed(1)},${sLast.y.toFixed(1)},${(sLast.rot || 0).toFixed(2)}`;
+        if (anyMoving || shardKey !== lastGlassShardKey || !glassShardIm.visible) {
+          for (let i = 0; i < shardCount; i++) {
+            const sh = shardList[i];
+            _fxDummy.position.set(sh.x, getGroundHeightAt(bp, sh.x, sh.y) + 0.8, sh.y);
+            _fxDummy.rotation.set(0, sh.rot || 0, 0);
+            _fxDummy.scale.set(4.5, 0.5, 3.0);
+            _fxDummy.updateMatrix();
+            glassShardIm.setMatrixAt(i, _fxDummy.matrix);
+          }
+          glassShardIm.count = shardCount;
+          glassShardIm.visible = true;
+          glassShardIm.instanceMatrix.needsUpdate = true;
+          lastGlassShardKey = shardKey;
+        }
+      } else if (glassShardIm && glassShardIm.visible) {
+        glassShardIm.visible = false;
+        glassShardIm.count = 0;
+        lastGlassShardKey = "";
       }
 
       // Pooled Rain & Snow FX inside fxGroup (zero per-frame allocations, indoor culled)
@@ -11563,8 +11717,12 @@
           rainGeo.attributes.position.needsUpdate = true;
           rainMat.color.setHex(0xc8dff6);
           rainMat.opacity = Math.min(0.30, 0.14 + 0.12 * currentRainDensity + currentLightningFlash * 0.10);
-          fxGroup.add(rainLines);
+          rainLines.visible = true;
+        } else {
+          rainLines.visible = false;
         }
+      } else {
+        rainLines.visible = false;
       }
 
       if (!_isHideout && currentSnowDensity > 0.01) {
@@ -11604,8 +11762,12 @@
           snowGeo.setDrawRange(0, activeSnow);
           snowGeo.attributes.position.needsUpdate = true;
           snowMat.opacity = Math.min(0.92, 0.35 + 0.48 * currentSnowDensity);
-          fxGroup.add(snowPoints);
+          snowPoints.visible = true;
+        } else {
+          snowPoints.visible = false;
         }
+      } else {
+        snowPoints.visible = false;
       }
 
       // Dynamic point light assignment (with smooth distance falloff & intensity lerping)
@@ -12604,12 +12766,121 @@
 
       if (minimapCache.bp !== bp || !minimapCache.canvas) {
         minimapCache = buildMinimapStaticCanvas(bp, size);
+        minimapMidCache.bp = null;
       }
       const scale = minimapCache.scale;
       const viewWorldH = size / scale;
       const scrollY = isDebug
         ? Math.max(0, Math.min(bp.world.height - viewWorldH, p.y - viewWorldH / 2))
         : 0;
+
+      // 2-tier offscreen dynamic mid-layer canvas (refreshed at ~10 Hz or immediately when dirty)
+      if (!minimapMidCache.canvas || minimapMidCache.canvas.width !== size || minimapMidCache.canvas.height !== size) {
+        const mc = document.createElement("canvas");
+        mc.width = size;
+        mc.height = size;
+        minimapMidCache.canvas = mc;
+        minimapMidCache.ctx = mc.getContext("2d");
+        minimapMidCache.bp = null;
+      }
+      const revealedCount = state.revealedRooms ? state.revealedRooms.size : 0;
+      const hideoutSig = bp.isHideout ? String((state.hideoutItems || []).length) : "";
+      let lootTakenCount = 0;
+      if (!bp.isHideout && state.loot) {
+        for (let i = 0; i < state.loot.length; i++) {
+          if (state.loot[i].taken) lootTakenCount++;
+        }
+      }
+      const lootSig = bp.isHideout ? "" : String(lootTakenCount);
+      const midDirty =
+        minimapMidCache.bp !== bp ||
+        minimapMidCache.scrollY !== scrollY ||
+        minimapMidCache.revealedCount !== revealedCount ||
+        minimapMidCache.hideoutSig !== hideoutSig ||
+        minimapMidCache.lootSig !== lootSig ||
+        Math.abs((state.time || 0) - minimapMidCache.lastTime) >= 0.10;
+
+      if (midDirty) {
+        const mctx = minimapMidCache.ctx;
+        mctx.clearRect(0, 0, size, size);
+        mctx.save();
+        if (scrollY > 0) mctx.translate(0, -scrollY * scale);
+        mctx.drawImage(minimapCache.canvas, 0, 0);
+        mctx.translate(minimapCache.offsetX || 0, minimapCache.offsetY || 0);
+
+        if (bp.isHideout) {
+          if (bp.computerPoint) {
+            mctx.fillStyle = "#38bdf8";
+            mctx.beginPath();
+            mctx.arc(bp.computerPoint.x * scale, bp.computerPoint.y * scale, 3, 0, Math.PI * 2);
+            mctx.fill();
+          }
+          if (bp.safePoint) {
+            mctx.fillStyle = "#f5b942";
+            mctx.beginPath();
+            mctx.arc(bp.safePoint.x * scale, bp.safePoint.y * scale, 2.8, 0, Math.PI * 2);
+            mctx.fill();
+          }
+          if (bp.closetPoint) {
+            mctx.fillStyle = "#c084fc";
+            mctx.beginPath();
+            mctx.arc(bp.closetPoint.x * scale, bp.closetPoint.y * scale, 2.6, 0, Math.PI * 2);
+            mctx.fill();
+          }
+          if (bp.leaveZone) {
+            mctx.fillStyle = "#f5b942";
+            mctx.fillRect(bp.leaveZone.x * scale, bp.leaveZone.y * scale, Math.max(5, bp.leaveZone.w * scale), Math.max(5, bp.leaveZone.h * scale));
+          }
+          for (const it of state.hideoutItems || []) {
+            if (!it.placed) continue;
+            mctx.fillStyle =
+              it.id === "campfire" ? "#fb923c" : it.id === "shooting_target" ? "#ef4444" : it.id === "lawn_chair" ? "#38bdf8" : it.id === "lawn_flamingo" ? "#f472b6" : "#cbd5e1";
+            mctx.beginPath();
+            mctx.arc(it.x * scale, it.y * scale, 2.8, 0, Math.PI * 2);
+            mctx.fill();
+          }
+        } else {
+          if (bp.fenceZone) {
+            mctx.fillStyle = "#34d399";
+            mctx.fillRect(bp.fenceZone.x * scale, bp.fenceZone.y * scale, Math.max(5, bp.fenceZone.w * scale), Math.max(5, bp.fenceZone.h * scale));
+          }
+          if (bp.extractZone) {
+            mctx.fillStyle = "#f5b942";
+            mctx.fillRect(bp.extractZone.x * scale, bp.extractZone.y * scale, Math.max(5, bp.extractZone.w * scale), Math.max(5, bp.extractZone.h * scale));
+          }
+          for (const it of state.loot || []) {
+            if (it.taken) continue;
+            if (isPointHiddenOnMinimap(state, it.x, it.y, it.roomId)) continue;
+            mctx.fillStyle = it.def.color;
+            mctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
+          }
+          for (const civ of state.civilians || []) {
+            if (civ.dead) continue;
+            if (isPointHiddenOnMinimap(state, civ.x, civ.y, civ.roomId)) continue;
+            mctx.fillStyle = civ.knockoutTimer > 0 ? "#38bdf8" : civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
+            mctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
+          }
+          for (const rc of state.roamingCivs || []) {
+            if (rc.dead || rc.knockoutTimer > 0 || rc.aiState === "calling") continue;
+            if (rc.roomId && isPointHiddenOnMinimap(state, rc.x, rc.y, rc.roomId)) continue;
+            mctx.fillStyle = rc.aiState === "startled" ? "#fde047" : "rgba(203, 213, 225, 0.72)";
+            mctx.beginPath();
+            mctx.arc(rc.x * scale, rc.y * scale, rc.aiState === "startled" ? 2.1 : 1.7, 0, Math.PI * 2);
+            mctx.fill();
+          }
+          for (const d of state.lockedDoors || []) {
+            mctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
+            mctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(3.5, d.w * scale), Math.max(2, d.h * scale));
+          }
+        }
+        mctx.restore();
+        minimapMidCache.bp = bp;
+        minimapMidCache.scrollY = scrollY;
+        minimapMidCache.revealedCount = revealedCount;
+        minimapMidCache.hideoutSig = hideoutSig;
+        minimapMidCache.lootSig = lootSig;
+        minimapMidCache.lastTime = state.time || 0;
+      }
 
       hctx.save();
       hctx.translate(x0, y0);
@@ -12625,77 +12896,47 @@
       hctx.roundRect(2, 2, size - 4, size - 4, 8);
       hctx.clip();
 
+      // Blit cached mid-layer (static map + throttled zones/loot/doors/indoor civs/passive roaming civs)
+      hctx.drawImage(minimapMidCache.canvas, 0, 0);
+
       hctx.save();
       if (scrollY > 0) hctx.translate(0, -scrollY * scale);
-
-      // Static cached roads, sidewalks, lots, interiors, walls
-      hctx.drawImage(minimapCache.canvas, 0, 0);
       hctx.translate(minimapCache.offsetX || 0, minimapCache.offsetY || 0);
 
-      if (bp.isHideout) {
-        if (bp.computerPoint) {
-          hctx.fillStyle = "#38bdf8";
-          hctx.beginPath();
-          hctx.arc(bp.computerPoint.x * scale, bp.computerPoint.y * scale, 3, 0, Math.PI * 2);
-          hctx.fill();
-        }
-        if (bp.safePoint) {
-          hctx.fillStyle = "#f5b942";
-          hctx.beginPath();
-          hctx.arc(bp.safePoint.x * scale, bp.safePoint.y * scale, 2.8, 0, Math.PI * 2);
-          hctx.fill();
-        }
-        if (bp.closetPoint) {
-          hctx.fillStyle = "#c084fc";
-          hctx.beginPath();
-          hctx.arc(bp.closetPoint.x * scale, bp.closetPoint.y * scale, 2.6, 0, Math.PI * 2);
-          hctx.fill();
-        }
-        if (bp.leaveZone) {
-          hctx.fillStyle = "#f5b942";
-          hctx.fillRect(bp.leaveZone.x * scale, bp.leaveZone.y * scale, Math.max(5, bp.leaveZone.w * scale), Math.max(5, bp.leaveZone.h * scale));
-        }
-        for (const it of state.hideoutItems || []) {
-          if (!it.placed) continue;
-          hctx.fillStyle =
-            it.id === "campfire" ? "#fb923c" : it.id === "shooting_target" ? "#ef4444" : it.id === "lawn_chair" ? "#38bdf8" : it.id === "lawn_flamingo" ? "#f472b6" : "#cbd5e1";
-          hctx.beginPath();
-          hctx.arc(it.x * scale, it.y * scale, 2.8, 0, Math.PI * 2);
-          hctx.fill();
-        }
-      } else {
-        if (bp.fenceZone) {
-          hctx.fillStyle = "#34d399";
-          hctx.fillRect(bp.fenceZone.x * scale, bp.fenceZone.y * scale, Math.max(5, bp.fenceZone.w * scale), Math.max(5, bp.fenceZone.h * scale));
-        }
-        if (bp.extractZone) {
-          hctx.fillStyle = "#f5b942";
-          hctx.fillRect(bp.extractZone.x * scale, bp.extractZone.y * scale, Math.max(5, bp.extractZone.w * scale), Math.max(5, bp.extractZone.h * scale));
-        }
-
-        // Priority 3: Pulsing gold highlight on Tracked Target building
+      if (!bp.isHideout) {
+        // Priority 3: Pulsing gold highlight on Tracked Target building (cached lot lookup)
         if (bp.trackedTargetLotId) {
-          const tLot = (bp.lots || []).find((l) => l.id === bp.trackedTargetLotId);
-          if (tLot) {
-            const parts = Array.isArray(tLot.buildingParts) && tLot.buildingParts.length
-              ? tLot.buildingParts
-              : [tLot.buildingRect].filter(Boolean);
+          if (trackedLotCache.bp !== bp || trackedLotCache.lotId !== bp.trackedTargetLotId) {
+            const tLot = (bp.lots || []).find((l) => l.id === bp.trackedTargetLotId) || null;
+            const parts = tLot
+              ? (Array.isArray(tLot.buildingParts) && tLot.buildingParts.length
+                ? tLot.buildingParts
+                : [tLot.buildingRect].filter(Boolean))
+              : null;
+            let center = null;
+            if (parts && parts.length > 0) {
+              let cxSum = 0, cySum = 0;
+              for (const pr of parts) {
+                cxSum += pr.x + pr.w * 0.5;
+                cySum += pr.y + pr.h * 0.5;
+              }
+              center = { x: cxSum / parts.length, y: cySum / parts.length };
+            }
+            trackedLotCache = { bp, lotId: bp.trackedTargetLotId, parts, center };
+          }
+          if (trackedLotCache.parts && trackedLotCache.parts.length > 0) {
             const pulse = 0.65 + 0.35 * Math.sin(state.time * 5.2);
             hctx.save();
             hctx.strokeStyle = `rgba(250, 204, 21, ${pulse.toFixed(2)})`;
             hctx.fillStyle = `rgba(245, 185, 66, ${(0.18 + 0.14 * pulse).toFixed(2)})`;
             hctx.lineWidth = 2.2;
-            let cxSum = 0, cySum = 0, pCnt = 0;
-            for (const pr of parts) {
+            for (const pr of trackedLotCache.parts) {
               hctx.fillRect(pr.x * scale, pr.y * scale, pr.w * scale, pr.h * scale);
               hctx.strokeRect(pr.x * scale, pr.y * scale, pr.w * scale, pr.h * scale);
-              cxSum += (pr.x + pr.w * 0.5) * scale;
-              cySum += (pr.y + pr.h * 0.5) * scale;
-              pCnt++;
             }
-            if (pCnt > 0) {
-              const mx = cxSum / pCnt;
-              const my = cySum / pCnt;
+            if (trackedLotCache.center) {
+              const mx = trackedLotCache.center.x * scale;
+              const my = trackedLotCache.center.y * scale;
               const dr = 3.8 + 1.4 * pulse;
               hctx.fillStyle = "#fde047";
               hctx.beginPath();
@@ -12713,53 +12954,23 @@
           }
         }
 
-        for (const it of state.loot || []) {
-          if (it.taken) continue;
-          if (isPointHiddenOnMinimap(state, it.x, it.y, it.roomId)) continue;
-          hctx.fillStyle = it.def.color;
-          hctx.fillRect(it.x * scale - 1.5, it.y * scale - 1.5, 3, 3);
-        }
-
-        for (const civ of state.civilians || []) {
-          if (civ.dead) continue;
-          if (isPointHiddenOnMinimap(state, civ.x, civ.y, civ.roomId)) continue;
-          hctx.fillStyle = civ.knockoutTimer > 0 ? "#38bdf8" : civ.scaredTimer > 0 ? "#fde68a" : civ.calling ? "#f87171" : "#cbd5e1";
-          hctx.fillRect(civ.x * scale - 1.5, civ.y * scale - 1.5, 3, 3);
-        }
-
+        // Live calling/witness roaming civilian pulsing markers
         for (const rc of state.roamingCivs || []) {
-          if (rc.dead || rc.knockoutTimer > 0) continue;
+          if (rc.dead || rc.knockoutTimer > 0 || rc.aiState !== "calling") continue;
           if (rc.roomId && isPointHiddenOnMinimap(state, rc.x, rc.y, rc.roomId)) continue;
           const rx = rc.x * scale;
           const ry = rc.y * scale;
-          if (rc.aiState === "calling") {
-            const pulse = 0.5 + 0.5 * Math.sin(state.time * 12);
-            const col = pulse > 0.5 ? "#ef4444" : "#f59e0b";
-            hctx.strokeStyle = col;
-            hctx.lineWidth = 1.2;
-            hctx.beginPath();
-            hctx.arc(rx, ry, 4.2 + pulse * 2.2, 0, Math.PI * 2);
-            hctx.stroke();
-            hctx.fillStyle = col;
-            hctx.beginPath();
-            hctx.arc(rx, ry, 2.5 + pulse * 0.8, 0, Math.PI * 2);
-            hctx.fill();
-          } else if (rc.aiState === "startled") {
-            hctx.fillStyle = "#fde047";
-            hctx.beginPath();
-            hctx.arc(rx, ry, 2.1, 0, Math.PI * 2);
-            hctx.fill();
-          } else {
-            hctx.fillStyle = "rgba(203, 213, 225, 0.72)";
-            hctx.beginPath();
-            hctx.arc(rx, ry, 1.7, 0, Math.PI * 2);
-            hctx.fill();
-          }
-        }
-
-        for (const d of state.lockedDoors || []) {
-          hctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
-          hctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(3.5, d.w * scale), Math.max(2, d.h * scale));
+          const pulse = 0.5 + 0.5 * Math.sin(state.time * 12);
+          const col = pulse > 0.5 ? "#ef4444" : "#f59e0b";
+          hctx.strokeStyle = col;
+          hctx.lineWidth = 1.2;
+          hctx.beginPath();
+          hctx.arc(rx, ry, 4.2 + pulse * 2.2, 0, Math.PI * 2);
+          hctx.stroke();
+          hctx.fillStyle = col;
+          hctx.beginPath();
+          hctx.arc(rx, ry, 2.5 + pulse * 0.8, 0, Math.PI * 2);
+          hctx.fill();
         }
 
         const { TUNING } = window.TF.config;
@@ -13265,11 +13476,11 @@
       if (onProgress) onProgress(86, "Pre-warming shaders & textures...");
       await yieldPaint();
       try {
-        // Pre-warm pooled rain & snow FX shaders/textures cleanly
+        // Pre-warm pooled rain & snow FX shaders/textures cleanly (stay attached to fxGroup)
         rainGeo.setDrawRange(0, 2);
         snowGeo.setDrawRange(0, 1);
-        fxGroup.add(rainLines);
-        fxGroup.add(snowPoints);
+        rainLines.visible = true;
+        snowPoints.visible = true;
         if (webgl.initTexture) {
           webgl.initTexture(decalAtlasTex);
           webgl.initTexture(snowTex);
@@ -13289,8 +13500,8 @@
           }
         }
         webgl.compile(scene, camera);
-        fxGroup.remove(rainLines);
-        fxGroup.remove(snowPoints);
+        rainLines.visible = false;
+        snowPoints.visible = false;
       } catch (_) {}
 
       if (onProgress) onProgress(95, "Rendering first frame...");
