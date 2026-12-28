@@ -590,6 +590,11 @@
       captureProgress: 0,
       isReinforcement: !!isReinforcement,
       dead: false,
+      knockoutTimer: 0,
+      hasNightstickDrawn: false,
+      nightstickState: "idle",
+      nightstickTimer: 0,
+      nightstickCooldown: 0,
       fireCooldown: 0,
       aimWindup: 0,
       muzzleTimer: 0,
@@ -893,7 +898,7 @@
 
     recomputeAtmosphereDerived(atmo);
     if (!state.blueprint.isHideout && (hasTod || hasWeather)) {
-      state.roamingCivs = createRoamingCivilians(state.blueprint, atmo);
+      state.roamingCivs = createRoamingCivilians(state.blueprint, atmo, state.cops);
       state.witnessAlert = {
         active: false,
         civId: null,
@@ -993,7 +998,7 @@
     return Math.max(1, count);
   }
 
-  function createRoamingCivilians(bp, atmo) {
+  function createRoamingCivilians(bp, atmo, avoidEntities = null) {
     if (!bp || bp.isHideout) return [];
     const { createRng } = window.TF.rng;
     const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
@@ -1026,11 +1031,22 @@
 
     const swNodes = bp.sidewalkNodes || [];
     const adj = createSidewalkAdjacency(bp);
-    const spawnPool = (bp.roamingCivSpawns && bp.roamingCivSpawns.length)
+    let spawnPool = (bp.roamingCivSpawns && bp.roamingCivSpawns.length)
       ? bp.roamingCivSpawns.slice()
       : swNodes
           .filter((n) => n && !n.isPerimeterSidewalk && (!bp.spawn || dist(n.x, n.y, bp.spawn.x, bp.spawn.y) >= 80))
           .map((n) => ({ nodeId: n.id, x: n.x, y: n.y }));
+    if (Array.isArray(avoidEntities) && avoidEntities.length && spawnPool.length) {
+      const clearPool = spawnPool.filter((sp) => {
+        for (let a = 0; a < avoidEntities.length; a++) {
+          const ent = avoidEntities[a];
+          if (!ent || ent.dead) continue;
+          if (dist(sp.x, sp.y, ent.x, ent.y) < 56) return false;
+        }
+        return true;
+      });
+      if (clearPool.length >= Math.min(count, 1)) spawnPool = clearPool;
+    }
     if (!spawnPool.length) return [];
 
     // Deterministic shuffle so subsets stay spread around the city
@@ -1145,6 +1161,12 @@
         hp: TUNING.playerMaxHp,
         maxHp: TUNING.playerMaxHp,
         hitFlashTimer: 0,
+        cameraPunch: 0,
+        cameraPunchDir: 1,
+        chopAnimTimer: 0,
+        chopAnimDuration: 0.38,
+        stealAnimActive: false,
+        stealAnimPhase: 0,
         stamina: 100,
         maxStamina: 100,
         sprinting: false,
@@ -1249,10 +1271,19 @@
 
     // Assign deterministic patrol archetypes (inner_perimeter, free_roam, building_circuit) far from spawn
     const cops = [];
+    const cruisers = [];
     const copDelta = (blueprint.world && typeof blueprint.world.copDelta === "number")
       ? blueprint.world.copDelta
       : 0;
     const startingCount = blueprint.isHideout ? 0 : Math.max(0, (TUNING.startingCops || 0) + copDelta);
+    const cruiserSpawns = (!blueprint.isHideout && !blueprint.isDebug && Array.isArray(blueprint.cruiserSpawns))
+      ? blueprint.cruiserSpawns
+      : [];
+    const desiredCruisers = (blueprint.isHideout || blueprint.isDebug)
+      ? 0
+      : Math.min(startingCount, (blueprint.world && blueprint.world.cruiserCount) || 0, cruiserSpawns.length);
+    const footCopCount = Math.max(0, startingCount - desiredCruisers);
+    const cruiserCfg = TUNING.cruisers || {};
     const pickFarthestIdx = (pts, getXY, avoidPts) => {
       let bestIdx = 0;
       let bestScore = -Infinity;
@@ -1281,8 +1312,8 @@
       const validSw = swList.length ? swList : swListRaw;
       const placedPos = [];
 
-      // 1) Inner-perimeter cop (always cop_0 when startingCount >= 1)
-      if (startingCount >= 1) {
+      // 1) Inner-perimeter cop (always cop_0 when footCopCount >= 1)
+      if (footCopCount >= 1) {
         const loop = blueprint.innerPerimeterLoop && blueprint.innerPerimeterLoop.length >= 2
           ? blueprint.innerPerimeterLoop
           : null;
@@ -1305,8 +1336,8 @@
         }
       }
 
-      // 2) Free-roam / jaywalker cop (always cop_1 when startingCount >= 2)
-      if (startingCount >= 2) {
+      // 2) Free-roam / jaywalker cop (always cop_1 when footCopCount >= 2)
+      if (footCopCount >= 2) {
         const wps = blueprint.freeRoamWaypoints && blueprint.freeRoamWaypoints.length >= 2
           ? blueprint.freeRoamWaypoints
           : null;
@@ -1329,9 +1360,9 @@
         }
       }
 
-      // 3) Building-circuit cops (all remaining cops)
+      // 3) Building-circuit cops (all remaining foot cops)
       const circuits = blueprint.buildingCircuits || [];
-      for (let i = 2; i < startingCount; i++) {
+      for (let i = 2; i < footCopCount; i++) {
         const circ = circuits[i - 2];
         if (circ && circ.routeNodes && circ.routeNodes.length >= 2) {
           const rNodes = circ.routeNodes;
@@ -1354,6 +1385,51 @@
           cops.push(copC);
           placedPos.push({ x: copC.x, y: copC.y });
         }
+      }
+
+      // 4) Police patrol cruisers (replacing foot cops, keeping total force at startingCount)
+      const baseWalk = cruiserCfg.basePlayerWalkSpeed || 185;
+      const initialPatrolSpd = baseWalk * (cruiserCfg.patrolSpeedMul != null ? cruiserCfg.patrolSpeedMul : 1.0);
+      for (let i = 0; i < desiredCruisers; i++) {
+        const cs = cruiserSpawns[i];
+        cruisers.push({
+          id: `cruiser_${i}`,
+          variantIdx: i,
+          x: cs.x,
+          y: cs.y,
+          angle: cs.angle,
+          vx: Math.cos(cs.angle) * initialPatrolSpd * 0.5,
+          vy: Math.sin(cs.angle) * initialPatrolSpd * 0.5,
+          speed: initialPatrolSpd * 0.5,
+          targetSpeed: initialPatrolSpd,
+          braking: false,
+          wheelSpin: 0,
+          steerAngle: 0,
+          length: cruiserCfg.length || 144,
+          width: cruiserCfg.width || 62,
+          edgeId: cs.edgeId,
+          edgeS: cs.s,
+          lateralOffset: 0,
+          targetLateralOffset: 0,
+          state: "patrol", // "patrol" | "responding" | "pulling_over" | "parked_alert"
+          routeEdgeIds: [],
+          routeIndex: 0,
+          targetEdgeId: -1,
+          targetEdgeS: 0,
+          incidentX: 0,
+          incidentY: 0,
+          incidentReason: null,
+          lightbarActive: false,
+          sirenActive: false,
+          sirenExitTimer: 0,
+          lightbarPhase: i * 1.7,
+          officerOut: false,
+          officerCopId: null,
+          officerDead: false,
+          blockTimer: 0,
+          waitTimer: 0,
+          rngState: ((i + 1) * 2654435761) >>> 0
+        });
       }
     } else {
       players[0].angle = Math.PI / 2;
@@ -1391,7 +1467,7 @@
       openAnim: 0
     }));
     const initialAtmosphere = createAtmosphereState(blueprint.seed, atmoRng);
-    const roamingCivs = blueprint.isHideout ? [] : createRoamingCivilians(blueprint, initialAtmosphere);
+    const roamingCivs = blueprint.isHideout ? [] : createRoamingCivilians(blueprint, initialAtmosphere, cops);
 
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
@@ -1428,7 +1504,8 @@
       recentCrimeEvent: null,
       lockedDoors,
       cops,
-      nextCopId: startingCount,
+      cruisers,
+      nextCopId: footCopCount + desiredCruisers,
       scanHotspots,
       revealedRooms: preRevealRooms
         ? new Set((blueprint.rooms || []).map((r) => r.id))
@@ -2249,6 +2326,7 @@
     addHeat(state, 20, x, y);
     emitNoise(state, x, y, 420, true);
     dispatchNearestCop(state, x, y, 465, 18.0);
+    dispatchNearestCruiser(state, x, y, "vault_alarm");
     addPopup(state, x, y - 30, "VAULT ALARM!", "#ef4444");
     state.events.push({ type: "alert" });
   }
@@ -2262,6 +2340,7 @@
     }
     emitNoise(state, x, y, 420, true);
     dispatchNearestCop(state, x, y, 465, 18.0);
+    dispatchNearestCruiser(state, x, y, "door_alarm");
     addPopup(state, x, y - 26, "DOOR ALARM!", "#ef4444");
     state.events.push({ type: "alert" });
   }
@@ -2431,7 +2510,7 @@
     const bp = state.blueprint;
     // Cops
     for (const cop of state.cops) {
-      if (cop.dead) continue;
+      if (cop.dead || cop.knockoutTimer > 0) continue;
       const d = dist(cop.x, cop.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       if (d <= cop.viewRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle) {
@@ -2459,7 +2538,7 @@
     const bp = state.blueprint;
     // Cops
     for (const cop of state.cops) {
-      if (cop.dead) continue;
+      if (cop.dead || cop.knockoutTimer > 0) continue;
       const d = dist(cop.x, cop.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
@@ -2828,7 +2907,7 @@
         }
       }
       for (const cop of state.cops) {
-        if (cop.dead) continue;
+        if (cop.dead || cop.knockoutTimer > 0) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
         if (t !== null && t < bestHitT) {
           bestHitT = t;
@@ -2855,18 +2934,25 @@
       endDist = bestHitT;
       hitCop.dead = true;
       hitCop.state = "dead";
+      hitCop.knockoutTimer = 0;
+      hitCop.hasNightstickDrawn = false;
+      hitCop.nightstickState = "idle";
+      hitCop.nightstickTimer = 0;
       hitCop.captureProgress = 0;
       hitCop.breachDoorId = null;
       hitCop.breachProgress = 0;
       hitCop.aiming = false;
       hitCop.aimWindup = 0;
+      state.committedCrime = true;
+      const killHeatBase = TUNING.copKillHeat != null ? TUNING.copKillHeat : 50;
       if (witnessed) {
         state.permanentHeatStars = Math.min(4, (state.permanentHeatStars || 0) + 2);
         const targetLevel = Math.min(4, Math.max(state.permanentHeatStars, state.heatLevel + 2));
         const targetHeat = minHeatForStars(targetLevel);
-        addHeat(state, Math.max(0, targetHeat - state.heat), hitCop.x, hitCop.y);
+        addHeat(state, Math.max(killHeatBase, targetHeat - state.heat), hitCop.x, hitCop.y);
         addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED! +2 RED ★", "#ef4444");
       } else {
+        addHeat(state, killHeatBase, hitCop.x, hitCop.y);
         addPopup(state, hitCop.x, hitCop.y - 22, "COP KILLED!", "#ef4444");
       }
       emitNoise(state, hitCop.x, hitCop.y, 420, true);
@@ -2970,6 +3056,8 @@
     p.gunCooldown = Math.max(0, p.gunCooldown - dt);
     p.aimTimer = Math.max(0, p.aimTimer - dt);
     p.hitFlashTimer = Math.max(0, p.hitFlashTimer - dt);
+    p.chopAnimTimer = Math.max(0, (p.chopAnimTimer || 0) - dt);
+    p.cameraPunch = Math.max(0, (p.cameraPunch || 0) - dt * 4.6);
 
     let mx = 0;
     let my = 0;
@@ -3063,6 +3151,14 @@
     const prevX = p.x;
     const prevY = p.y;
     moveEntityWithCollisions(p, mx * speed, my * speed, dt, bp, state.lockedDoors);
+    if (state.cruisers && state.cruisers.length) {
+      for (let ci = 0; ci < state.cruisers.length; ci++) {
+        const cr = state.cruisers[ci];
+        if (resolveCircleOBB(p, cr.x, cr.y, cr.angle, (cr.length || 144) * 0.5, (cr.width || 62) * 0.5, true)) {
+          moveEntityWithCollisions(p, 0, 0, 0, bp, state.lockedDoors);
+        }
+      }
+    }
     if (bp.isHideout && state.hideoutItems && state.hideoutItems.length) {
       const { HIDEOUT_ITEMS } = window.TF.config;
       for (const it of state.hideoutItems) {
@@ -3294,6 +3390,7 @@
     state.targetedInteract = null;
 
     let bestKnockoutCiv = null;
+    let bestKnockoutIsCop = false;
     let bestKnockoutD = TUNING.civKnockoutRange;
     for (const civ of state.civilians) {
       if (civ.dead || civ.knockoutTimer > 0) continue;
@@ -3301,6 +3398,7 @@
       if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, civ.x, civ.y, bp.walls, [], state.lockedDoors)) {
         bestKnockoutD = d;
         bestKnockoutCiv = civ;
+        bestKnockoutIsCop = false;
       }
     }
     for (const rc of state.roamingCivs || []) {
@@ -3309,46 +3407,87 @@
       if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, rc.x, rc.y, bp.walls, [], state.lockedDoors)) {
         bestKnockoutD = d;
         bestKnockoutCiv = rc;
+        bestKnockoutIsCop = false;
       }
+    }
+    for (const cop of state.cops || []) {
+      if (cop.dead || cop.knockoutTimer > 0) continue;
+      const d = dist(p.x, p.y, cop.x, cop.y);
+      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, cop.x, cop.y, bp.walls, [], state.lockedDoors)) {
+        bestKnockoutD = d;
+        bestKnockoutCiv = cop;
+        bestKnockoutIsCop = true;
+      }
+    }
+
+    if (input.knockoutPressed) {
+      p.chopAnimTimer = p.chopAnimDuration || 0.38;
+      state.events.push({ type: "chop_whoosh" });
     }
 
     if (input.knockoutPressed && bestKnockoutCiv) {
       const usedKnuckles = consumeToolBeltItem(p, "brass_knuckles");
       const koDuration = TUNING.civKnockoutDuration + (usedKnuckles ? 30 : 0);
-      const wasCalling = Boolean(bestKnockoutCiv.calling);
-      bestKnockoutCiv.knockoutTimer = koDuration;
-      bestKnockoutCiv.scaredTimer = 0;
-      bestKnockoutCiv.calling = false;
-      bestKnockoutCiv.callProgress = 0;
-      bestKnockoutCiv.callCooldown = 0;
-      bestKnockoutCiv.wakeUpCall = false;
-      if (bestKnockoutCiv.isRoaming) {
-        bestKnockoutCiv.aiState = "routine";
-        bestKnockoutCiv.stateTimer = 0;
-        bestKnockoutCiv.sprinting = false;
-        if (wasCalling) {
-          if (state.witnessAlert) {
-            state.witnessAlert.feedback = "CALL BROKEN";
-            state.witnessAlert.feedbackTimer = 1.8;
-          }
-          state.events.push({ type: "civ_call_cancel" });
-        }
-      }
-      const witness = findWitnessOfPlayer(state, p, bestKnockoutCiv);
-      if (witness) {
+      if (bestKnockoutIsCop) {
+        bestKnockoutCiv.knockoutTimer = koDuration;
+        bestKnockoutCiv.aiming = false;
+        bestKnockoutCiv.aimWindup = 0;
+        bestKnockoutCiv.hasNightstickDrawn = false;
+        bestKnockoutCiv.nightstickState = "idle";
+        bestKnockoutCiv.nightstickTimer = 0;
+        bestKnockoutCiv.captureProgress = 0;
+        bestKnockoutCiv.breachDoorId = null;
+        bestKnockoutCiv.breachProgress = 0;
+        const killHeatBase = TUNING.copKillHeat != null ? TUNING.copKillHeat : 50;
+        const koHeat = Math.round(killHeatBase * 0.5);
         state.committedCrime = true;
         state.recentCrimeEvent = { x: p.x, y: p.y, time: state.time, kind: "knockout" };
-        addPopup(state, p.x, p.y - 28, "WITNESSED!", "#fb923c");
+        addHeat(state, koHeat, bestKnockoutCiv.x, bestKnockoutCiv.y);
+        addPopup(
+          state,
+          bestKnockoutCiv.x,
+          bestKnockoutCiv.y - 20,
+          usedKnuckles ? `COP KNOCKED OUT! (${koDuration}s · KNUCKLES)` : `COP KNOCKED OUT! (${koDuration}s)`,
+          usedKnuckles ? "#f59e0b" : "#38bdf8"
+        );
+        state.events.push({ type: "knockout" });
+        bestKnockoutCiv = null;
+      } else {
+        const wasCalling = Boolean(bestKnockoutCiv.calling);
+        bestKnockoutCiv.knockoutTimer = koDuration;
+        bestKnockoutCiv.scaredTimer = 0;
+        bestKnockoutCiv.calling = false;
+        bestKnockoutCiv.callProgress = 0;
+        bestKnockoutCiv.callCooldown = 0;
+        bestKnockoutCiv.wakeUpCall = false;
+        if (bestKnockoutCiv.isRoaming) {
+          bestKnockoutCiv.aiState = "routine";
+          bestKnockoutCiv.stateTimer = 0;
+          bestKnockoutCiv.sprinting = false;
+          if (wasCalling) {
+            if (state.witnessAlert) {
+              state.witnessAlert.feedback = "CALL BROKEN";
+              state.witnessAlert.feedbackTimer = 1.8;
+            }
+            state.events.push({ type: "civ_call_cancel" });
+          }
+        }
+        const witness = findWitnessOfPlayer(state, p, bestKnockoutCiv);
+        if (witness) {
+          state.committedCrime = true;
+          state.recentCrimeEvent = { x: p.x, y: p.y, time: state.time, kind: "knockout" };
+          addPopup(state, p.x, p.y - 28, "WITNESSED!", "#fb923c");
+        }
+        addPopup(
+          state,
+          bestKnockoutCiv.x,
+          bestKnockoutCiv.y - 20,
+          usedKnuckles ? `KNOCKED OUT! (${koDuration}s · KNUCKLES)` : `KNOCKED OUT! (${koDuration}s)`,
+          usedKnuckles ? "#f59e0b" : "#38bdf8"
+        );
+        state.events.push({ type: "knockout" });
+        bestKnockoutCiv = null;
       }
-      addPopup(
-        state,
-        bestKnockoutCiv.x,
-        bestKnockoutCiv.y - 20,
-        usedKnuckles ? `KNOCKED OUT! (${koDuration}s · KNUCKLES)` : `KNOCKED OUT! (${koDuration}s)`,
-        usedKnuckles ? "#f59e0b" : "#38bdf8"
-      );
-      state.events.push({ type: "knockout" });
-      bestKnockoutCiv = null;
     }
 
     const inFence = bp.fenceZone && pointInRect(p.x, p.y, bp.fenceZone);
@@ -3560,6 +3699,7 @@
               } else {
                 addHeat(state, 16, bestLoot.x, bestLoot.y);
                 emitNoise(state, bestLoot.x, bestLoot.y, 260, true);
+                dispatchNearestCruiser(state, bestLoot.x, bestLoot.y, bestLoot.inGlassCase ? "glass_case_alarm" : "loot_alarm");
                 addPopup(state, bestLoot.x, bestLoot.y - 30, "ALARM!", "#f87171");
                 state.events.push({ type: "alert" });
               }
@@ -3922,11 +4062,24 @@
       p.activeAction = null;
     }
 
+    const actKind = p.activeAction && p.activeAction.kind;
+    p.stealAnimActive = Boolean(
+      p.activeAction &&
+      p.activeAction.progress > 0 &&
+      (actKind === "loot" || actKind === "search" || actKind === "unlock_safe" || actKind === "lockpick")
+    );
+    if (p.stealAnimActive) {
+      p.stealAnimPhase = (p.stealAnimPhase || 0) + dt * 11.5;
+    } else {
+      p.stealAnimPhase = 0;
+    }
+
     if (!state.prompt && !state.targetedLoot && bestKnockoutCiv) {
       const hasKnuckles = hasToolBeltItem(p, "brass_knuckles");
+      const tgtWord = bestKnockoutIsCop ? "officer" : "civilian";
       state.prompt = {
         key: "V",
-        text: hasKnuckles ? "Knock out civilian (60s · Brass Knuckles)" : "Knock out civilian"
+        text: hasKnuckles ? `Knock out ${tgtWord} (60s · Brass Knuckles)` : `Knock out ${tgtWord}`
       };
     }
   }
@@ -4012,8 +4165,10 @@
               if (vaultRoom && state.alarmedVaultRooms) {
                 state.alarmedVaultRooms.add(vaultRoom.id);
                 dispatchNearestCop(state, p.x, p.y, 385, 18.0);
+                dispatchNearestCruiser(state, p.x, p.y, "vault_camera");
                 addPopup(state, cam.x, cam.y - 16, "VAULT CAMERA!", "#ef4444");
               } else {
+                dispatchNearestCruiser(state, p.x, p.y, "camera_alarm");
                 addPopup(state, cam.x, cam.y - 16, "CAMERA!", "#fb923c");
               }
               state.events.push({ type: "alert" });
@@ -4089,6 +4244,7 @@
           }
           emitNoise(state, civ.x, civ.y, 380, true);
           dispatchNearestCop(state, civ.x, civ.y, 425, 18.0);
+          dispatchNearestCruiser(state, civ.x, civ.y, "civ_call");
           addPopup(state, civ.x, civ.y - 24, "COPS CALLED!", "#f87171");
           if (dist(civ.x, civ.y, p.x, p.y) > 350) {
             addPopup(state, p.x, p.y - 30, "WITNESS CALLED COPS!", "#f87171");
@@ -4505,6 +4661,7 @@
             const deltaHeat = Math.max(cfg.callHeatAmount || 24, minHeatForStars(targetLevel) - state.heat);
             addHeat(state, deltaHeat, civ.lastKnownCrimeX, civ.lastKnownCrimeY);
             dispatchNearestCop(state, civ.lastKnownCrimeX, civ.lastKnownCrimeY, cfg.callDispatchRadius || 520, 18.0);
+            dispatchNearestCruiser(state, civ.lastKnownCrimeX, civ.lastKnownCrimeY, "witness_call");
             emitNoise(state, civ.lastKnownCrimeX, civ.lastKnownCrimeY, 380, true);
             if (state.witnessAlert) {
               state.witnessAlert.feedback = "WITNESS REPORTED!";
@@ -4569,8 +4726,14 @@
             civ.currentNode = nearestSidewalkNode(bp, civ.x, civ.y);
             civ.targetNode = pickNextSidewalkNode(state, civ);
           } else {
-            moveRoamingCivWithStuckDetour(state, civ, tn.x, tn.y, walkSpeed, dt);
-            if (dist(civ.x, civ.y, tn.x, tn.y) < 22) {
+            const yieldNow = shouldCivYieldAtCrosswalk(state, civ, tn);
+            if (yieldNow) {
+              civ.yieldingToCruiser = true;
+            } else {
+              civ.yieldingToCruiser = false;
+              moveRoamingCivWithStuckDetour(state, civ, tn.x, tn.y, walkSpeed, dt);
+            }
+            if (!yieldNow && dist(civ.x, civ.y, tn.x, tn.y) < 22) {
               civ.prevNode = civ.currentNode;
               civ.currentNode = civ.targetNode;
               let startedShop = false;
@@ -4821,7 +4984,7 @@
     const bp = state.blueprint;
     const p = state.players[0];
 
-    // Spawn reinforcement officers based on heat level (matching map copDelta)
+    // Spawn reinforcement officers based on heat level (matching map copDelta, counting parked/patrolling cruiser officers)
     const baseCops = Math.max(
       0,
       (TUNING.startingCops || 0) +
@@ -4832,7 +4995,8 @@
       (state.heatLevel >= 2 ? 1 : 0) +
       (state.heatLevel >= 3 ? 1 : 0) +
       (state.heatLevel >= 4 ? 1 : 0);
-    if (state.cops.length < desiredCops) {
+    const activeCruiserOfficers = (state.cruisers || []).filter((c) => !c.officerOut && !c.officerDead).length;
+    if (state.cops.length + activeCruiserOfficers < desiredCops) {
       const swNodesRaw =
         bp.sidewalkNodes && bp.sidewalkNodes.length
           ? bp.sidewalkNodes
@@ -4874,7 +5038,23 @@
 
     for (const cop of state.cops) {
       if (cop.dead) continue;
+      if (cop.knockoutTimer > 0) {
+        cop.knockoutTimer = Math.max(0, cop.knockoutTimer - dt);
+        cop.aiming = false;
+        cop.aimWindup = 0;
+        cop.hasNightstickDrawn = false;
+        cop.nightstickState = "idle";
+        cop.nightstickTimer = 0;
+        cop.captureProgress = 0;
+        cop.strideAmp = 0;
+        if (cop.knockoutTimer <= 0) {
+          setCopInvestigate(state, cop, p.x, p.y, 14.0, false);
+          addPopup(state, cop.x, cop.y - 22, "OFFICER RECOVERED!", "#fb923c");
+        }
+        continue;
+      }
       cop.fireCooldown = Math.max(0, cop.fireCooldown - dt);
+      cop.nightstickCooldown = Math.max(0, (cop.nightstickCooldown || 0) - dt);
       cop.muzzleTimer = Math.max(0, cop.muzzleTimer - dt);
       cop.pathTimer = Math.max(0, cop.pathTimer - dt);
       cop.sirenPhase += dt * (cop.state === "chase" ? 10 : 3);
@@ -4926,6 +5106,39 @@
       let speed = getCopSpeed(state, "patrol");
 
       if (cop.state === "patrol") {
+        // Cruiser officer whose alert/pursuit cleared walks back to re-board their cruiser
+        if (cop.role === "cruiser_officer" && cop.cruiserId) {
+          const homeCr = (state.cruisers || []).find((cr) => cr.id === cop.cruiserId);
+          if (homeCr && homeCr.officerOut && !homeCr.officerDead) {
+            const crFx = Math.cos(homeCr.angle);
+            const crFy = Math.sin(homeCr.angle);
+            const crRx = -crFy;
+            const crRy = crFx;
+            targetX = homeCr.x + crRx * ((homeCr.width || 62) * 0.5 + 16);
+            targetY = homeCr.y + crRy * ((homeCr.width || 62) * 0.5 + 16);
+            speed = getCopSpeed(state, "patrol") * 1.1;
+            if (dist(cop.x, cop.y, targetX, targetY) < 26 || dist(cop.x, cop.y, homeCr.x, homeCr.y) < 54) {
+              cop._reboarded = true;
+              homeCr.officerOut = false;
+              homeCr.officerCopId = null;
+              homeCr.sirenActive = false;
+              homeCr.sirenExitTimer = 0;
+              homeCr.lightbarActive = false;
+              homeCr.state = "patrol";
+              homeCr.targetLateralOffset = 0;
+              homeCr.routeEdgeIds = [];
+              homeCr.routeIndex = 0;
+              homeCr.blockTimer = 0;
+              homeCr.incidentReason = null;
+              addPopup(state, homeCr.x, homeCr.y - 34, "UNIT RESUMING PATROL", "#60a5fa");
+              continue;
+            }
+          } else {
+            cop.role = "free_roam";
+            cop.cruiserId = null;
+          }
+        }
+        if (cop.role !== "cruiser_officer") {
         const swNodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
         let nearHotspot = false;
         for (let hi = 0; hi < hotspots.length; hi++) {
@@ -4993,6 +5206,7 @@
           }
         }
         speed = getCopSpeed(state, "patrol");
+        }
       } else if (cop.state === "investigate") {
         targetX = cop.lastSeenX;
         targetY = cop.lastSeenY;
@@ -5150,14 +5364,28 @@
         cop.breachProgress = 0;
       }
 
-      // Cops open fire at Heat 3+ when chasing with line of sight
+      // Below lethal-fire Heat threshold: nightstick melee (no instant proximity arrest, zero movement slow on hit).
+      // At or above lethal-fire Heat threshold: switch cleanly to pistol and open fire.
+      const lethalHeat = TUNING.copLethalHeatLevel != null ? TUNING.copLethalHeatLevel : 3;
+      const ns = TUNING.copNightstick || {
+        range: 46,
+        strikeReach: 56,
+        damage: 24,
+        windupSec: 0.35,
+        swingVisualSec: 0.22,
+        cooldownSec: 0.95,
+        hitSlow: 0
+      };
       const canShootPlayer =
-        state.heatLevel >= 3 &&
+        state.heatLevel >= lethalHeat &&
         cop.state === "chase" &&
         canSee &&
         dToP <= TUNING.copGunRange &&
         !cop.breachDoorId;
       if (canShootPlayer) {
+        cop.hasNightstickDrawn = false;
+        cop.nightstickState = "idle";
+        cop.nightstickTimer = 0;
         cop.aiming = true;
         cop.angle += angleDiff(cop.angle, angToP) * clamp(dt * 14, 0, 1);
         if (!cop.openedFire) {
@@ -5171,6 +5399,49 @@
       } else {
         cop.aiming = cop.muzzleTimer > 0;
         cop.aimWindup = Math.max(0, cop.aimWindup - dt * 1.5);
+        if (state.heatLevel < lethalHeat && cop.state === "chase" && !cop.breachDoorId) {
+          cop.hasNightstickDrawn = true;
+          if (cop.nightstickState === "windup") {
+            cop.angle += angleDiff(cop.angle, angToP) * clamp(dt * 14, 0, 1);
+            speed *= 0.45;
+            cop.nightstickTimer -= dt;
+            if (cop.nightstickTimer <= 0) {
+              cop.nightstickState = "swing";
+              cop.nightstickTimer = ns.swingVisualSec != null ? ns.swingVisualSec : 0.22;
+              cop.nightstickCooldown = ns.cooldownSec != null ? ns.cooldownSec : 0.95;
+              state.events.push({ type: "nightstick_whoosh" });
+              if (
+                dToP <= (ns.strikeReach != null ? ns.strikeReach : 56) &&
+                hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
+              ) {
+                const dmg = ns.damage != null ? ns.damage : 24;
+                p.hp = Math.max(0, p.hp - dmg);
+                p.hitFlashTimer = 0.24;
+                p.cameraPunch = 1.0;
+                p.cameraPunchDir = (p.cameraPunchDir || 1) * -1;
+                addPopup(state, p.x, p.y - 24, `-${dmg} HP`, "#f87171");
+                state.events.push({ type: "nightstick_hit" });
+                if (p.hp <= 0) {
+                  finishBusted(state, p, "knocked_out");
+                  return;
+                }
+              }
+            }
+          } else if (cop.nightstickState === "swing") {
+            cop.nightstickTimer -= dt;
+            if (cop.nightstickTimer <= 0) {
+              cop.nightstickState = "idle";
+              cop.nightstickTimer = 0;
+            }
+          } else if (canSee && dToP <= (ns.range != null ? ns.range : 46) && (cop.nightstickCooldown || 0) <= 0) {
+            cop.nightstickState = "windup";
+            cop.nightstickTimer = ns.windupSec != null ? ns.windupSec : 0.35;
+          }
+        } else {
+          cop.hasNightstickDrawn = false;
+          cop.nightstickState = "idle";
+          cop.nightstickTimer = 0;
+        }
       }
 
       let moveAng = cop.angle;
@@ -5350,15 +5621,752 @@
         cop.strideAmp += (0 - cop.strideAmp) * clamp(dt * 12, 0, 1);
       }
 
-      // Capture mechanic when officer closes right onto player
-      if (cop.state === "chase" && dToP <= cop.radius + p.radius + 14 && canSee) {
-        cop.captureProgress += dt / TUNING.captureTime;
-        if (cop.captureProgress >= 1) {
-          finishBusted(state, p);
-          return;
+      // Proximity arrest removed below lethal-fire Heat (replaced by nightstick melee above)
+      cop.captureProgress = 0;
+    }
+    if (state.cops.some((c) => c._reboarded)) {
+      state.cops = state.cops.filter((c) => !c._reboarded);
+    }
+  }
+
+  // --- Police Patrol Cruisers: Directed 2-Lane Road Driving, Dispatch, Disembark, 120s Siren & Collisions ---
+  function cruiserNextRand(cr) {
+    let x = cr.rngState >>> 0;
+    if (x === 0) x = 2654435761;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    cr.rngState = x >>> 0;
+    return (cr.rngState >>> 0) / 4294967296;
+  }
+
+  function obbHitsAabb(cx, cy, fx, fy, rx, ry, hL, hW, rect) {
+    const rcx = rect.x + (rect.w || 0) * 0.5;
+    const rcy = rect.y + (rect.h || 0) * 0.5;
+    const rhx = (rect.w || 0) * 0.5;
+    const rhy = (rect.h || 0) * 0.5;
+    const dx = rcx - cx;
+    const dy = rcy - cy;
+    if (Math.abs(dx) > rhx + Math.abs(fx) * hL + Math.abs(rx) * hW) return false;
+    if (Math.abs(dy) > rhy + Math.abs(fy) * hL + Math.abs(ry) * hW) return false;
+    if (Math.abs(dx * fx + dy * fy) > hL + Math.abs(fx) * rhx + Math.abs(fy) * rhy) return false;
+    if (Math.abs(dx * rx + dy * ry) > hW + Math.abs(rx) * rhx + Math.abs(ry) * rhy) return false;
+    return true;
+  }
+
+  function resolveCircleOBB(entity, cx, cy, angle, halfLen, halfWid, preferLateralPush = true) {
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    const dx = entity.x - cx;
+    const dy = entity.y - cy;
+    const lx = dx * cosA + dy * sinA;
+    const ly = -dx * sinA + dy * cosA;
+    const r = entity.radius || 13;
+    const clampedX = clamp(lx, -halfLen, halfLen);
+    const clampedY = clamp(ly, -halfWid, halfWid);
+    const diffX = lx - clampedX;
+    const diffY = ly - clampedY;
+    const dSq = diffX * diffX + diffY * diffY;
+    if (dSq >= r * r) return false;
+
+    let outLx = lx;
+    let outLy = ly;
+    if (dSq > 1e-6) {
+      const d = Math.sqrt(dSq);
+      outLx = clampedX + (diffX / d) * (r + 0.5);
+      outLy = clampedY + (diffY / d) * (r + 0.5);
+    } else if (preferLateralPush) {
+      const signY = ly >= 0 ? 1 : -1;
+      outLy = signY * (halfWid + r + 1);
+    } else {
+      const penX = halfLen - Math.abs(lx);
+      const penY = halfWid - Math.abs(ly);
+      if (penX < penY) outLx = (lx >= 0 ? 1 : -1) * (halfLen + r + 1);
+      else outLy = (ly >= 0 ? 1 : -1) * (halfWid + r + 1);
+    }
+    entity.x = cx + outLx * cosA - outLy * sinA;
+    entity.y = cy + outLx * sinA + outLy * cosA;
+    return true;
+  }
+
+  function sampleRoadEdge(edge, s, lateralOffset = 0) {
+    const len = Math.max(1e-4, edge.length);
+    const t = clamp(s / len, 0, 1);
+    if (!edge.isCurved) {
+      return {
+        x: edge.p0.x + (edge.p3.x - edge.p0.x) * t + edge.rx * lateralOffset,
+        y: edge.p0.y + (edge.p3.y - edge.p0.y) * t + edge.ry * lateralOffset,
+        angle: Math.atan2(edge.fy, edge.fx)
+      };
+    }
+    const theta = edge.startAngle + edge.deltaAngle * t;
+    const effR = edge.radius + (edge.deltaAngle > 0 ? -lateralOffset : lateralOffset);
+    return {
+      x: edge.arcCenter.x + Math.cos(theta) * effR,
+      y: edge.arcCenter.y + Math.sin(theta) * effR,
+      angle: theta + (edge.deltaAngle >= 0 ? Math.PI * 0.5 : -Math.PI * 0.5)
+    };
+  }
+
+  function findCruiserRoadPath(graph, startEdgeId, startS, destEdgeId, destS) {
+    if (!graph || !graph.edges || !graph.nodes) return [];
+    if (startEdgeId === destEdgeId && startS <= destS + 16) return [];
+    const startEdge = graph.edges[startEdgeId];
+    const destEdge = graph.edges[destEdgeId];
+    if (!startEdge || !destEdge) return [];
+    const startNode = startEdge.to;
+    const goalNode = destEdge.from;
+    if (startNode === goalNode) return [destEdgeId];
+
+    const n = graph.nodes.length;
+    const distArr = new Float64Array(n);
+    const prevNode = new Int32Array(n);
+    const prevEdge = new Int32Array(n);
+    const visited = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      distArr[i] = Infinity;
+      prevNode[i] = -1;
+      prevEdge[i] = -1;
+    }
+    distArr[startNode] = 0;
+    const pq = [{ id: startNode, d: 0 }];
+    while (pq.length > 0) {
+      let bestI = 0;
+      for (let i = 1; i < pq.length; i++) {
+        if (pq[i].d < pq[bestI].d) bestI = i;
+      }
+      const cur = pq.splice(bestI, 1)[0];
+      const u = cur.id;
+      if (visited[u]) continue;
+      visited[u] = 1;
+      if (u === goalNode) break;
+      const outEdges = graph.nodes[u].outEdges || [];
+      for (let i = 0; i < outEdges.length; i++) {
+        const eid = outEdges[i];
+        const e = graph.edges[eid];
+        if (!e) continue;
+        const v = e.to;
+        const nd = distArr[u] + e.cost;
+        if (nd < distArr[v]) {
+          distArr[v] = nd;
+          prevNode[v] = u;
+          prevEdge[v] = eid;
+          pq.push({ id: v, d: nd });
+        }
+      }
+    }
+    if (!visited[goalNode]) return [];
+    const route = [];
+    let cur = goalNode;
+    while (cur !== startNode && cur !== -1) {
+      const pe = prevEdge[cur];
+      if (pe >= 0) route.push(pe);
+      cur = prevNode[cur];
+    }
+    route.reverse();
+    route.push(destEdgeId);
+    return route;
+  }
+
+  function findNearestCurbsideDropoff(state, targetX, targetY, excludeCruiserId = null) {
+    const bp = state.blueprint;
+    const graph = bp && bp.roadLaneGraph;
+    if (!graph || !graph.straightEdgeIds || !graph.straightEdgeIds.length) return null;
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.cruisers) || {};
+    const laneOff = graph.laneOffset != null ? graph.laneOffset : (cfg.laneOffset || 72);
+    const curbOff = cfg.curbsideOffset != null ? cfg.curbsideOffset : 98;
+    const latPull = curbOff - laneOff;
+    const hL = (cfg.length || 144) * 0.5;
+    const hW = (cfg.width || 62) * 0.5;
+
+    const cws = (bp.crosswalks || []).map((cw) => cw.rect || cw);
+    const walls = bp.walls || [];
+    const others = (state.cruisers || []).filter((c) => c.id !== excludeCruiserId);
+
+    const isClear = (cx, cy, fx, fy, rx, ry, strictCw) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.shape === "diagonal") continue;
+        if (obbHitsAabb(cx, cy, fx, fy, rx, ry, hL + 2, hW + 2, w)) return false;
+      }
+      if (strictCw) {
+        for (let i = 0; i < cws.length; i++) {
+          if (obbHitsAabb(cx, cy, fx, fy, rx, ry, hL + 6, hW + 2, cws[i])) return false;
+        }
+      }
+      for (let i = 0; i < others.length; i++) {
+        const o = others[i];
+        if (o.state === "parked_alert" && dist(cx, cy, o.x, o.y) < 170) return false;
+        if (o.state === "responding" && o.targetEdgeId >= 0) {
+          const oe = graph.edges[o.targetEdgeId];
+          if (oe) {
+            const op = sampleRoadEdge(oe, o.targetEdgeS, latPull);
+            if (dist(cx, cy, op.x, op.y) < 170) return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    let best = null;
+    let bestD = Infinity;
+    for (let pass = 0; pass < 2 && !best; pass++) {
+      const strictCw = pass === 0;
+      for (let i = 0; i < graph.straightEdgeIds.length; i++) {
+        const eid = graph.straightEdgeIds[i];
+        const e = graph.edges[eid];
+        if (!e || e.length < 150) continue;
+        const proj = (targetX - e.p0.x) * e.fx + (targetY - e.p0.y) * e.fy;
+        const margin = Math.min(82, e.length * 0.42);
+        const s = clamp(proj, margin, e.length - margin);
+        const pt = sampleRoadEdge(e, s, latPull);
+        const d = dist(pt.x, pt.y, targetX, targetY);
+        if (d < bestD && isClear(pt.x, pt.y, e.fx, e.fy, e.rx, e.ry, strictCw)) {
+          bestD = d;
+          best = {
+            edgeId: eid,
+            s,
+            x: pt.x,
+            y: pt.y,
+            angle: pt.angle,
+            curbX: pt.x + e.rx * (hW + 18),
+            curbY: pt.y + e.ry * (hW + 18)
+          };
+        }
+      }
+    }
+    if (!best) {
+      const eid = graph.straightEdgeIds[0];
+      const e = graph.edges[eid];
+      const s = e.length * 0.5;
+      const pt = sampleRoadEdge(e, s, latPull);
+      best = { edgeId: eid, s, x: pt.x, y: pt.y, angle: pt.angle, curbX: pt.x + e.rx * (hW + 18), curbY: pt.y + e.ry * (hW + 18) };
+    }
+    return best;
+  }
+
+  function dispatchNearestCruiser(state, x, y, reason = "alarm") {
+    const bp = state.blueprint;
+    const graph = bp && bp.roadLaneGraph;
+    const list = state.cruisers;
+    if (!graph || !list || !list.length) return null;
+
+    let best = null;
+    let bestDrop = null;
+    let bestRoute = null;
+    let bestCost = Infinity;
+
+    for (let i = 0; i < list.length; i++) {
+      const cr = list[i];
+      if (cr.state !== "patrol" || cr.officerOut || cr.officerDead) continue;
+      const drop = findNearestCurbsideDropoff(state, x, y, cr.id);
+      if (!drop) continue;
+      const route = findCruiserRoadPath(graph, cr.edgeId, cr.edgeS, drop.edgeId, drop.s);
+      let cost = dist(cr.x, cr.y, drop.x, drop.y);
+      if (route.length > 0) {
+        cost = 0;
+        for (let r = 0; r < route.length; r++) {
+          cost += graph.edges[route[r]] ? graph.edges[route[r]].cost : 0;
+        }
+      } else if (cr.edgeId === drop.edgeId && cr.edgeS <= drop.s + 16) {
+        cost = Math.max(0, drop.s - cr.edgeS);
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = cr;
+        bestDrop = drop;
+        bestRoute = route;
+      }
+    }
+    if (!best) return null;
+
+    best.state = "responding";
+    best.lightbarActive = true;
+    best.sirenActive = true;
+    best.sirenExitTimer = 0;
+    best.incidentX = x;
+    best.incidentY = y;
+    best.incidentReason = reason;
+    best.targetEdgeId = bestDrop.edgeId;
+    best.targetEdgeS = bestDrop.s;
+    best.routeEdgeIds = bestRoute || [];
+    best.routeIndex = 0;
+    if (best.edgeId === bestDrop.edgeId && best.edgeS <= bestDrop.s + 16) {
+      best.state = "pulling_over";
+    }
+    addPopup(state, best.x, best.y - 36, "UNIT DISPATCHED!", "#f87171");
+    return best;
+  }
+
+  function disembarkCruiserOfficer(state, cr) {
+    if (cr.officerOut || cr.officerDead) return null;
+    const bp = state.blueprint;
+    const { TUNING } = window.TF.config;
+    const cfg = TUNING.cruisers || {};
+    const crFx = Math.cos(cr.angle);
+    const crFy = Math.sin(cr.angle);
+    const crRx = -crFy;
+    const crRy = crFx;
+    const hL = (cr.length || 144) * 0.5;
+    const hW = (cr.width || 62) * 0.5;
+    const copR = TUNING.copRadius || 14;
+
+    const rawExitX = cr.x + crRx * (hW + 20);
+    const rawExitY = cr.y + crRy * (hW + 20);
+    const clearPos = ensureClearSpawn(bp, rawExitX, rawExitY, copR, state.lockedDoors);
+    const probe = { x: clearPos.x, y: clearPos.y, radius: copR };
+    if (resolveCircleOBB(probe, cr.x, cr.y, cr.angle, hL, hW, true)) {
+      moveEntityWithCollisions(probe, 0, 0, 0, bp, state.lockedDoors);
+    }
+
+    const swId = nearestSidewalkNode(bp, probe.x, probe.y);
+    const copId = `cop_cr_${cr.id}_${state.nextCopId++}`;
+    const cop = spawnCop(state, copId, swId, false, {
+      role: "cruiser_officer",
+      spawnPos: { x: probe.x, y: probe.y }
+    });
+    cop.cruiserId = cr.id;
+    cop.disembarkGrace = 0.65;
+    const p = state.players[0];
+    if (cr.incidentReason === "street_sighting" || (cr.incidentReason === "blocking" && (state.heat > 0 || state.committedCrime))) {
+      cop.state = "chase";
+      cop.suspicion = 1;
+      cop.lastSeenX = p.x;
+      cop.lastSeenY = p.y;
+      cop.searchTimer = 6.0;
+    } else {
+      setCopInvestigate(state, cop, cr.incidentX || p.x, cr.incidentY || p.y, 20.0, true);
+    }
+    state.cops.push(cop);
+
+    cr.state = "parked_alert";
+    cr.speed = 0;
+    cr.vx = 0;
+    cr.vy = 0;
+    cr.braking = false;
+    cr.lightbarActive = true;
+    cr.sirenActive = true;
+    cr.sirenExitTimer = cfg.sirenPostExitDuration != null ? cfg.sirenPostExitDuration : 120;
+    cr.officerOut = true;
+    cr.officerCopId = cop.id;
+    cr.blockTimer = 0;
+    addPopup(state, probe.x, probe.y - 24, "OFFICER DEPLOYED!", "#60a5fa");
+    return cop;
+  }
+
+  function shouldCivYieldAtCrosswalk(state, civ, targetNode) {
+    const cruisers = state.cruisers;
+    if (!cruisers || !cruisers.length || !targetNode) return false;
+    const cws = state.blueprint.crosswalks;
+    if (!cws || !cws.length) return false;
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.cruisers) || {};
+    const yieldDist = cfg.crosswalkYieldDist != null ? cfg.crosswalkYieldDist : 180;
+
+    const dx = targetNode.x - civ.x;
+    const dy = targetNode.y - civ.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 4) return false;
+    const probeX = civ.x + (dx / d) * Math.min(24, d);
+    const probeY = civ.y + (dy / d) * Math.min(24, d);
+
+    for (let i = 0; i < cws.length; i++) {
+      const cr = cws[i].rect || cws[i];
+      // Only pause if civilian is still outside the crosswalk (don't freeze mid-road!)
+      if (pointInRect(civ.x, civ.y, cr)) return false;
+      const expanded = { x: cr.x - 16, y: cr.y - 16, w: cr.w + 32, h: cr.h + 32 };
+      if (!pointInRect(probeX, probeY, expanded)) continue;
+      const cwCx = cr.x + cr.w * 0.5;
+      const cwCy = cr.y + cr.h * 0.5;
+      for (let j = 0; j < cruisers.length; j++) {
+        const veh = cruisers[j];
+        if (veh.speed <= 10 || veh.state === "parked_alert") continue;
+        const vd = dist(veh.x, veh.y, cwCx, cwCy);
+        if (vd > yieldDist) continue;
+        const vx = Math.cos(veh.angle);
+        const vy = Math.sin(veh.angle);
+        const dirX = (cwCx - veh.x) / Math.max(1, vd);
+        const dirY = (cwCy - veh.y) / Math.max(1, vd);
+        if (vx * dirX + vy * dirY > 0.25) return true;
+      }
+    }
+    return false;
+  }
+
+  function pickNextCruiserPatrolEdge(graph, cr, curEdge) {
+    const out = graph.nodes[curEdge.to].outEdges || [];
+    if (!out.length) return -1;
+    if (out.length === 1) return out[0];
+    const nonUturn = out.filter((eid) => graph.edges[eid] && graph.edges[eid].kind !== "uturn");
+    const pool = nonUturn.length ? nonUturn : out;
+    // Slight preference for straight-through on patrol, with natural turns
+    const weights = pool.map((eid) => {
+      const e = graph.edges[eid];
+      return e && e.kind === "intersection_straight" ? 1.8 : 1.0;
+    });
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) sum += weights[i];
+    let r = cruiserNextRand(cr) * sum;
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return pool[i];
+    }
+    return pool[pool.length - 1];
+  }
+
+  function initiateCurbsidePullover(cr, graph, targetX, targetY, reason) {
+    const curEdge = graph.edges[cr.edgeId];
+    cr.state = "pulling_over";
+    cr.lightbarActive = true;
+    cr.sirenActive = true;
+    cr.sirenExitTimer = 0;
+    cr.incidentX = targetX;
+    cr.incidentY = targetY;
+    cr.incidentReason = reason;
+    cr.routeEdgeIds = [];
+    cr.routeIndex = 0;
+    if (curEdge && curEdge.kind === "straight") {
+      cr.targetEdgeId = curEdge.id;
+      const stopLead = Math.max(60, Math.min(130, (cr.speed * cr.speed) / (2 * 440) + 36));
+      cr.targetEdgeS = clamp(cr.edgeS + stopLead, cr.edgeS + 20, Math.max(cr.edgeS + 20, curEdge.length - 65));
+    } else {
+      const nextOut = curEdge ? (graph.nodes[curEdge.to].outEdges || []) : [];
+      const nextStraight = nextOut.find((eid) => graph.edges[eid] && graph.edges[eid].kind === "straight");
+      if (nextStraight != null) {
+        const ne = graph.edges[nextStraight];
+        cr.targetEdgeId = nextStraight;
+        cr.targetEdgeS = Math.min(ne.length - 65, 110);
+        cr.routeEdgeIds = [nextStraight];
+        cr.routeIndex = 0;
+      } else {
+        cr.targetEdgeId = cr.edgeId;
+        cr.targetEdgeS = curEdge ? curEdge.length : cr.edgeS;
+      }
+    }
+  }
+
+  function updateCruisers(state, dt) {
+    const list = state.cruisers;
+    const bp = state.blueprint;
+    const graph = bp && bp.roadLaneGraph;
+    if (!list || !list.length || !graph || !graph.edges) return;
+
+    const { TUNING } = window.TF.config;
+    const cfg = TUNING.cruisers || {};
+    const baseWalk = cfg.basePlayerWalkSpeed || 185;
+    const baseSprint = baseWalk * (cfg.basePlayerSprintMult || 1.56);
+    const patrolSpd = baseWalk * (cfg.patrolSpeedMul != null ? cfg.patrolSpeedMul : 1.0);
+    const responseSpd = baseSprint * (cfg.responseSpeedMul != null ? cfg.responseSpeedMul : 1.2);
+    const laneOff = graph.laneOffset != null ? graph.laneOffset : (cfg.laneOffset || 72);
+    const curbPullLat = (cfg.curbsideOffset != null ? cfg.curbsideOffset : 98) - laneOff;
+    const accelN = cfg.accel || 260;
+    const decelN = cfg.brakeDecel || 440;
+    const accelE = cfg.emergencyAccel || 420;
+    const decelE = cfg.emergencyBrakeDecel || 560;
+    const pedBrakeDist = cfg.pedBrakeDist || 145;
+    const blockDisembarkSec = cfg.blockDisembarkSec || 1.35;
+    const nightFactor = (state.atmosphere && state.atmosphere.nightFactor) || 0;
+    const visionRangeBase = (cfg.visionRange || 250) * (1 - nightFactor * (1 - (cfg.visionNightMult != null ? cfg.visionNightMult : 0.68)));
+    const visionHalf = cfg.visionHalfAngle != null ? cfg.visionHalfAngle : 0.83;
+
+    const p = state.players[0];
+    const rCivs = state.roamingCivs || [];
+    const sCivs = state.civilians || [];
+    const cops = state.cops || [];
+
+    for (let i = 0; i < list.length; i++) {
+      const cr = list[i];
+      const hL = (cr.length || 144) * 0.5;
+      const hW = (cr.width || 62) * 0.5;
+      if (cr.lightbarActive) {
+        cr.lightbarPhase += dt * (cr.state === "responding" ? 13 : 9.5);
+      } else {
+        cr.lightbarPhase = 0;
+      }
+
+      if (cr.state === "parked_alert") {
+        cr.speed = 0;
+        cr.vx = 0;
+        cr.vy = 0;
+        cr.braking = false;
+        cr.steerAngle += (0 - cr.steerAngle) * clamp(dt * 8, 0, 1);
+        cr.lightbarActive = true;
+        if (cr.sirenActive) {
+          cr.sirenExitTimer = Math.max(0, cr.sirenExitTimer - dt);
+          if (cr.sirenExitTimer <= 0) {
+            cr.sirenActive = false;
+          }
+        }
+        const linked = cops.find((o) => o.id === cr.officerCopId);
+        if (!linked || linked.dead) {
+          cr.officerDead = true;
+          cr.officerOut = false;
+          cr.officerCopId = null;
+          cr.sirenActive = false;
+          cr.lightbarActive = false;
+          cr.state = "idle_abandoned";
+        }
+        continue;
+      }
+      if (cr.state === "idle_abandoned") {
+        cr.speed = 0;
+        cr.vx = 0;
+        cr.vy = 0;
+        cr.braking = false;
+        continue;
+      }
+
+      const curEdge = graph.edges[cr.edgeId];
+      if (!curEdge) continue;
+
+      // Patrol windshield vision (night- & smoke-attenuated, blocked by walls/doors)
+      if (cr.state === "patrol" && !cr.officerOut && !cr.officerDead) {
+        const fx = Math.cos(cr.angle);
+        const fy = Math.sin(cr.angle);
+        const wx = cr.x + fx * 34;
+        const wy = cr.y + fy * 34;
+        const dToP = dist(wx, wy, p.x, p.y);
+        const effRange = visionRangeBase * (p.sneaking ? 0.8 : 1.0);
+        if (dToP <= effRange) {
+          const angToP = Math.atan2(p.y - wy, p.x - wx);
+          if (Math.abs(angleDiff(cr.angle, angToP)) <= visionHalf) {
+            const hasHeat = state.heatLevel >= 1 || state.heat > 0 || state.committedCrime;
+            const streetCrime =
+              p.aiming ||
+              p.gunCooldown > 0.05 ||
+              (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel" || p.activeAction.kind === "unlock_safe")) ||
+              (state.recentCrimeEvent && (state.time - state.recentCrimeEvent.time) <= 2.5 && dist(p.x, p.y, state.recentCrimeEvent.x, state.recentCrimeEvent.y) <= effRange + 80);
+            if ((hasHeat || streetCrime) && hasLineOfSight(wx, wy, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+              state.spottedThisTick = true;
+              state.committedCrime = true;
+              if (state.heatLevel < 1) addHeat(state, 12, p.x, p.y);
+              initiateCurbsidePullover(cr, graph, p.x, p.y, "street_sighting");
+              addPopup(state, cr.x, cr.y - 36, "SPOTTED!", "#f87171");
+              state.events.push({ type: "alert" });
+            }
+          }
+        }
+      }
+
+      const isEmergency = cr.state === "responding" || cr.state === "pulling_over";
+      const cruiseBase = isEmergency ? responseSpd : patrolSpd;
+      let targetSpd = cruiseBase * (curEdge.speedFactor != null ? curEdge.speedFactor : 1.0);
+
+      // Peek upcoming edge for smooth turn pre-braking
+      let nextEdgeId = -1;
+      if ((cr.state === "responding" || cr.state === "pulling_over") && cr.routeIndex < cr.routeEdgeIds.length) {
+        nextEdgeId = cr.routeEdgeIds[cr.routeIndex];
+      } else {
+        const out = graph.nodes[curEdge.to].outEdges || [];
+        if (out.length === 1) nextEdgeId = out[0];
+        else if (cr._plannedNextEdge >= 0 && out.includes(cr._plannedNextEdge)) nextEdgeId = cr._plannedNextEdge;
+        else {
+          cr._plannedNextEdge = pickNextCruiserPatrolEdge(graph, cr, curEdge);
+          nextEdgeId = cr._plannedNextEdge;
+        }
+      }
+      const distToEdgeEnd = Math.max(0, curEdge.length - cr.edgeS);
+      if (nextEdgeId >= 0 && graph.edges[nextEdgeId] && distToEdgeEnd < 160) {
+        const nextSpd = cruiseBase * (graph.edges[nextEdgeId].speedFactor != null ? graph.edges[nextEdgeId].speedFactor : 1.0);
+        if (nextSpd < targetSpd) {
+          const decelUse = isEmergency ? decelE : decelN;
+          const allowed = Math.sqrt(Math.max(0, nextSpd * nextSpd + 2 * decelUse * Math.max(0, distToEdgeEnd - 12)));
+          targetSpd = Math.min(targetSpd, allowed);
+        }
+      }
+
+      // Pull-over curbside braking & lateral lane pull
+      if ((cr.state === "responding" || cr.state === "pulling_over") && curEdge.id === cr.targetEdgeId) {
+        const rem = cr.targetEdgeS - cr.edgeS;
+        if (rem <= 180) {
+          cr.targetLateralOffset = curbPullLat;
+          cr.state = "pulling_over";
+          const allowed = Math.sqrt(Math.max(0, 2 * decelE * Math.max(0, rem - 8)));
+          targetSpd = Math.min(targetSpd, allowed);
+          if (rem <= 16 && cr.speed <= 18) {
+            cr.edgeS = Math.min(curEdge.length - 48, cr.targetEdgeS);
+            cr.lateralOffset = cr.targetLateralOffset;
+            const fp = sampleRoadEdge(curEdge, cr.edgeS, cr.lateralOffset);
+            cr.x = fp.x;
+            cr.y = fp.y;
+            cr.angle = fp.angle;
+            disembarkCruiserOfficer(state, cr);
+            continue;
+          }
+        } else {
+          cr.targetLateralOffset = 0;
         }
       } else {
-        cop.captureProgress = Math.max(0, cop.captureProgress - dt * 1.2);
+        cr.targetLateralOffset = 0;
+      }
+
+      // Pedestrian, officer, and other-cruiser safety braking
+      const cosA = Math.cos(cr.angle);
+      const sinA = Math.sin(cr.angle);
+      let obstacleBraking = false;
+      const checkActorAhead = (ax, ay, extraPad) => {
+        const dx = ax - cr.x;
+        const dy = ay - cr.y;
+        const lf = dx * cosA + dy * sinA;
+        const lr = -dx * sinA + dy * cosA;
+        if (lf > hL - 6 && lf < hL + pedBrakeDist && Math.abs(lr) <= hW + extraPad) {
+          const gap = Math.max(0, lf - (hL + extraPad + 14));
+          const allowed = gap <= 2 ? 0 : Math.sqrt(2 * decelE * gap);
+          if (allowed < targetSpd) {
+            targetSpd = allowed;
+            obstacleBraking = true;
+          }
+        }
+      };
+      for (let j = 0; j < rCivs.length; j++) {
+        const rc = rCivs[j];
+        if (!rc.dead && !(rc.knockoutTimer > 0)) checkActorAhead(rc.x, rc.y, 20);
+      }
+      for (let j = 0; j < sCivs.length; j++) {
+        const sc = sCivs[j];
+        if (!sc.dead && !(sc.knockoutTimer > 0)) checkActorAhead(sc.x, sc.y, 20);
+      }
+      for (let j = 0; j < cops.length; j++) {
+        const cp = cops[j];
+        if (!cp.dead && cp.cruiserId !== cr.id) checkActorAhead(cp.x, cp.y, 20);
+      }
+      let waitingOnCruiser = false;
+      for (let j = 0; j < list.length; j++) {
+        if (i === j) continue;
+        const o = list[j];
+        const dx = o.x - cr.x;
+        const dy = o.y - cr.y;
+        const lf = dx * cosA + dy * sinA;
+        const lr = -dx * sinA + dy * cosA;
+        if (lf > 0 && lf < (cr.length || 144) + 75 && Math.abs(lr) <= (cr.width || 62) + 18) {
+          if (i < j && cr.waitTimer > 1.5 && o.speed < 12) continue; // deterministic deadlock breaker
+          const gap = Math.max(0, lf - ((cr.length || 144) + 28));
+          const allowed = gap <= 2 ? 0 : Math.sqrt(2 * decelE * gap);
+          if (allowed < targetSpd) {
+            targetSpd = allowed;
+            obstacleBraking = true;
+            waitingOnCruiser = true;
+          }
+        }
+      }
+      cr.waitTimer = waitingOnCruiser && cr.speed < 15 ? (cr.waitTimer || 0) + dt : 0;
+
+      // Player ahead braking check (push handled in resolvePlayerCruiserCollisions)
+      {
+        const dx = p.x - cr.x;
+        const dy = p.y - cr.y;
+        const lf = dx * cosA + dy * sinA;
+        const lr = -dx * sinA + dy * cosA;
+        if (lf > hL - 6 && lf < hL + 92 && Math.abs(lr) <= hW + (p.radius || 13) + 10) {
+          const gap = Math.max(0, lf - (hL + (p.radius || 13) + 4));
+          const allowed = gap <= 2 ? 0 : Math.sqrt(2 * decelE * gap);
+          if (allowed < targetSpd) {
+            targetSpd = allowed;
+            obstacleBraking = true;
+          }
+          cr.blockTimer = (cr.blockTimer || 0) + dt;
+        } else {
+          cr.blockTimer = Math.max(0, (cr.blockTimer || 0) - dt * 0.6);
+        }
+        // 0-Heat blocking stays non-hostile (brake + non-lethal lateral push only).
+        // Escalate to pullover/disembark only when player has Heat or committed a crime.
+        if (
+          cr.state === "patrol" &&
+          !cr.officerOut &&
+          cr.blockTimer > 0.25 &&
+          (state.heat > 0 || state.heatLevel >= 1 || state.committedCrime)
+        ) {
+          initiateCurbsidePullover(cr, graph, p.x, p.y, "blocking");
+        }
+      }
+
+      // Smooth speed integration
+      const prevSpd = cr.speed;
+      if (targetSpd > cr.speed) {
+        cr.speed = Math.min(targetSpd, cr.speed + (isEmergency ? accelE : accelN) * dt);
+        cr.braking = false;
+      } else {
+        cr.speed = Math.max(targetSpd, cr.speed - (isEmergency ? decelE : decelN) * dt);
+        cr.braking = obstacleBraking || (prevSpd - cr.speed) > 4;
+      }
+
+      // Smooth lateral lane / curbside merge (zero snapping)
+      const latDelta = cr.targetLateralOffset - cr.lateralOffset;
+      const maxLatStep = Math.max(20, cr.speed * 0.45) * dt;
+      if (Math.abs(latDelta) <= maxLatStep) cr.lateralOffset = cr.targetLateralOffset;
+      else cr.lateralOffset += Math.sign(latDelta) * maxLatStep;
+
+      // Advance along road lane graph (preserving leftover distance across seamless arcs)
+      let adv = cr.speed * dt;
+      cr.wheelSpin = (cr.wheelSpin || 0) + adv / 10.2;
+      let edgeRef = curEdge;
+      let safety = 0;
+      while (adv > 0 && safety++ < 4) {
+        const rem = edgeRef.length - cr.edgeS;
+        if (adv < rem) {
+          cr.edgeS += adv;
+          adv = 0;
+        } else {
+          adv -= rem;
+          cr.edgeS = 0;
+          let pickedNext = -1;
+          if ((cr.state === "responding" || cr.state === "pulling_over") && cr.routeIndex < cr.routeEdgeIds.length) {
+            pickedNext = cr.routeEdgeIds[cr.routeIndex++];
+          } else if (cr._plannedNextEdge >= 0 && (graph.nodes[edgeRef.to].outEdges || []).includes(cr._plannedNextEdge)) {
+            pickedNext = cr._plannedNextEdge;
+            cr._plannedNextEdge = -1;
+          } else {
+            pickedNext = pickNextCruiserPatrolEdge(graph, cr, edgeRef);
+          }
+          if (pickedNext < 0 || !graph.edges[pickedNext]) {
+            cr.edgeS = edgeRef.length;
+            cr.speed = 0;
+            break;
+          }
+          cr.edgeId = pickedNext;
+          edgeRef = graph.edges[pickedNext];
+          if (cr.state === "pulling_over" && edgeRef.id === cr.targetEdgeId && cr.targetEdgeS <= 0) {
+            cr.targetEdgeS = Math.min(edgeRef.length - 65, 110);
+          }
+        }
+      }
+
+      const prevX = cr.x;
+      const prevY = cr.y;
+      const sample = sampleRoadEdge(edgeRef, cr.edgeS, edgeRef.isCurved ? 0 : cr.lateralOffset);
+      const steerErr = angleDiff(cr.angle, sample.angle);
+      cr.steerAngle = clamp(edgeRef.isCurved ? (edgeRef.deltaAngle > 0 ? 0.34 : -0.34) : steerErr * 1.4, -0.45, 0.45);
+      cr.x = sample.x;
+      cr.y = sample.y;
+      cr.angle = sample.angle;
+      cr.vx = dt > 1e-4 ? (cr.x - prevX) / dt : Math.cos(cr.angle) * cr.speed;
+      cr.vy = dt > 1e-4 ? (cr.y - prevY) / dt : Math.sin(cr.angle) * cr.speed;
+    }
+  }
+
+  function resolvePlayerCruiserCollisions(state, dt) {
+    const list = state.cruisers;
+    if (!list || !list.length) return;
+    const p = state.players[0];
+    const bp = state.blueprint;
+    const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.cruisers) || {};
+    const pushSpd = cfg.blockPushSpeed || 165;
+    for (let i = 0; i < list.length; i++) {
+      const cr = list[i];
+      const hL = (cr.length || 144) * 0.5;
+      const hW = (cr.width || 62) * 0.5;
+      const hit = resolveCircleOBB(p, cr.x, cr.y, cr.angle, hL, hW, true);
+      if (hit) {
+        if (cr.speed > 10) {
+          const cosA = Math.cos(cr.angle);
+          const sinA = Math.sin(cr.angle);
+          const lr = -(p.x - cr.x) * sinA + (p.y - cr.y) * cosA;
+          const sideSign = lr >= 0 ? 1 : -1;
+          // Gentle non-lethal lateral push out of the traffic lane (never deals damage)
+          moveEntityWithCollisions(p, -sinA * sideSign * pushSpd, cosA * sideSign * pushSpd, dt, bp, state.lockedDoors);
+          cr.blockTimer = (cr.blockTimer || 0) + dt * 1.5;
+        } else {
+          moveEntityWithCollisions(p, 0, 0, 0, bp, state.lockedDoors);
+        }
       }
     }
   }
@@ -5380,6 +6388,8 @@
       updateCameras(state, stepDt);
       updateCivilians(state, stepDt);
       updateRoamingCivilians(state, stepDt);
+      updateCruisers(state, stepDt);
+      resolvePlayerCruiserCollisions(state, stepDt);
       updateCops(state, stepDt);
       if (state.mode !== "playing") return;
 
@@ -5504,6 +6514,10 @@
     triggerLightning,
     isPointInsideBuilding,
     computeRoamingCivCount,
-    createRoamingCivilians
+    createRoamingCivilians,
+    dispatchNearestCruiser,
+    findNearestCurbsideDropoff,
+    findCruiserRoadPath,
+    resolveCircleOBB
   };
 })();

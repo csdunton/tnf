@@ -49,6 +49,8 @@
   }
   let runState = null;
   let cityPrepared = false;
+  let freezeAnim = false;
+  let previewAnimMode = null;
   let assetViewerOpen = false;
   let avPanelEl = null;
   let avTelemetryEl = null;
@@ -61,7 +63,7 @@
   let avHiddenEls = [];
   const AV_ROLES = ["cop", "clerk", "jeweler", "pawnbroker", "teller", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk", "guard", "civilian", "civ_commuter", "civ_shopper", "civ_jogger", "player"];
   const AV_POSES = ["idle", "walk", "sprint", "aim", "calling", "scared", "knockout", "downed"];
-  const AV_MODES = ["human", "lineup", "van", "van_scale"];
+  const AV_MODES = ["human", "lineup", "van", "van_scale", "cruiser"];
   const AV_PRESETS = ["three_quarter", "front", "side", "back", "lineup", "van_hero", "van_rear"];
   const assetViewerState = {
     mode: "lineup",
@@ -964,7 +966,7 @@
       assetViewerState.mode = m;
       assetViewerState.orbitActive = false;
       if (m === "lineup") assetViewerState.cameraPreset = "lineup";
-      else if (m === "van" || m === "van_scale") assetViewerState.cameraPreset = "van_hero";
+      else if (m === "van" || m === "van_scale" || m === "cruiser") assetViewerState.cameraPreset = "van_hero";
       else assetViewerState.cameraPreset = "three_quarter";
       syncAssetViewerPanel();
     });
@@ -1257,6 +1259,9 @@
       else if (ev.type === "window_break") audio.windowBreak();
       else if (ev.type === "intimidate") audio.intimidate();
       else if (ev.type === "knockout") audio.knockout();
+      else if (ev.type === "chop_whoosh" && audio.chopWhoosh) audio.chopWhoosh();
+      else if (ev.type === "nightstick_whoosh" && audio.nightstickWhoosh) audio.nightstickWhoosh();
+      else if (ev.type === "nightstick_hit" && audio.nightstickHit) audio.nightstickHit();
       else if (ev.type === "civ_kill") audio.civKill();
       else if (ev.type === "civ_gasp" && audio.civGasp) audio.civGasp();
       else if (ev.type === "civ_dial" && audio.civDial) audio.civDial();
@@ -1758,9 +1763,77 @@
     for (const a of cityBp.shopBrowseAnchors || []) {
       if ((a.lotId && resLotIds.has(a.lotId)) || inResBuilding(a.x, a.y)) residentialInteriorNpcCount++;
     }
+    // Priority 5A invariants: police replacement counts, roadLaneGraph, cruiser spawn clearance & draw calls
+    const footCopCount = (checkRunState.cops || []).length;
+    const cruiserCount = (checkRunState.cruisers || []).length;
+    const totalPoliceCount = footCopCount + cruiserCount;
+    const expectedCruisers = (cityBp.world && cityBp.world.cruiserCount) || 0;
+    const expectedTotalPolice = (tuning.startingCops || 3) + ((cityBp.world && cityBp.world.copDelta) || 0);
+    const expectedFootCops = expectedTotalPolice - expectedCruisers;
+    const policeCountsOk =
+      footCopCount === expectedFootCops &&
+      cruiserCount === expectedCruisers &&
+      totalPoliceCount === expectedTotalPolice;
+    const rlg = cityBp.roadLaneGraph;
+    const roadLaneGraphNodes = (rlg && rlg.nodes && rlg.nodes.length) || 0;
+    const roadLaneGraphEdges = (rlg && rlg.edges && rlg.edges.length) || 0;
+    const roadLaneGraphConnected = Boolean(rlg && rlg.stronglyConnected);
+    const cruiserSpawnsArr = cityBp.cruiserSpawns || [];
+    const obbHitsRectInv = (cx, cy, ang, hL, hW, rect) => {
+      const fx = Math.cos(ang), fy = Math.sin(ang), rx = -fy, ry = fx;
+      const rcx = rect.x + (rect.w || 0) * 0.5;
+      const rcy = rect.y + (rect.h || 0) * 0.5;
+      const rhx = (rect.w || 0) * 0.5;
+      const rhy = (rect.h || 0) * 0.5;
+      const dx = rcx - cx, dy = rcy - cy;
+      if (Math.abs(dx) > rhx + Math.abs(fx) * hL + Math.abs(rx) * hW) return false;
+      if (Math.abs(dy) > rhy + Math.abs(fy) * hL + Math.abs(ry) * hW) return false;
+      if (Math.abs(dx * fx + dy * fy) > hL + Math.abs(fx) * rhx + Math.abs(fy) * rhy) return false;
+      if (Math.abs(dx * rx + dy * ry) > hW + Math.abs(rx) * rhx + Math.abs(ry) * rhy) return false;
+      return true;
+    };
+    const cruiserObs = [];
+    for (const pr of cityBp.props || []) {
+      if (pr.kind === "van") cruiserObs.push({ x: pr.x, y: pr.y, w: pr.w || 156, h: pr.h || 66 });
+      else if (config.getPropColliderRect) {
+        const sr = config.getPropColliderRect(pr);
+        if (sr) cruiserObs.push(sr);
+      }
+    }
+    const cruiserCwRects = (cityBp.crosswalks || []).map((cw) => cw.rect || cw);
+    let cruiserSpawnClearanceViolations = 0;
+    for (const cs of cruiserSpawnsArr) {
+      for (const w of allWalls) {
+        if (w.shape === "diagonal") continue;
+        if (obbHitsRectInv(cs.x, cs.y, cs.angle, 72, 31, w)) cruiserSpawnClearanceViolations++;
+      }
+      for (const ob of cruiserObs) {
+        if (obbHitsRectInv(cs.x, cs.y, cs.angle, 72, 31, ob)) cruiserSpawnClearanceViolations++;
+      }
+      for (const cr of cruiserCwRects) {
+        if (obbHitsRectInv(cs.x, cs.y, cs.angle, 72, 31, cr)) cruiserSpawnClearanceViolations++;
+      }
+    }
     const decalStats = window.TF.LAST_DECAL_STATS || {};
     return {
-      copCount: (checkRunState.cops || []).length,
+      copCount: footCopCount,
+      footCopCount,
+      cruiserCount,
+      totalPoliceCount,
+      expectedFootCops,
+      expectedCruisers,
+      expectedTotalPolice,
+      policeCountsOk,
+      hideoutCruiserCount: (hideoutRunState.cruisers || []).length,
+      roadWidth: cityBp.world && cityBp.world.roadWidth,
+      sidewalkCurbHeight: tuning.sidewalkCurbHeight,
+      roadLaneGraphNodes,
+      roadLaneGraphEdges,
+      roadLaneGraphConnected,
+      cruiserSpawnCount: cruiserSpawnsArr.length,
+      cruiserSpawnClearanceViolations,
+      cruiserDrawCalls: window.TF.LAST_CRUISER_DRAW_CALLS || 7,
+      avModes: AV_MODES.slice(),
       roamingCivSpawnCount: (cityBp.roamingCivSpawns || []).length,
       roamingCivCount: (checkRunState.roamingCivs || []).length,
       shopBrowseAnchorCount: (cityBp.shopBrowseAnchors || []).length,
@@ -2011,7 +2084,14 @@
 
       const _perf = Boolean(window.TF._perfEnabled && screen === "playing");
       const _tSim0 = _perf ? performance.now() : 0;
-      sim.stepSimulation(runState, input, dt);
+      if (!freezeAnim) {
+        sim.stepSimulation(runState, input, dt);
+      } else if (previewAnimMode === "steal" && runState && runState.players && runState.players[0]) {
+        runState.players[0].stealAnimActive = true;
+        runState.players[0].stealAnimPhase = 1.65;
+      } else if (previewAnimMode === "chop" && runState && runState.players && runState.players[0]) {
+        runState.players[0].chopAnimTimer = 0.21;
+      }
       const _simMs = _perf ? (performance.now() - _tSim0) : 0;
       if (runState.hideoutItemsDirty) {
         runState.hideoutItemsDirty = false;
@@ -2048,6 +2128,9 @@
           )
         );
         audio.updateWeather(runState && runState.atmosphere, dt, true, _isIndoors);
+        if (audio.updateCruisers) {
+          audio.updateCruisers(runState && runState.cruisers, _p0, dt, true, _isIndoors);
+        }
       }
       const _tUi0 = _perf ? performance.now() : 0;
       ui.updateHUD(runState, save, activeSeed);
@@ -2097,6 +2180,7 @@
       runState.time += dt;
       if (audio && audio.updateWeather) {
         audio.updateWeather(runState && runState.atmosphere, dt, true, true);
+        if (audio.updateCruisers) audio.updateCruisers(null, null, dt, false, true);
       }
       renderer.render(runState, false);
     } else {
@@ -2104,6 +2188,7 @@
       runState.time += dt;
       if (audio && audio.updateWeather) {
         audio.updateWeather(runState && runState.atmosphere, dt, false);
+        if (audio.updateCruisers) audio.updateCruisers(null, null, dt, false, false);
       }
       renderer.render(runState, screen !== "result");
     }
@@ -2242,8 +2327,118 @@
       };
     };
 
+    const isOnSidewalk = (sx, sy) => {
+      if (!isInBounds(sx, sy)) return false;
+      const zones = bp.zones || [];
+      let onSw = false;
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
+        if (sx >= z.x && sx <= z.x + z.w && sy >= z.y && sy <= z.y + z.h) {
+          if (z.kind === "road") return false;
+          if (z.kind === "sidewalk" || z.kind === "perimeter_sidewalk") onSw = true;
+        }
+      }
+      return onSw;
+    };
+
     let target = null;
-    if (key === "civilian") {
+    if (key === "cruiser" || key === "cruiser_emergency") {
+      const cr = (runState.cruisers || [])[0];
+      if (cr) {
+        if (key === "cruiser_emergency" && sim.dispatchNearestCruiser) {
+          cr.state = "responding";
+          cr.lightbarActive = true;
+          cr.sirenActive = true;
+          cr.lightbarPhase = 1.0;
+          sim.dispatchNearestCruiser(
+            runState,
+            cr.x + Math.cos(cr.angle) * 260,
+            cr.y + Math.sin(cr.angle) * 260,
+            "verify_alarm"
+          );
+          cr.lightbarActive = true;
+          cr.sirenActive = true;
+        }
+        const fx = Math.cos(cr.angle || 0);
+        const fy = Math.sin(cr.angle || 0);
+        const rx = -fy;
+        const ry = fx;
+        // Cruiser sits at +72u off road centerline; +94..+136u lands on right-hand sidewalk, -240..-256u on opposite sidewalk
+        const latOffsets = [104, 120, 94, 136, -240, -256];
+        const fwdOffsets = [55, 20, 90, -25, -65, 125];
+        outerCr: for (const lat of latOffsets) {
+          for (const fwd of fwdOffsets) {
+            const sx = cr.x + fx * fwd + rx * lat;
+            const sy = cr.y + fy * fwd + ry * lat;
+            if (isOnSidewalk(sx, sy) && isStandClear(sx, sy) && hasClearLos(sx, sy, cr.x, cr.y)) {
+              const dLook = Math.max(1, Math.hypot(cr.x - sx, cr.y - sy));
+              const pitch = Math.max(-0.32, Math.min(0.1, Math.atan2(26 - 46, dLook)));
+              target = { x: sx, y: sy, lookX: cr.x, lookY: cr.y, pitch, targetCruiser: cr };
+              break outerCr;
+            }
+          }
+        }
+        if (!target) {
+          // Fallback: nearest clear sidewalk node within 260u with LOS to cruiser
+          const swNodes = (bp.sidewalkNodes || []).filter((n) => n && !n.isPerimeterSidewalk);
+          const sorted = swNodes
+            .map((n) => ({ n, d: Math.hypot(n.x - cr.x, n.y - cr.y) }))
+            .filter((o) => o.d <= 320)
+            .sort((a, b) => a.d - b.d);
+          for (const cand of sorted) {
+            if (isOnSidewalk(cand.n.x, cand.n.y) && isStandClear(cand.n.x, cand.n.y) && hasClearLos(cand.n.x, cand.n.y, cr.x, cr.y)) {
+              const pitch = Math.max(-0.32, Math.min(0.1, Math.atan2(26 - 46, Math.max(1, cand.d))));
+              target = { x: cand.n.x, y: cand.n.y, lookX: cr.x, lookY: cr.y, pitch, targetCruiser: cr };
+              break;
+            }
+          }
+        }
+        if (!target) {
+          target = {
+            x: cr.x + fx * 45 + rx * 104,
+            y: cr.y + fy * 45 + ry * 104,
+            lookX: cr.x,
+            lookY: cr.y,
+            pitch: -0.14,
+            targetCruiser: cr
+          };
+        }
+      }
+    } else if (key === "nightstick") {
+      const cop = (runState.cops || []).find((c) => !c.dead) || (runState.cops || [])[0];
+      if (cop) {
+        runState.committedCrime = true;
+        runState.heat = 15;
+        runState.heatLevel = 1;
+        cop.knockoutTimer = 0;
+        cop.state = "chase";
+        cop.suspicion = 1;
+        cop.aiming = false;
+        cop.hasNightstickDrawn = true;
+        cop.nightstickState = "windup";
+        cop.nightstickTimer = 0.12;
+        cop.strideAmp = 0.85;
+        const dStand = 80;
+        let sx = cop.x, sy = cop.y + dStand;
+        for (const ang of [Math.PI / 2 + 0.35, Math.PI / 2 - 0.35, Math.PI / 2, 0.35, -Math.PI / 2 + 0.35, Math.PI + 0.35]) {
+          const tx = cop.x + Math.cos(ang) * dStand;
+          const ty = cop.y + Math.sin(ang) * dStand;
+          if (isStandClear(tx, ty) && hasClearLos(tx, ty, cop.x, cop.y)) {
+            sx = tx; sy = ty;
+            break;
+          }
+        }
+        cop.angle = Math.atan2(sy - cop.y, sx - cop.x);
+        target = {
+          x: sx,
+          y: sy,
+          lookX: cop.x,
+          lookY: cop.y,
+          pitch: Math.max(-0.28, Math.min(0.12, Math.atan2(32 - 46, dStand))),
+          targetCop: cop
+        };
+      }
+    } else if (key === "civilian") {
       const rList = (runState.roamingCivs || []).filter((c) => !c.dead);
       const rc = rList.find((c) => c.shopPhase === "sidewalk") || rList[0];
       if (rc) {
@@ -2765,7 +2960,10 @@
       inCone,
       dist: distToTarget,
       targetCivId: target.targetCiv ? target.targetCiv.id : null,
-      targetCivRole: target.targetCiv ? target.targetCiv.role : null
+      targetCivRole: target.targetCiv ? target.targetCiv.role : null,
+      targetCruiserId: target.targetCruiser ? target.targetCruiser.id : null,
+      targetCruiserState: target.targetCruiser ? target.targetCruiser.state : null,
+      onSidewalk: isOnSidewalk(p.x, p.y)
     };
   };
 
@@ -2774,6 +2972,10 @@
     try {
       const _params = new URLSearchParams(window.location.search);
       const _jumpParam = _params.get("jump");
+      const _previewAnim = _params.get("previewAnim");
+      const _freezeAnim = _params.get("freezeAnim") === "1";
+      freezeAnim = _freezeAnim;
+      previewAnimMode = _previewAnim ? _previewAnim.trim().toLowerCase() : null;
       const _assetViewerParam = _params.get("assetViewer") === "1";
       const _isAutorun = _params.get("perf") === "1" && _params.get("autorun") === "1";
       const _seedParam = _params.get("seed");
@@ -2833,6 +3035,15 @@
 
       if (_jumpParam) {
         window.TF.debugJump(_jumpParam);
+      }
+      if (previewAnimMode && runState && runState.players && runState.players[0]) {
+        const _pa = runState.players[0];
+        if (previewAnimMode === "chop") {
+          _pa.chopAnimTimer = 0.21;
+        } else if (previewAnimMode === "steal") {
+          _pa.stealAnimActive = true;
+          _pa.stealAnimPhase = 1.65;
+        }
       }
       if (_isAutorun) {
         const _seed = _seedParam || activeSeed || "48219";

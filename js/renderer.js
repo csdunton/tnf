@@ -8486,33 +8486,41 @@
 
       // Pelvis bridging hips & lower torso
       const pelvis = track(slots.pantsSolid, new THREE.Mesh(humanTorsoGeo, m.pantsSolidMat));
+      pelvis.name = `${role}_pelvis`;
       pelvis.position.set(0, 23.0, 0);
       pelvis.scale.set(4.5, 4.0, 7.6);
       bodyPivot.add(pelvis);
 
       // Legs: Hip -> Thigh -> Knee pivot -> Shin -> Shoe (solid uniform pants unless v.shorts)
       function buildLeg(zOffset) {
+        const legTag = zOffset < 0 ? "L" : "R";
         const leg = new THREE.Group();
+        leg.name = `${role}_leg${legTag}`;
         leg.position.set(0, 23.0, zOffset);
 
         const hipJoint = track(slots.pantsSolid, new THREE.Mesh(humanJointGeo, m.pantsSolidMat));
+        hipJoint.name = `${role}_hipJoint${legTag}`;
         hipJoint.scale.set(2.15, 2.05, 2.1);
         leg.add(hipJoint);
 
         const thigh = track(slots.pantsSolid, new THREE.Mesh(humanLimbGeo, m.pantsSolidMat));
+        thigh.name = `${role}_thigh${legTag}`;
         thigh.position.set(0, -5.2, 0);
         thigh.scale.set(3.0, 11.6, 2.95);
         leg.add(thigh);
 
         const knee = new THREE.Group();
+        knee.name = `${role}_knee${legTag}`;
         knee.position.set(0, -11.2, 0);
         leg.add(knee);
 
         const kneeJoint = track(slots.shin, new THREE.Mesh(humanJointGeo, m.shinMat));
+        kneeJoint.name = `${role}_kneeJoint${legTag}`;
         kneeJoint.scale.set(1.90, 1.82, 1.86);
         knee.add(kneeJoint);
 
         const shin = track(slots.shin, new THREE.Mesh(humanLimbGeo, m.shinMat));
+        shin.name = `${role}_shin${legTag}`;
         shin.position.set(0, -4.6, 0);
         shin.scale.set(2.65, 10.6, 2.6);
         knee.add(shin);
@@ -8583,33 +8591,41 @@
 
       // Arms: Shoulder -> Upper arm -> Elbow pivot -> Forearm -> Hand
       function buildArm(zOffset) {
+        const armTag = zOffset < 0 ? "L" : "R";
         const arm = new THREE.Group();
+        arm.name = `${role}_arm${armTag}`;
         arm.position.set(0, 15.2, zOffset);
 
         const shoulderCap = track(slots.sleeve, new THREE.Mesh(humanShoulderCapGeo, m.sleeveMat));
+        shoulderCap.name = `${role}_shoulderCap${armTag}`;
         shoulderCap.position.set(0, -0.05, 0);
         shoulderCap.scale.set(2.22, 1.55, 2.22);
         arm.add(shoulderCap);
 
         const upperArm = track(slots.sleeve, new THREE.Mesh(humanLimbGeo, m.sleeveMat));
+        upperArm.name = `${role}_upperArm${armTag}`;
         upperArm.position.set(0, -4.1, 0);
         upperArm.scale.set(2.22, 8.2, 2.22);
         arm.add(upperArm);
 
         const elbow = new THREE.Group();
+        elbow.name = `${role}_elbow${armTag}`;
         elbow.position.set(0, -8.2, 0);
         arm.add(elbow);
 
         const elbowJoint = track(slots.forearm, new THREE.Mesh(humanJointGeo, m.forearmMat));
+        elbowJoint.name = `${role}_elbowJoint${armTag}`;
         elbowJoint.scale.set(1.50, 1.46, 1.48);
         elbow.add(elbowJoint);
 
         const forearm = track(slots.forearm, new THREE.Mesh(humanLimbGeo, m.forearmMat));
+        forearm.name = `${role}_forearm${armTag}`;
         forearm.position.set(0, -3.4, 0);
         forearm.scale.set(1.95, 8.0, 1.92);
         elbow.add(forearm);
 
         const hand = track(slots.skin, new THREE.Mesh(lowPolySphereGeo, m.skinMat));
+        hand.name = `${role}_hand${armTag}`;
         hand.position.set(0.2, -8.0, 0);
         hand.scale.set(1.65, 1.85, 1.45);
         elbow.add(hand);
@@ -8621,9 +8637,43 @@
       const { arm: armR, elbow: elbowR } = buildArm(7.75);
 
       let gunMesh = null;
+      let batonMesh = null;
       let phoneMesh = null;
       let sirenL = null;
       let sirenR = null;
+
+      function attachNightstick(elbowPivot) {
+        const g = new THREE.Group();
+        g.name = "cop_batonGroup";
+        g.position.set(0.35, -8.4, 0.2);
+        const batonMat = getSimpleMat("copBaton", 0x111827);
+        const gripMat = getSimpleMat("copBatonGrip", 0x1f2937);
+        // Handle held in fist, long matte-black shaft extending along local -Y (forward when arm raised)
+        const handle = new THREE.Mesh(unitCylGeo, gripMat);
+        handle.name = "cop_batonHandle";
+        handle.position.set(0, -1.5, 0);
+        handle.scale.set(1.05, 5.4, 1.05);
+        g.add(handle);
+        const collar = new THREE.Mesh(unitCylGeo, gripMat);
+        collar.name = "cop_batonCollar";
+        collar.position.set(0, -4.4, 0);
+        collar.scale.set(1.35, 1.2, 1.35);
+        g.add(collar);
+        const shaft = new THREE.Mesh(unitCylGeo, batonMat);
+        shaft.name = "cop_batonShaft";
+        shaft.position.set(0, -10.5, 0);
+        shaft.scale.set(0.95, 12.6, 0.95);
+        g.add(shaft);
+        const sideHandle = new THREE.Mesh(unitCylGeo, gripMat);
+        sideHandle.name = "cop_batonSideHandle";
+        sideHandle.position.set(-1.7, -4.2, 0);
+        sideHandle.rotation.z = Math.PI / 2;
+        sideHandle.scale.set(0.75, 3.8, 0.75);
+        g.add(sideHandle);
+        g.visible = false;
+        elbowPivot.add(g);
+        return g;
+      }
 
       function attachPistol(elbowPivot) {
         const g = new THREE.Group();
@@ -8676,6 +8726,7 @@
         torsoGroup.add(buckle);
 
         gunMesh = attachPistol(elbowR);
+        batonMesh = attachNightstick(elbowR);
 
         sirenL = new THREE.Mesh(lowPolySphereGeo, getBasicMat("sirenR", 0xef4444));
         sirenL.position.set(0, 19.8, -7.8);
@@ -8750,6 +8801,7 @@
         elbowL,
         elbowR,
         gunMesh,
+        batonMesh,
         phoneMesh,
         sirenL,
         sirenR,
@@ -8785,6 +8837,7 @@
         fig.elbowL.rotation.z = 0.45;
         fig.elbowR.rotation.z = 0.30;
         if (fig.gunMesh) fig.gunMesh.visible = false;
+        if (fig.batonMesh) fig.batonMesh.visible = false;
         if (fig.phoneMesh) fig.phoneMesh.visible = false;
         if (fig.sirenL) fig.sirenL.visible = false;
         if (fig.sirenR) fig.sirenR.visible = false;
@@ -8815,6 +8868,8 @@
 
       if (role === "cop") {
         const aiming = Boolean(entity.aiming);
+        const nsState = entity.nightstickState || "idle";
+        const batonActive = !aiming && (Boolean(entity.hasNightstickDrawn) || nsState === "windup" || nsState === "swing");
         if (aiming) {
           fig.armR.rotation.z = 1.38;
           fig.elbowR.rotation.z = 0.19;
@@ -8822,8 +8877,34 @@
           fig.armL.rotation.z = 1.24;
           fig.elbowL.rotation.z = 0.36;
           fig.armL.rotation.y = -0.34;
+        } else if (batonActive) {
+          const tmr = entity.nightstickTimer != null ? entity.nightstickTimer : 0;
+          if (nsState === "windup") {
+            const u = Math.max(0, Math.min(1, 1 - tmr / 0.35));
+            // Clearly raised right arm overhead/back telegraphing the nightstick strike
+            fig.armR.rotation.z = 1.65 + u * 0.95;
+            fig.armR.rotation.x = -0.35 * u;
+            fig.elbowR.rotation.z = 0.65 + u * 0.55;
+            fig.torsoGroup.rotation.y = -0.28 * u;
+            fig.armL.rotation.z = 0.55;
+            fig.elbowL.rotation.z = 0.65;
+          } else if (nsState === "swing") {
+            const u = Math.max(0, Math.min(1, 1 - tmr / 0.22));
+            // Fast diagonal downward strike
+            fig.armR.rotation.z = 2.6 - u * 2.2;
+            fig.armR.rotation.x = -0.35 + u * 0.65;
+            fig.elbowR.rotation.z = 1.15 - u * 0.85;
+            fig.torsoGroup.rotation.y = -0.28 + u * 0.62;
+            fig.armL.rotation.z = 0.32;
+            fig.elbowL.rotation.z = 0.45;
+          } else {
+            // Ready-carry stance while closing into melee range
+            fig.armR.rotation.z = 0.62 + armBaseSwing * 0.38;
+            fig.elbowR.rotation.z = 0.68;
+          }
         }
         if (fig.gunMesh) fig.gunMesh.visible = aiming;
+        if (fig.batonMesh) fig.batonMesh.visible = batonActive;
         const chase = entity.state === "chase";
         if (fig.sirenL && fig.sirenR) {
           if (chase) {
@@ -8918,14 +8999,89 @@
     viewmodel.position.set(7.5, -6.2, -11.5);
     camera.add(viewmodel);
 
+    // --- First-person action sleeve & cuff materials (dark jacket, decoupled from player shirt tint) ---
+    const vmJacketMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 });
+    const vmCuffMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+    const _sleeveZ = new THREE.Vector3(0, 0, 1);
+    function addAnchoredSleeve(parent, dirX, dirY, dirZ, length, width, height) {
+      const dir = new THREE.Vector3(dirX, dirY, dirZ).normalize();
+      const mesh = new THREE.Mesh(unitBoxGeo, vmJacketMat);
+      mesh.scale.set(width, height, length);
+      mesh.quaternion.setFromUnitVectors(_sleeveZ, dir);
+      mesh.position.copy(dir).multiplyScalar(length * 0.5);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    // --- First-person karate-chop melee rig (V knockout, origin = wrist) ---
+    const vmChopGroup = new THREE.Group();
+    addAnchoredSleeve(vmChopGroup, 0.58, -0.68, 0.45, 14.0, 1.35, 1.45);
+    const vmChopCuff = new THREE.Mesh(unitBoxGeo, vmCuffMat);
+    vmChopCuff.position.set(0.08, -0.08, 0.35);
+    vmChopCuff.scale.set(1.15, 1.45, 0.75);
+    vmChopGroup.add(vmChopCuff);
+    // Flat knife-edge blade hand (palm inward, pinky edge leading down)
+    const vmChopPalm = new THREE.Mesh(unitBoxGeo, vmHandMat);
+    vmChopPalm.position.set(0.0, 0.05, -1.15);
+    vmChopPalm.scale.set(0.62, 1.85, 2.35);
+    vmChopGroup.add(vmChopPalm);
+    const vmChopFingers = new THREE.Mesh(unitBoxGeo, vmHandMat);
+    vmChopFingers.position.set(0.0, 0.12, -2.95);
+    vmChopFingers.scale.set(0.48, 1.55, 1.65);
+    vmChopGroup.add(vmChopFingers);
+    const vmChopThumb = new THREE.Mesh(unitBoxGeo, vmHandMat);
+    vmChopThumb.position.set(-0.22, 1.05, -1.15);
+    vmChopThumb.scale.set(0.52, 0.62, 1.35);
+    vmChopThumb.rotation.x = 0.25;
+    vmChopGroup.add(vmChopThumb);
+    vmChopGroup.visible = false;
+    camera.add(vmChopGroup);
+
+    // --- First-person dual stealing/rummaging hands rig (Hold E on loot/search/safe/lockpick, origin = wrist) ---
+    const vmStealGroup = new THREE.Group();
+    function buildStealHand(sideSign) {
+      const hg = new THREE.Group();
+      addAnchoredSleeve(hg, sideSign * 0.50, -0.72, 0.48, 13.0, 1.35, 1.25);
+      const cuff = new THREE.Mesh(unitBoxGeo, vmCuffMat);
+      cuff.position.set(sideSign * 0.06, -0.08, 0.30);
+      cuff.scale.set(1.45, 1.15, 0.70);
+      hg.add(cuff);
+      const wrist = new THREE.Mesh(unitBoxGeo, vmHandMat);
+      wrist.position.set(0, -0.05, -1.0);
+      wrist.scale.set(1.55, 0.85, 1.95);
+      hg.add(wrist);
+      // Cupped grabbing fingers curving slightly downward
+      const fingers = new THREE.Mesh(unitBoxGeo, vmHandMat);
+      fingers.position.set(0, -0.35, -2.35);
+      fingers.scale.set(1.42, 0.62, 1.55);
+      fingers.rotation.x = 0.42;
+      hg.add(fingers);
+      const thumb = new THREE.Mesh(unitBoxGeo, vmHandMat);
+      thumb.position.set(-sideSign * 0.78, -0.22, -1.15);
+      thumb.scale.set(0.52, 0.55, 1.25);
+      thumb.rotation.y = sideSign * 0.35;
+      hg.add(thumb);
+      return hg;
+    }
+    const vmStealL = buildStealHand(-1);
+    const vmStealR = buildStealHand(1);
+    vmStealGroup.add(vmStealL, vmStealR);
+    vmStealGroup.visible = false;
+    camera.add(vmStealGroup);
+    let vmStealBlend = 0;
+
     // --- Dynamic entity registries ---
     const copMeshes = new Map();
+    const cruiserMeshes = new Map();
     const civMeshes = new Map();
     const roamingCivMeshes = new Map();
     let roamingShadowIm = null;
     let roamingAnimFrame = 0;
     const ROAMING_SHADOW_CAP = 32;
+    const CRUISER_SHADOW_CAP = 8;
+    const TOTAL_SHADOW_CAP = ROAMING_SHADOW_CAP + CRUISER_SHADOW_CAP;
     const roamingCivCullStats = { total: 0, visible: 0, culled: 0, throttled: 0 };
+    const cruiserCullStats = { total: 0, visible: 0, culled: 0, drawCallsPerCruiser: 0 };
     const _cullFrustum = new THREE.Frustum();
     const _cullProjScreen = new THREE.Matrix4();
     const _cullSphere = new THREE.Sphere();
@@ -8933,6 +9089,279 @@
     const _shadowPos = new THREE.Vector3();
     const _shadowScale = new THREE.Vector3(22, 22, 1);
     const _shadowQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    const _cruiserShadowScale = new THREE.Vector3(154, 70, 1);
+    const _cruiserShadowQuat = new THREE.Quaternion();
+    const _cruiserYawQuat = new THREE.Quaternion();
+    const _yAxis = new THREE.Vector3(0, 1, 0);
+    const _wheelMat4 = new THREE.Matrix4();
+    const _wheelPos = new THREE.Vector3();
+    const _wheelEuler = new THREE.Euler(0, 0, 0, "YXZ");
+    const _wheelQuat = new THREE.Quaternion();
+    const _unitScale = new THREE.Vector3(1, 1, 1);
+
+    // Shared vertex-colored procedural Police Patrol Cruiser geometries (7 day / 8 night draw calls per cruiser)
+    let cruiserSharedAssets = null;
+    function mergeColoredParts(parts) {
+      const posArr = [];
+      const normArr = [];
+      const colArr = [];
+      const tmpV = new THREE.Vector3();
+      const tmpN = new THREE.Vector3();
+      const tmpM = new THREE.Matrix4();
+      const tmpNM = new THREE.Matrix3();
+      const tmpQ = new THREE.Quaternion();
+      const tmpE = new THREE.Euler();
+      const tmpP = new THREE.Vector3();
+      const tmpS = new THREE.Vector3();
+      const tmpC = new THREE.Color();
+
+      for (let i = 0; i < parts.length; i++) {
+        const pt = parts[i];
+        const srcGeo = pt.geo || unitBoxGeo;
+        const pAttr = srcGeo.attributes.position;
+        const nAttr = srcGeo.attributes.normal;
+        const idx = srcGeo.index;
+        tmpP.set(pt.px || 0, pt.py || 0, pt.pz || 0);
+        tmpE.set(pt.rx || 0, pt.ry || 0, pt.rz || 0);
+        tmpQ.setFromEuler(tmpE);
+        tmpS.set(pt.sx != null ? pt.sx : 1, pt.sy != null ? pt.sy : 1, pt.sz != null ? pt.sz : 1);
+        tmpM.compose(tmpP, tmpQ, tmpS);
+        tmpNM.getNormalMatrix(tmpM);
+        tmpC.setHex(pt.color != null ? pt.color : 0xffffff);
+
+        const count = idx ? idx.count : pAttr.count;
+        for (let k = 0; k < count; k++) {
+          const vi = idx ? idx.getX(k) : k;
+          tmpV.fromBufferAttribute(pAttr, vi).applyMatrix4(tmpM);
+          posArr.push(tmpV.x, tmpV.y, tmpV.z);
+          if (nAttr) {
+            tmpN.fromBufferAttribute(nAttr, vi).applyMatrix3(tmpNM).normalize();
+            normArr.push(tmpN.x, tmpN.y, tmpN.z);
+          } else {
+            normArr.push(0, 1, 0);
+          }
+          colArr.push(tmpC.r, tmpC.g, tmpC.b);
+        }
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute("position", new THREE.Float32BufferAttribute(posArr, 3));
+      out.setAttribute("normal", new THREE.Float32BufferAttribute(normArr, 3));
+      out.setAttribute("color", new THREE.Float32BufferAttribute(colArr, 3));
+      out.computeBoundingSphere();
+      return out;
+    }
+
+    function ensureCruiserSharedAssets() {
+      if (cruiserSharedAssets) return cruiserSharedAssets;
+      const BLK = 0x161b24;
+      const BLK_DEEP = 0x0e1218;
+      const WHT = 0xe8edf4;
+      const WHT_ROOF = 0xf1f5f9;
+      const TRIM = 0x2f3744;
+      const SLV = 0x9aa6b6;
+      const GRILLE = 0x10141b;
+      const PLATE = 0xdbe2eb;
+      const GOLD = 0xf5b942;
+
+      const box = (px, py, pz, sx, sy, sz, color, rx = 0, ry = 0, rz = 0) => ({
+        geo: unitBoxGeo, px, py, pz, sx, sy, sz, color, rx, ry, rz
+      });
+      const cyl = (px, py, pz, sx, sy, sz, color, rx = 0, ry = 0, rz = 0) => ({
+        geo: unitCylGeo, px, py, pz, sx, sy, sz, color, rx, ry, rz
+      });
+
+      // Local space: +X forward (-72..+72 = 144u), Z width (-31..+31 = 62u), ground y=0
+      const bodyGeo = mergeColoredParts([
+        // Lower rocker chassis & underbody skirt
+        box(0, 10.5, 0, 138, 5, 58, BLK_DEEP),
+        // Classic black-and-white interceptor body sections: rear black, middle white doors, front black hood/fenders
+        box(-46, 20.5, 0, 48, 17, 60, BLK),
+        box(0, 20.5, 0, 46, 17, 60.4, WHT),
+        box(46, 20.0, 0, 48, 16, 60, BLK),
+        // Subtle sloped hood & trunk lids
+        box(48, 28.4, 0, 40, 2.2, 54, BLK, 0, 0, -0.055),
+        box(-49, 29.0, 0, 38, 2.2, 54, BLK, 0, 0, 0.045),
+        // Side beltline trim & crisp police door accent stripe + badge emblem
+        box(0, 21.5, -30.5, 134, 1.4, 0.9, TRIM),
+        box(0, 21.5, 30.5, 134, 1.4, 0.9, TRIM),
+        box(0, 16.5, -30.55, 44, 1.6, 0.8, GOLD),
+        box(0, 16.5, 30.55, 44, 1.6, 0.8, GOLD),
+        box(2, 23.8, -30.65, 6, 4.2, 0.8, GOLD),
+        box(2, 23.8, 30.65, 6, 4.2, 0.8, GOLD),
+        // White cabin greenhouse roof & pillars
+        box(-4, 46.8, 0, 56, 3.6, 52, WHT_ROOF),
+        box(-4, 38.0, 0, 52, 16, 48, WHT), // inner solid core to prevent see-through gaps
+        // Sloped front A-pillars & rear C-pillars
+        box(26.5, 37.8, -23.5, 3.8, 20.5, 3.8, WHT, 0, 0, 0.44),
+        box(26.5, 37.8, 23.5, 3.8, 20.5, 3.8, WHT, 0, 0, 0.44),
+        box(-34.5, 38.2, -23.5, 4.4, 20.5, 4.2, WHT, 0, 0, -0.46),
+        box(-34.5, 38.2, 23.5, 4.4, 20.5, 4.2, WHT, 0, 0, -0.46),
+        // Center B-pillar (blackout trim)
+        box(-2, 37.5, -24.8, 3.2, 17, 2.2, BLK_DEEP),
+        box(-2, 37.5, 24.8, 3.2, 17, 2.2, BLK_DEEP),
+        // Door handles & wing mirrors
+        box(8, 24.2, -30.7, 4.2, 1.5, 1.0, SLV),
+        box(8, 24.2, 30.7, 4.2, 1.5, 1.0, SLV),
+        box(-12, 24.2, -30.7, 4.2, 1.5, 1.0, SLV),
+        box(-12, 24.2, 30.7, 4.2, 1.5, 1.0, SLV),
+        box(21, 30.5, -31.8, 3.0, 2.2, 4.2, BLK_DEEP),
+        box(20, 31.2, -34.2, 4.4, 5.2, 2.4, BLK),
+        box(21, 30.5, 31.8, 3.0, 2.2, 4.2, BLK_DEEP),
+        box(20, 31.2, 34.2, 4.4, 5.2, 2.4, BLK),
+        // Front & rear bumpers
+        box(71.5, 12.2, 0, 6.2, 6.4, 62, BLK_DEEP),
+        box(-71.5, 12.5, 0, 6.0, 6.2, 61, BLK_DEEP),
+        // Heavy front steel push-bar (PIT bumper)
+        box(75.5, 17.5, -13.5, 3.2, 16, 3.2, TRIM),
+        box(75.5, 17.5, 13.5, 3.2, 16, 3.2, TRIM),
+        box(76.2, 23.0, 0, 2.4, 2.6, 31, TRIM),
+        box(76.2, 15.8, 0, 2.4, 2.6, 31, TRIM),
+        // Radiator grille + silver slats + license plates
+        box(70.5, 20.5, 0, 2.0, 8.6, 26, GRILLE),
+        box(71.4, 22.4, 0, 1.0, 1.2, 24, SLV),
+        box(71.4, 18.8, 0, 1.0, 1.2, 24, SLV),
+        box(74.8, 12.0, 0, 1.0, 4.2, 11.5, PLATE),
+        box(-74.6, 15.5, 0, 1.0, 4.4, 11.5, PLATE),
+        // Roof lightbar mounting bridge & center aluminum pod
+        box(-2, 49.4, -13, 4.0, 2.2, 4.0, TRIM),
+        box(-2, 49.4, 13, 4.0, 2.2, 4.0, TRIM),
+        box(-2, 51.8, 0, 9.5, 3.4, 9.0, SLV),
+        // Whip antenna on rear trunk
+        cyl(-58, 37.5, -19, 0.5, 17, 0.5, SLV)
+      ]);
+
+      const glassGeo = mergeColoredParts([
+        box(27.2, 37.8, 0, 2.2, 19.5, 44, 0xffffff, 0, 0, 0.44),
+        box(-35.2, 38.2, 0, 2.2, 19.5, 44, 0xffffff, 0, 0, -0.46),
+        box(9.5, 37.2, -24.5, 20.5, 14.2, 1.6, 0xffffff),
+        box(9.5, 37.2, 24.5, 20.5, 14.2, 1.6, 0xffffff),
+        box(-14.5, 37.2, -24.5, 21.5, 14.2, 1.6, 0xffffff),
+        box(-14.5, 37.2, 24.5, 21.5, 14.2, 1.6, 0xffffff)
+      ]);
+
+      // Single merged wheel geometry (rubber tire + alloy hubcap on both sides, spun around local Z)
+      const wheelGeo = mergeColoredParts([
+        cyl(0, 0, 0, 10.2, 6.8, 10.2, 0x16191f, Math.PI / 2, 0, 0),
+        cyl(0, 0, 3.25, 5.4, 1.2, 5.4, 0xc0c9d6, Math.PI / 2, 0, 0),
+        cyl(0, 0, -3.25, 5.4, 1.2, 5.4, 0xc0c9d6, Math.PI / 2, 0, 0),
+        // Spokes so wheel rotation is visibly readable
+        box(0, 0, 3.9, 9.2, 1.6, 0.7, 0x475569),
+        box(0, 0, 3.9, 1.6, 9.2, 0.7, 0x475569),
+        box(0, 0, -3.9, 9.2, 1.6, 0.7, 0x475569),
+        box(0, 0, -3.9, 1.6, 9.2, 0.7, 0x475569)
+      ]);
+
+      const headlightGeo = mergeColoredParts([
+        box(70.5, 21.2, -21.0, 1.8, 4.6, 8.8, 0xfff3cc),
+        box(70.5, 21.2, 21.0, 1.8, 4.6, 8.8, 0xfff3cc),
+        box(70.4, 21.2, -27.2, 1.8, 4.4, 3.2, 0xf59e0b),
+        box(70.4, 21.2, 27.2, 1.8, 4.4, 3.2, 0xf59e0b)
+      ]);
+
+      const taillightGeo = mergeColoredParts([
+        box(-70.5, 21.4, -22.2, 1.8, 5.2, 10.5, 0xffffff),
+        box(-70.5, 21.4, 22.2, 1.8, 5.2, 10.5, 0xffffff),
+        box(-31.8, 46.2, 0, 1.4, 1.8, 12, 0xffffff)
+      ]);
+
+      const redBarGeo = mergeColoredParts([
+        box(-2, 52.0, -14.0, 9.6, 4.2, 18.0, 0xffffff)
+      ]);
+      const blueBarGeo = mergeColoredParts([
+        box(-2, 52.0, 14.0, 9.6, 4.2, 18.0, 0xffffff)
+      ]);
+
+      const coneGeo = new THREE.PlaneGeometry(175, 84);
+      coneGeo.rotateX(-Math.PI / 2);
+      coneGeo.translate(158, 1.1, 0);
+
+      cruiserSharedAssets = {
+        bodyGeo,
+        bodyMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
+        glassGeo,
+        glassMat: new THREE.MeshLambertMaterial({ color: 0x1c293a, emissive: 0x0b1522, emissiveIntensity: 0.25 }),
+        wheelGeo,
+        wheelMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
+        headlightGeo,
+        headlightMat: new THREE.MeshBasicMaterial({ vertexColors: true }),
+        taillightGeo,
+        redBarGeo,
+        blueBarGeo,
+        coneGeo,
+        coneMat: new THREE.MeshBasicMaterial({ color: 0xffe8b0, transparent: true, opacity: 0.12, depthWrite: false })
+      };
+      return cruiserSharedAssets;
+    }
+
+    function createPoliceCruiserRig() {
+      const a = ensureCruiserSharedAssets();
+      const root = new THREE.Group();
+      const bodyMesh = new THREE.Mesh(a.bodyGeo, a.bodyMat);
+      const glassMesh = new THREE.Mesh(a.glassGeo, a.glassMat);
+      const wheelIm = new THREE.InstancedMesh(a.wheelGeo, a.wheelMat, 4);
+      wheelIm.frustumCulled = false;
+      const headlightMesh = new THREE.Mesh(a.headlightGeo, a.headlightMat);
+
+      const tailMat = new THREE.MeshBasicMaterial({ color: 0x881414 });
+      const redMat = new THREE.MeshBasicMaterial({ color: 0x441016 });
+      const blueMat = new THREE.MeshBasicMaterial({ color: 0x102244 });
+      const taillightMesh = new THREE.Mesh(a.taillightGeo, tailMat);
+      const redBarMesh = new THREE.Mesh(a.redBarGeo, redMat);
+      const blueBarMesh = new THREE.Mesh(a.blueBarGeo, blueMat);
+      const headlightConeMesh = new THREE.Mesh(a.coneGeo, a.coneMat);
+      headlightConeMesh.visible = false;
+
+      root.add(bodyMesh, glassMesh, wheelIm, headlightMesh, taillightMesh, redBarMesh, blueBarMesh, headlightConeMesh);
+      const rig = {
+        root,
+        wheelIm,
+        tailMat,
+        redMat,
+        blueMat,
+        headlightConeMesh,
+        drawCallCount: 8,
+        dispose() {
+          tailMat.dispose();
+          redMat.dispose();
+          blueMat.dispose();
+          wheelIm.dispose();
+        }
+      };
+      updatePoliceCruiserRig(rig, { wheelSpin: 0, steerAngle: 0, braking: false, lightbarActive: false, lightbarPhase: 0 }, 0);
+      return rig;
+    }
+
+    const CRUISER_WHEEL_OFFSETS = [
+      { x: 44, y: 10.2, z: -28.0, steer: true },
+      { x: 44, y: 10.2, z: 28.0, steer: true },
+      { x: -44, y: 10.2, z: -28.0, steer: false },
+      { x: -44, y: 10.2, z: 28.0, steer: false }
+    ];
+
+    function updatePoliceCruiserRig(rig, c, nightFactor = 0) {
+      const spin = c.wheelSpin || 0;
+      const steer = c.steerAngle || 0;
+      for (let wi = 0; wi < 4; wi++) {
+        const off = CRUISER_WHEEL_OFFSETS[wi];
+        _wheelPos.set(off.x, off.y, off.z);
+        _wheelEuler.set(0, off.steer ? -steer : 0, -spin);
+        _wheelQuat.setFromEuler(_wheelEuler);
+        _wheelMat4.compose(_wheelPos, _wheelQuat, _unitScale);
+        rig.wheelIm.setMatrixAt(wi, _wheelMat4);
+      }
+      rig.wheelIm.instanceMatrix.needsUpdate = true;
+      rig.tailMat.color.setHex(c.braking ? 0xff2a2a : 0x881414);
+      if (c.lightbarActive) {
+        const ph = Math.sin(c.lightbarPhase || 0);
+        const redOn = ph > 0;
+        rig.redMat.color.setHex(redOn ? 0xff2233 : 0x441016);
+        rig.blueMat.color.setHex(!redOn ? 0x2288ff : 0x102244);
+      } else {
+        rig.redMat.color.setHex(0x441016);
+        rig.blueMat.color.setHex(0x102244);
+      }
+      rig.headlightConeMesh.visible = nightFactor > 0.25;
+    }
     const lootMeshes = new Map();
     const glassCaseMeshes = new Map();
     const camMeshes = new Map();
@@ -9100,6 +9529,13 @@
       }
       clearGroup(entityGroup);
       copMeshes.clear();
+      for (const rig of cruiserMeshes.values()) {
+        if (rig && typeof rig.dispose === "function") rig.dispose();
+      }
+      cruiserMeshes.clear();
+      cruiserCullStats.total = 0;
+      cruiserCullStats.visible = 0;
+      cruiserCullStats.culled = 0;
       civMeshes.clear();
       roamingCivMeshes.clear();
       if (roamingShadowIm) {
@@ -9983,8 +10419,8 @@
         _cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         _cullFrustum.setFromProjectionMatrix(_cullProjScreen);
 
-        if (rList.length > 0 && !roamingShadowIm) {
-          roamingShadowIm = new THREE.InstancedMesh(unitPlaneGeo, contactShadowMat, ROAMING_SHADOW_CAP);
+        if ((rList.length > 0 || (state.cruisers && state.cruisers.length > 0)) && !roamingShadowIm) {
+          roamingShadowIm = new THREE.InstancedMesh(unitPlaneGeo, contactShadowMat, TOTAL_SHADOW_CAP);
           roamingShadowIm.renderOrder = 1;
           roamingShadowIm.frustumCulled = false;
           entityGroup.add(roamingShadowIm);
@@ -10058,7 +10494,74 @@
           for (let i = rList.length; i < ROAMING_SHADOW_CAP; i++) {
             roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
           }
+          // Police patrol cruisers (distance + frustum culling, pooled shadow slots, <= 8 draw calls each)
+          const crList = state.cruisers || [];
+          const crCfg = (TUNING && TUNING.cruisers) || {};
+          const crCullDist = crCfg.cullDist != null ? crCfg.cullDist : 1400;
+          const crNight = (state.atmosphere && state.atmosphere.nightFactor) || 0;
+          const crVisRange = (crCfg.visionRange || 250) * (1 - crNight * (1 - (crCfg.visionNightMult != null ? crCfg.visionNightMult : 0.68)));
+          const crVisHalf = crCfg.visionHalfAngle != null ? crCfg.visionHalfAngle : 0.83;
+          cruiserCullStats.total = crList.length;
+          cruiserCullStats.visible = 0;
+          cruiserCullStats.culled = 0;
+          cruiserCullStats.drawCallsPerCruiser = crNight > 0.25 ? 8 : 7;
+          window.TF.LAST_CRUISER_DRAW_CALLS = cruiserCullStats.drawCallsPerCruiser;
+          const liveCruiserIds = new Set();
+
+          for (let ci = 0; ci < crList.length; ci++) {
+            const cr = crList[ci];
+            liveCruiserIds.add(cr.id);
+            const distToCam = Math.hypot(cr.x - camera.position.x, cr.y - camera.position.z);
+            _cullSphere.center.set(cr.x, 26, cr.y);
+            _cullSphere.radius = 92;
+            const visible = isTitleBackdrop
+              ? (distToCam <= crCullDist * 1.15)
+              : (distToCam <= crCullDist && _cullFrustum.intersectsSphere(_cullSphere));
+            let rig = cruiserMeshes.get(cr.id);
+            const shadowSlot = ROAMING_SHADOW_CAP + ci;
+            if (!visible) {
+              if (rig) rig.root.visible = false;
+              if (shadowSlot < TOTAL_SHADOW_CAP) roamingShadowIm.setMatrixAt(shadowSlot, ZERO_MATRIX);
+              cruiserCullStats.culled++;
+              continue;
+            }
+            if (!rig) {
+              rig = createPoliceCruiserRig();
+              entityGroup.add(rig.root);
+              cruiserMeshes.set(cr.id, rig);
+            }
+            rig.root.visible = true;
+            rig.root.position.set(cr.x, 0, cr.y);
+            rig.root.rotation.y = -cr.angle;
+            updatePoliceCruiserRig(rig, cr, crNight);
+
+            if (shadowSlot < TOTAL_SHADOW_CAP) {
+              _shadowPos.set(cr.x, 0.34, cr.y);
+              _cruiserYawQuat.setFromAxisAngle(_yAxis, -cr.angle);
+              _cruiserShadowQuat.copy(_cruiserYawQuat).multiply(_shadowQuat);
+              _shadowMat4.compose(_shadowPos, _cruiserShadowQuat, _cruiserShadowScale);
+              roamingShadowIm.setMatrixAt(shadowSlot, _shadowMat4);
+            }
+            if (cr.state === "patrol" && distToCam < 950) {
+              const wx = cr.x + Math.cos(cr.angle) * 34;
+              const wy = cr.y + Math.sin(cr.angle) * 34;
+              coneFrameQueue.push([`cr_${cr.id}`, wx, wy, cr.angle, crVisHalf, crVisRange, 0x3b82f6, 0.11, 1.4]);
+            }
+            cruiserCullStats.visible++;
+          }
+          for (let i = ROAMING_SHADOW_CAP + crList.length; i < TOTAL_SHADOW_CAP; i++) {
+            roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
+          }
+          for (const [id, rig] of cruiserMeshes) {
+            if (!liveCruiserIds.has(id)) {
+              entityGroup.remove(rig.root);
+              if (rig && typeof rig.dispose === "function") rig.dispose();
+              cruiserMeshes.delete(id);
+            }
+          }
           roamingShadowIm.instanceMatrix.needsUpdate = true;
+        } else {
+          window.TF.LAST_CRUISER_DRAW_CALLS = 7;
         }
         for (const [id, fig] of roamingCivMeshes) {
           if (!liveRoamingIds.has(id)) {
@@ -10808,31 +11311,117 @@
 
       // Update FPS viewmodel BEFORE tracers so muzzle world position matches the gun barrel
       if (!isTitleBackdrop) {
-        viewmodel.visible = true;
         if (p.appearance && p.appearance.body) {
           vmSleeveMat.color.set(p.appearance.body);
         }
+        if (p.appearance && p.appearance.skin) {
+          vmHandMat.color.set(p.appearance.skin);
+        }
+        const dtUse = dt || 0.016;
+        const chopDur = p.chopAnimDuration || 0.38;
+        const chopActive = (p.chopAnimTimer || 0) > 0;
+        const targetSteal = (!chopActive && p.stealAnimActive) ? 1 : 0;
+        vmStealBlend += (targetSteal - vmStealBlend) * Math.min(1, dtUse * (targetSteal > vmStealBlend ? 12 : 9));
+        if (vmStealBlend < 0.01 && targetSteal === 0) vmStealBlend = 0;
+
+        const hideGunForAction = chopActive || vmStealBlend > 0.05;
+        viewmodel.visible = true;
         if (p.gunCooldown > lastGunCooldown + 0.05) {
           viewmodelRecoil = 1.0;
         }
         lastGunCooldown = p.gunCooldown;
-        viewmodelRecoil = Math.max(0, viewmodelRecoil - (dt || 0.016) * 7.5);
+        viewmodelRecoil = Math.max(0, viewmodelRecoil - dtUse * 7.5);
 
-        const targetX = p.aiming ? 2.6 : 7.4;
-        const targetY = p.aiming ? -4.3 : -12.5;
-        const targetZ = p.aiming ? -9.5 : -11.5;
+        const targetX = p.aiming && !hideGunForAction ? 2.6 : 7.4;
+        const targetY = hideGunForAction ? -18.5 : (p.aiming ? -4.3 : -12.5);
+        const targetZ = p.aiming && !hideGunForAction ? -9.5 : -11.5;
         const bobX = Math.cos(fpsBobPhase * 0.5) * fpsBobAmp * 0.35;
         const bobY = Math.sin(fpsBobPhase) * fpsBobAmp * 0.32;
         viewmodel.position.x += (targetX + bobX - viewmodel.position.x) * 0.22;
         viewmodel.position.y += (targetY - bobY + viewmodelRecoil * 0.9 - viewmodel.position.y) * 0.22;
         viewmodel.position.z += (targetZ + viewmodelRecoil * 1.8 - viewmodel.position.z) * 0.25;
-        viewmodel.rotation.x = viewmodelRecoil * 0.24 - (p.aiming ? 0 : 0.35);
-        vmMuzzleFlash.visible = p.aiming && viewmodelRecoil > 0.65;
+        viewmodel.rotation.x = viewmodelRecoil * 0.24 - (p.aiming && !hideGunForAction ? 0 : 0.35);
+        vmMuzzleFlash.visible = p.aiming && !hideGunForAction && viewmodelRecoil > 0.65;
+
+        // Karate-chop melee animation (V knockout)
+        if (chopActive) {
+          vmChopGroup.visible = true;
+          const u = Math.max(0, Math.min(1, 1 - p.chopAnimTimer / chopDur));
+          let cx = 4.6, cy = 0.8, cz = -12.2, rx = 0.28, ry = -0.22, rz = -0.18;
+          if (u < 0.28) {
+            const k = u / 0.28;
+            const e = 1 - (1 - k) * (1 - k);
+            cx = 6.4 + (4.6 - 6.4) * e;
+            cy = -7.8 + (0.8 - -7.8) * e;
+            cz = -12.2;
+            rx = -0.25 + (0.28 - -0.25) * e;
+            ry = -0.12 + (-0.22 - -0.12) * e;
+            rz = -0.05 + (-0.18 - -0.05) * e;
+          } else if (u < 0.62) {
+            const k = (u - 0.28) / 0.34;
+            const e = k * k * (3 - 2 * k);
+            cx = 4.6 + (1.8 - 4.6) * e;
+            cy = 0.8 + (-3.6 - 0.8) * e;
+            cz = -12.2 + (-13.4 - -12.2) * e;
+            rx = 0.28 + (-0.38 - 0.28) * e;
+            ry = -0.22 + (0.22 - -0.22) * e;
+            rz = -0.18 + (0.28 - -0.18) * e;
+          } else {
+            const k = (u - 0.62) / 0.38;
+            const e = k * k;
+            cx = 1.8 + (6.6 - 1.8) * e;
+            cy = -3.6 + (-8.8 - -3.6) * e;
+            cz = -13.4 + (-12.2 - -13.4) * e;
+            rx = -0.38 + (-0.25 - -0.38) * e;
+            ry = 0.22 * (1 - e);
+            rz = 0.28 * (1 - e);
+          }
+          vmChopGroup.position.set(cx, cy, cz);
+          vmChopGroup.rotation.set(rx, ry, rz);
+        } else {
+          vmChopGroup.visible = false;
+        }
+
+        // Dual stealing/rummaging hands animation (Hold E on loot/search/safe/lockpick)
+        if (vmStealBlend > 0.01) {
+          vmStealGroup.visible = true;
+          const ph = p.stealAnimPhase || 0;
+          const sL = Math.sin(ph);
+          const sR = Math.sin(ph + Math.PI);
+          const cL = Math.cos(ph);
+          const cR = Math.cos(ph + Math.PI);
+          const dropY = (1 - vmStealBlend) * -8.5;
+          vmStealL.position.set(
+            -3.8 + cL * 0.65,
+            -4.4 + dropY + Math.max(0, sL) * 0.75 - Math.max(0, -sL) * 0.35,
+            -12.6 - sL * 1.15
+          );
+          vmStealL.rotation.set(
+            -0.18 + sL * 0.22,
+            0.20 - cL * 0.12,
+            -0.12 + cL * 0.08
+          );
+          vmStealR.position.set(
+            3.8 - cR * 0.65,
+            -4.4 + dropY + Math.max(0, sR) * 0.75 - Math.max(0, -sR) * 0.35,
+            -12.6 - sR * 1.15
+          );
+          vmStealR.rotation.set(
+            -0.18 + sR * 0.22,
+            -0.20 + cR * 0.12,
+            0.12 - cR * 0.08
+          );
+        } else {
+          vmStealGroup.visible = false;
+        }
+
         if (state.tracers && state.tracers.length) {
           camera.updateMatrixWorld(true);
         }
       } else {
         viewmodel.visible = false;
+        vmChopGroup.visible = false;
+        vmStealGroup.visible = false;
       }
 
       // Bullet tracers
@@ -12199,6 +12788,39 @@
           hctx.arc(cx, cy, cop.state === "chase" ? 3.2 : 2.5, 0, Math.PI * 2);
           hctx.fill();
         }
+
+        // Directional police cruiser icons (with flashing red/blue halo when responding or parked on alert)
+        for (const cr of state.cruisers || []) {
+          const cx = cr.x * scale;
+          const cy = cr.y * scale;
+          if (cr.lightbarActive) {
+            const flashRed = Math.sin(cr.lightbarPhase || state.time * 10) > 0;
+            hctx.save();
+            hctx.strokeStyle = flashRed ? "rgba(239, 68, 68, 0.92)" : "rgba(59, 130, 246, 0.92)";
+            hctx.fillStyle = flashRed ? "rgba(239, 68, 68, 0.28)" : "rgba(59, 130, 246, 0.28)";
+            hctx.lineWidth = 1.4;
+            hctx.beginPath();
+            hctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
+            hctx.fill();
+            hctx.stroke();
+            hctx.restore();
+          }
+          hctx.save();
+          hctx.translate(cx, cy);
+          hctx.rotate(cr.angle || 0);
+          hctx.fillStyle = "#111827";
+          hctx.fillRect(-3.6, -1.9, 7.2, 3.8);
+          hctx.fillStyle = "#f1f5f9";
+          hctx.fillRect(-1.3, -1.7, 2.6, 3.4);
+          hctx.fillRect(2.1, -1.3, 1.4, 2.6);
+          if (cr.lightbarActive) {
+            hctx.fillStyle = Math.sin(cr.lightbarPhase || 0) > 0 ? "#ef4444" : "#3b82f6";
+          } else {
+            hctx.fillStyle = "#60a5fa";
+          }
+          hctx.fillRect(-0.5, -1.6, 1.0, 3.2);
+          hctx.restore();
+        }
       }
 
       // Player facing FOV wedge + dot
@@ -12531,13 +13153,18 @@
         const rightZ = Math.cos(p.angle);
         camera.position.set(p.x + rightX * bobSide, eyeHeightCurrent + bobY, p.y + rightZ * bobSide);
 
-        const cosP = Math.cos(camPitch);
-        const sinP = Math.sin(camPitch);
+        const punchAmt = p.cameraPunch || 0;
+        const effPitch = camPitch + punchAmt * 0.075;
+        const cosP = Math.cos(effPitch);
+        const sinP = Math.sin(effPitch);
         const dirX = Math.cos(p.angle) * cosP;
         const dirY = sinP;
         const dirZ = Math.sin(p.angle) * cosP;
         tmpTarget.set(camera.position.x + dirX * 100, camera.position.y + dirY * 100, camera.position.z + dirZ * 100);
         camera.lookAt(tmpTarget);
+        if (punchAmt > 0.001) {
+          camera.rotation.z += punchAmt * (p.cameraPunchDir || 1) * 0.055;
+        }
 
         // Subtle ADS FOV zoom
         const targetFov = p.aiming ? 58 : 72;
@@ -12613,7 +13240,9 @@
           textures: memInfo.textures || 0,
           programs: info.programs ? info.programs.length : 0
         },
-        roamingCivs: { ...roamingCivCullStats }
+        roamingCivs: { ...roamingCivCullStats },
+        cruisers: { ...cruiserCullStats },
+        cruiserDrawCalls: cruiserCullStats.drawCallsPerCruiser || window.TF.LAST_CRUISER_DRAW_CALLS || 7
       };
     }
 
@@ -12720,18 +13349,23 @@
         grid: avGrid,
         modeKey: "",
         entries: [],
-        beacons: []
+        beacons: [],
+        cruisers: []
       };
       return av;
     }
 
     function clearAssetViewerContent() {
       if (!av) return;
+      for (const crRig of av.cruisers) {
+        if (crRig && typeof crRig.dispose === "function") crRig.dispose();
+      }
       while (av.root.children.length > 0) {
         av.root.remove(av.root.children[0]);
       }
       av.entries = [];
       av.beacons = [];
+      av.cruisers = [];
       av.modeKey = "";
     }
 
@@ -12833,6 +13467,11 @@
             ctx.root.add(pFig.root);
             ctx.entries.push({ fig: pFig, rigKind: "player", role: "player" });
           }
+        } else if (mode === "cruiser") {
+          const rig = createPoliceCruiserRig();
+          rig.root.position.set(0, 0, 0);
+          ctx.root.add(rig.root);
+          ctx.cruisers.push(rig);
         }
       }
 
@@ -12842,6 +13481,15 @@
       }
       for (const b of ctx.beacons) {
         b.visible = Math.sin(timeSec * 4.5) > -0.2;
+      }
+      for (const crRig of ctx.cruisers) {
+        updatePoliceCruiserRig(crRig, {
+          wheelSpin: avState.paused ? phase : timeSec * 4.0,
+          steerAngle: 0,
+          braking: Math.sin(timeSec * 1.5) > 0.35,
+          lightbarActive: true,
+          lightbarPhase: timeSec * 11.0
+        }, 0);
       }
 
       // Deterministic camera presets + interactive orbit override
@@ -12858,8 +13506,8 @@
         else if (preset === "lineup") { yaw = 0.14; pitch = 0.16; dist = 365; targetY = 27; }
         else if (preset === "van_hero") { yaw = 0.68; pitch = 0.24; dist = 250; targetY = 30; targetZ = 10; }
         else if (preset === "van_rear") { yaw = Math.PI - 0.58; pitch = 0.22; dist = 240; targetY = 30; targetZ = 10; }
-      } else if (mode === "van" || mode === "van_scale") {
-        targetY = 30;
+      } else if (mode === "van" || mode === "van_scale" || mode === "cruiser") {
+        targetY = mode === "cruiser" ? 26 : 30;
         targetZ = mode === "van_scale" ? 10 : 0;
       }
 

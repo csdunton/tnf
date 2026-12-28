@@ -1788,8 +1788,13 @@
         els.resultBreakdown.appendChild(total);
       } else {
         const shotDown = result.cause === "shot";
+        const knockedOut = result.cause === "knocked_out";
         els.resultEyebrow.textContent = shotDown ? "GUNNED DOWN" : "BUSTED";
-        els.resultTitle.textContent = shotDown ? "Shot Down by Police" : "Cornered by Police";
+        els.resultTitle.textContent = shotDown
+          ? "Shot Down by Police"
+          : knockedOut
+          ? "Knocked Out by Police"
+          : "Cornered by Police";
         els.resultSub.textContent = result.isDebug
           ? `Debug City (#${result.seed}) · Bankroll unchanged.`
           : `Seed #${result.seed} · You lost this run's haul, but your hideout cash & upgrades are safe.`;

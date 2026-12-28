@@ -1517,7 +1517,8 @@
       tileCount: 9,
       multiTileMode: "small",
       lClusterTarget: 1,
-      copDelta: 0
+      copDelta: 0,
+      cruiserCount: 1
     },
     medium: {
       id: "medium",
@@ -1527,7 +1528,8 @@
       tileCount: 16,
       multiTileMode: "medium",
       lClusterTarget: 1,
-      copDelta: 1
+      copDelta: 1,
+      cruiserCount: 1
     },
     large: {
       id: "large",
@@ -1537,7 +1539,8 @@
       tileCount: 25,
       multiTileMode: "large",
       lClusterTarget: 2,
-      copDelta: 2
+      copDelta: 2,
+      cruiserCount: 2
     }
   };
 
@@ -1664,6 +1667,18 @@
     copAimSpread: 0.08,
     copHitRadius: 16,
     copDoorOpenTime: 0.55,
+    copLethalHeatLevel: 3,
+    copKillHeat: 50,
+    copKnockoutHeat: 25, // Math.round(copKillHeat * 0.5)
+    copNightstick: {
+      range: 46,
+      strikeReach: 56,
+      damage: 24,
+      windupSec: 0.35,
+      swingVisualSec: 0.22,
+      cooldownSec: 0.95,
+      hitSlow: 0
+    },
     copPatrolSpeed: 96,
     copPatrolHeatSpeed: 16,
     copInvestigateSpeed: 132,
@@ -1721,6 +1736,33 @@
       lethalPanicRadius: 340,
       cullDist: 1050,
       animThrottleDist: 650
+    },
+    cruisers: {
+      length: 144,
+      width: 62,
+      laneOffset: 72, // ±72u off 288u road centerline (right-hand traffic)
+      basePlayerWalkSpeed: 185,
+      basePlayerSprintMult: 1.56,
+      patrolSpeedMul: 1.0, // 1.0× base player walk speed (~185 u/s)
+      responseSpeedMul: 1.2, // 1.2× base player sprint speed (~346.3 u/s)
+      turnSpeedMul: 0.56, // eased through 90° intersection arcs
+      uturnSpeedMul: 0.42, // eased through dead-end/boundary turnarounds
+      accel: 260,
+      brakeDecel: 440,
+      emergencyAccel: 420,
+      emergencyBrakeDecel: 560,
+      sirenPostExitDuration: 120, // 120s (2 min) after officer exits OR until re-board
+      visionRange: 250,
+      visionHalfAngle: 0.83, // ~95° total windshield cone
+      visionNightMult: 0.68,
+      crosswalkYieldDist: 180,
+      pedBrakeDist: 145,
+      curbsideOffset: 98, // 72 + 26 = 98u from road center -> outer edge 129u -> 15u clear of 144u curb
+      curbsideClearance: 14,
+      blockPushSpeed: 165,
+      blockDisembarkSec: 1.35,
+      cullDist: 1400,
+      maxDrawCallsPerCruiser: 8
     },
     atmosphere: {
       todHoldSec: 75,

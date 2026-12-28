@@ -9156,6 +9156,376 @@
           }
         : { minX: 0, minY: 0, maxX: worldW, maxY: worldH, width: worldW, height: worldH };
 
+    // --- Directed 2-Lane Road Graph (bp.roadLaneGraph) & Deterministic Cruiser Spawns ---
+    const cruiserCfg = TUNING.cruisers || {};
+    const laneOff = cruiserCfg.laneOffset != null ? cruiserCfg.laneOffset : (roadW * 0.25);
+    const intHalf = roadW * 0.5;
+    let roadLaneGraph = null;
+    const cruiserSpawns = [];
+
+    if (!isDebug && patrolEdges.length > 0) {
+      const rlNodes = [];
+      const rlEdges = [];
+      const straightEdgeIds = [];
+      const inPortsByInt = new Map();
+      const outPortsByInt = new Map();
+      const revAdj = [];
+
+      const addRlNode = (x, y, fx, fy, rx, ry, intersectionId, portKind) => {
+        const id = rlNodes.length;
+        rlNodes.push({
+          id,
+          x,
+          y,
+          fx,
+          fy,
+          rx,
+          ry,
+          intersectionId,
+          portKind,
+          outEdges: []
+        });
+        revAdj.push([]);
+        if (portKind === "in") {
+          if (!inPortsByInt.has(intersectionId)) inPortsByInt.set(intersectionId, []);
+          inPortsByInt.get(intersectionId).push(id);
+        } else {
+          if (!outPortsByInt.has(intersectionId)) outPortsByInt.set(intersectionId, []);
+          outPortsByInt.get(intersectionId).push(id);
+        }
+        return id;
+      };
+
+      const addRlEdge = (edgeObj) => {
+        const id = rlEdges.length;
+        edgeObj.id = id;
+        rlEdges.push(edgeObj);
+        rlNodes[edgeObj.from].outEdges.push(id);
+        revAdj[edgeObj.to].push(id);
+        if (edgeObj.kind === "straight") straightEdgeIds.push(id);
+        return id;
+      };
+
+      // Emit bidirectional straight 2-lane corridors over every active (non-suppressed) road edge
+      for (const [u, v] of patrolEdges) {
+        const A = patrolNodes[u];
+        const B = patrolNodes[v];
+        if (!A || !B || A.kind !== "road" || B.kind !== "road") continue;
+        const dirs = [[u, v, A, B], [v, u, B, A]];
+        for (const [iFrom, iTo, nFrom, nTo] of dirs) {
+          const dx = nTo.x - nFrom.x;
+          const dy = nTo.y - nFrom.y;
+          const segLen = Math.hypot(dx, dy);
+          if (segLen <= roadW + 8) continue;
+          const fx = Math.round(dx / segLen);
+          const fy = Math.round(dy / segLen);
+          if (Math.abs(fx) + Math.abs(fy) !== 1) continue;
+          // +X East, +Y South => right-hand normal R = (-fy, fx)
+          const rx = -fy;
+          const ry = fx;
+          const p0 = {
+            x: nFrom.x + fx * intHalf + rx * laneOff,
+            y: nFrom.y + fy * intHalf + ry * laneOff
+          };
+          const p3 = {
+            x: nTo.x - fx * intHalf + rx * laneOff,
+            y: nTo.y - fy * intHalf + ry * laneOff
+          };
+          const fromId = addRlNode(p0.x, p0.y, fx, fy, rx, ry, iFrom, "out");
+          const toId = addRlNode(p3.x, p3.y, fx, fy, rx, ry, iTo, "in");
+          const len = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+          addRlEdge({
+            from: fromId,
+            to: toId,
+            kind: "straight",
+            isCurved: false,
+            p0,
+            p3,
+            length: len,
+            fx,
+            fy,
+            rx,
+            ry,
+            axis: fx !== 0 ? "h" : "v",
+            centerLine: fx !== 0 ? nFrom.y : nFrom.x,
+            laneOffset: laneOff,
+            roadNodes: [iFrom, iTo],
+            speedFactor: 1.0,
+            cost: len
+          });
+        }
+      }
+
+      const addUturnEdge = (inId, outId, costMult) => {
+        const inN = rlNodes[inId];
+        const outN = rlNodes[outId];
+        const arcCenter = { x: (inN.x + outN.x) * 0.5, y: (inN.y + outN.y) * 0.5 };
+        const radius = Math.max(24, Math.hypot(inN.x - arcCenter.x, inN.y - arcCenter.y));
+        const startAngle = Math.atan2(inN.y - arcCenter.y, inN.x - arcCenter.x);
+        const len = Math.PI * radius;
+        addRlEdge({
+          from: inId,
+          to: outId,
+          kind: "uturn",
+          isCurved: true,
+          p0: { x: inN.x, y: inN.y },
+          p3: { x: outN.x, y: outN.y },
+          arcCenter,
+          radius,
+          startAngle,
+          deltaAngle: -Math.PI,
+          length: len,
+          fx: inN.fx,
+          fy: inN.fy,
+          rx: inN.rx,
+          ry: inN.ry,
+          roadNodes: [inN.intersectionId],
+          speedFactor: cruiserCfg.uturnSpeedMul != null ? cruiserCfg.uturnSpeedMul : 0.42,
+          cost: len * costMult
+        });
+      };
+
+      // Emit intersection connectors (straight-through, 90° right/left circular arcs, dead-end U-turns)
+      const allIntIds = new Set([...inPortsByInt.keys(), ...outPortsByInt.keys()]);
+      const turnSpeedMul = cruiserCfg.turnSpeedMul != null ? cruiserCfg.turnSpeedMul : 0.56;
+      for (const intId of allIntIds) {
+        const ins = inPortsByInt.get(intId) || [];
+        const outs = outPortsByInt.get(intId) || [];
+        for (const inId of ins) {
+          const inN = rlNodes[inId];
+          for (const outId of outs) {
+            const outN = rlNodes[outId];
+            const dot = inN.fx * outN.fx + inN.fy * outN.fy;
+            const cross = inN.fx * outN.fy - inN.fy * outN.fx;
+            if (dot > 0.5) {
+              const len = Math.hypot(outN.x - inN.x, outN.y - inN.y);
+              addRlEdge({
+                from: inId,
+                to: outId,
+                kind: "intersection_straight",
+                isCurved: false,
+                p0: { x: inN.x, y: inN.y },
+                p3: { x: outN.x, y: outN.y },
+                length: len,
+                fx: inN.fx,
+                fy: inN.fy,
+                rx: inN.rx,
+                ry: inN.ry,
+                axis: inN.fx !== 0 ? "h" : "v",
+                centerLine: inN.fx !== 0 ? patrolNodes[intId].y : patrolNodes[intId].x,
+                laneOffset: laneOff,
+                roadNodes: [intId],
+                speedFactor: 0.95,
+                cost: len
+              });
+            } else if (Math.abs(cross) > 0.5) {
+              const isRight = cross > 0;
+              const radius = isRight ? laneOff : (roadW - laneOff);
+              const arcCenter = {
+                x: inN.x + outN.fx * radius,
+                y: inN.y + outN.fy * radius
+              };
+              const startAngle = Math.atan2(inN.y - arcCenter.y, inN.x - arcCenter.x);
+              const deltaAngle = isRight ? (Math.PI * 0.5) : (-Math.PI * 0.5);
+              const len = Math.PI * 0.5 * radius;
+              addRlEdge({
+                from: inId,
+                to: outId,
+                kind: isRight ? "turn_right" : "turn_left",
+                isCurved: true,
+                p0: { x: inN.x, y: inN.y },
+                p3: { x: outN.x, y: outN.y },
+                arcCenter,
+                radius,
+                startAngle,
+                deltaAngle,
+                length: len,
+                fx: inN.fx,
+                fy: inN.fy,
+                rx: inN.rx,
+                ry: inN.ry,
+                roadNodes: [intId],
+                speedFactor: turnSpeedMul,
+                cost: len * (isRight ? 1.15 : 1.3)
+              });
+            } else if (dot < -0.5 && outs.length === 1) {
+              addUturnEdge(inId, outId, 3.0);
+            }
+          }
+        }
+      }
+
+      const checkStrongConnectivity = () => {
+        if (!rlNodes.length) return false;
+        const fwd = new Set([0]);
+        const fq = [0];
+        while (fq.length) {
+          const u = fq.shift();
+          for (const eid of rlNodes[u].outEdges) {
+            const v = rlEdges[eid].to;
+            if (!fwd.has(v)) {
+              fwd.add(v);
+              fq.push(v);
+            }
+          }
+        }
+        if (fwd.size !== rlNodes.length) return false;
+        const rev = new Set([0]);
+        const rq = [0];
+        while (rq.length) {
+          const u = rq.shift();
+          for (const eid of revAdj[u]) {
+            const v = rlEdges[eid].from;
+            if (!rev.has(v)) {
+              rev.add(v);
+              rq.push(v);
+            }
+          }
+        }
+        return rev.size === rlNodes.length;
+      };
+
+      let stronglyConnected = checkStrongConnectivity();
+      if (!stronglyConnected) {
+        for (const intId of allIntIds) {
+          const ins = inPortsByInt.get(intId) || [];
+          const outs = outPortsByInt.get(intId) || [];
+          if (outs.length > 2) continue;
+          for (const inId of ins) {
+            const inN = rlNodes[inId];
+            for (const outId of outs) {
+              const outN = rlNodes[outId];
+              const dot = inN.fx * outN.fx + inN.fy * outN.fy;
+              if (dot < -0.5) {
+                const exists = inN.outEdges.some((eid) => rlEdges[eid].to === outId);
+                if (!exists) addUturnEdge(inId, outId, 5.0);
+              }
+            }
+          }
+        }
+        stronglyConnected = checkStrongConnectivity();
+      }
+
+      roadLaneGraph = {
+        laneOffset: laneOff,
+        roadWidth: roadW,
+        nodes: rlNodes,
+        edges: rlEdges,
+        straightEdgeIds,
+        stronglyConnected
+      };
+
+      // Deterministic cruiser spawn selection on clear straight lane midpoints
+      const targetCruisers = preset.cruiserCount || 0;
+      if (targetCruisers > 0 && straightEdgeIds.length > 0) {
+        const obbHitsRect = (cx, cy, fx, fy, rx, ry, hL, hW, rect) => {
+          const rcx = rect.x + rect.w * 0.5;
+          const rcy = rect.y + rect.h * 0.5;
+          const rhx = rect.w * 0.5;
+          const rhy = rect.h * 0.5;
+          const dx = rcx - cx;
+          const dy = rcy - cy;
+          // Separating axes: world X, world Y, OBB F, OBB R
+          if (Math.abs(dx) > rhx + Math.abs(fx) * hL + Math.abs(rx) * hW) return false;
+          if (Math.abs(dy) > rhy + Math.abs(fy) * hL + Math.abs(ry) * hW) return false;
+          if (Math.abs(dx * fx + dy * fy) > hL + Math.abs(fx) * rhx + Math.abs(fy) * rhy) return false;
+          if (Math.abs(dx * rx + dy * ry) > hW + Math.abs(rx) * rhx + Math.abs(ry) * rhy) return false;
+          return true;
+        };
+        const getSpecRect = cfg.getPropColliderRect;
+        const propObstacles = [];
+        for (let i = 0; i < props.length; i++) {
+          const pr = props[i];
+          if (pr.kind === "van") {
+            propObstacles.push({ x: pr.x, y: pr.y, w: pr.w || 156, h: pr.h || 66 });
+          } else if (getSpecRect) {
+            const sr = getSpecRect(pr);
+            if (sr) propObstacles.push(sr);
+          }
+        }
+        const cwExpanded = crosswalks.map((cw) => {
+          const cr = cw.rect || cw;
+          return { x: cr.x - 40, y: cr.y - 40, w: (cr.w || 0) + 80, h: (cr.h || 0) + 80 };
+        });
+
+        const isCruiserSpotClear = (cx, cy, fx, fy, rx, ry, hL, hW, checkCw) => {
+          for (let i = 0; i < walls.length; i++) {
+            const w = walls[i];
+            if (w.shape === "diagonal") continue;
+            if (obbHitsRect(cx, cy, fx, fy, rx, ry, hL, hW, w)) return false;
+          }
+          for (let i = 0; i < propObstacles.length; i++) {
+            if (obbHitsRect(cx, cy, fx, fy, rx, ry, hL, hW, propObstacles[i])) return false;
+          }
+          if (checkCw) {
+            for (let i = 0; i < cwExpanded.length; i++) {
+              if (obbHitsRect(cx, cy, fx, fy, rx, ry, hL, hW, cwExpanded[i])) return false;
+            }
+          }
+          return true;
+        };
+
+        const cands = [];
+        for (const eid of straightEdgeIds) {
+          const e = rlEdges[eid];
+          if (e.length < 180) continue;
+          const sMid = e.length * 0.5;
+          const cx = (e.p0.x + e.p3.x) * 0.5;
+          const cy = (e.p0.y + e.p3.y) * 0.5;
+          const dSpawn = Math.hypot(cx - spawn.x, cy - spawn.y);
+          if (dSpawn < 240) continue;
+          if (!isCruiserSpotClear(cx, cy, e.fx, e.fy, e.rx, e.ry, 76, 35, true)) continue;
+          cands.push({ edgeId: eid, s: sMid, x: cx, y: cy, angle: Math.atan2(e.fy, e.fx), fromNode: e.from, toNode: e.to, dSpawn });
+        }
+        // Fallback relaxing crosswalk margin / player distance if map is tight
+        if (cands.length < targetCruisers) {
+          for (const eid of straightEdgeIds) {
+            if (cands.some((c) => c.edgeId === eid)) continue;
+            const e = rlEdges[eid];
+            if (e.length < 150) continue;
+            const cx = (e.p0.x + e.p3.x) * 0.5;
+            const cy = (e.p0.y + e.p3.y) * 0.5;
+            if (!isCruiserSpotClear(cx, cy, e.fx, e.fy, e.rx, e.ry, 72, 31, false)) continue;
+            cands.push({ edgeId: eid, s: e.length * 0.5, x: cx, y: cy, angle: Math.atan2(e.fy, e.fx), fromNode: e.from, toNode: e.to, dSpawn: Math.hypot(cx - spawn.x, cy - spawn.y) });
+          }
+        }
+
+        const picked = [];
+        while (picked.length < targetCruisers && cands.length > 0) {
+          let bestIdx = 0;
+          let bestScore = -Infinity;
+          let bestEdgeId = Infinity;
+          for (let i = 0; i < cands.length; i++) {
+            const c = cands[i];
+            let minSel = 900;
+            if (picked.length > 0) {
+              minSel = Infinity;
+              for (const pk of picked) {
+                minSel = Math.min(minSel, Math.hypot(c.x - pk.x, c.y - pk.y));
+              }
+            }
+            const score = c.dSpawn + 0.4 * Math.min(minSel, 1200);
+            if (score > bestScore + 1e-4 || (Math.abs(score - bestScore) <= 1e-4 && c.edgeId < bestEdgeId)) {
+              bestScore = score;
+              bestIdx = i;
+              bestEdgeId = c.edgeId;
+            }
+          }
+          const chosen = cands.splice(bestIdx, 1)[0];
+          picked.push(chosen);
+          cruiserSpawns.push({
+            edgeId: chosen.edgeId,
+            s: chosen.s,
+            x: chosen.x,
+            y: chosen.y,
+            angle: chosen.angle,
+            fromNode: chosen.fromNode,
+            toNode: chosen.toNode
+          });
+        }
+      }
+    }
+
     return {
       version: 2,
       seed,
@@ -9171,6 +9541,7 @@
         cityShape,
         tileCount: targetTiles,
         copDelta: isDebug ? 0 : preset.copDelta,
+        cruiserCount: isDebug ? 0 : (preset.cruiserCount || 0),
         cornerStyleMode,
         activeGrid: active,
         roadScale,
@@ -9218,6 +9589,8 @@
       buildingCircuits,
       roadCentersX,
       roadCentersY,
+      roadLaneGraph,
+      cruiserSpawns,
       spawn,
       fenceZone,
       extractZone,
@@ -9769,6 +10142,7 @@
         gridCols: 2,
         gridRows: 2,
         roadWidth: 0,
+        cruiserCount: 0,
         lotSize,
         sidewalkWidth: 0,
         crosswalkWidth: 0,
@@ -9805,6 +10179,8 @@
       sidewalkEdges: [],
       roadCentersX: [],
       roadCentersY: [],
+      roadLaneGraph: null,
+      cruiserSpawns: [],
       spawn,
       fenceZone: null,
       extractZone: null,

@@ -4,6 +4,8 @@
   let ctx = null;
   let muted = false;
   let weatherNodes = null;
+  let cruiserNodes = null;
+  let sirenClock = 0;
 
   function ensureContext() {
     if (muted) return null;
@@ -108,6 +110,48 @@
     return weatherNodes;
   }
 
+  function ensureCruiserNodes() {
+    if (cruiserNodes) return cruiserNodes;
+    if (!ctx || ctx.state !== "running" || muted) return null;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0;
+    masterGain.connect(ctx.destination);
+
+    // Subtle cruiser engine hum
+    const engineOsc = ctx.createOscillator();
+    engineOsc.type = "sawtooth";
+    engineOsc.frequency.value = 62;
+    const engineFilter = ctx.createBiquadFilter();
+    engineFilter.type = "lowpass";
+    engineFilter.frequency.value = 240;
+    engineFilter.Q.value = 1.2;
+    const engineGain = ctx.createGain();
+    engineGain.gain.value = 0;
+    engineOsc.connect(engineFilter);
+    engineFilter.connect(engineGain);
+    engineGain.connect(masterGain);
+    engineOsc.start();
+
+    // Alternating wail/yelp emergency siren
+    const sirenOsc = ctx.createOscillator();
+    sirenOsc.type = "triangle";
+    sirenOsc.frequency.value = 680;
+    const sirenFilter = ctx.createBiquadFilter();
+    sirenFilter.type = "bandpass";
+    sirenFilter.frequency.value = 1150;
+    sirenFilter.Q.value = 0.85;
+    const sirenGain = ctx.createGain();
+    sirenGain.gain.value = 0;
+    sirenOsc.connect(sirenFilter);
+    sirenFilter.connect(sirenGain);
+    sirenGain.connect(masterGain);
+    sirenOsc.start();
+
+    cruiserNodes = { masterGain, engineOsc, engineFilter, engineGain, sirenOsc, sirenFilter, sirenGain };
+    return cruiserNodes;
+  }
+
   const sfx = {
     unlock() {
       ensureContext();
@@ -117,10 +161,17 @@
     },
     toggleMute() {
       muted = !muted;
-      if (muted && weatherNodes && ctx) {
-        try {
-          weatherNodes.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
-        } catch (_) {}
+      if (muted && ctx) {
+        if (weatherNodes) {
+          try {
+            weatherNodes.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+          } catch (_) {}
+        }
+        if (cruiserNodes) {
+          try {
+            cruiserNodes.masterGain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+          } catch (_) {}
+        }
       }
       return muted;
     },
@@ -149,6 +200,65 @@
       nodes.masterGain.gain.setTargetAtTime(1.0, now, 0.18);
       nodes.rainGain.gain.setTargetAtTime(rainTarget, now, tc);
       nodes.windGain.gain.setTargetAtTime(windTarget, now, tc);
+    },
+    updateCruisers(cruisers, listenerPos, dt, active = true, isIndoors = false) {
+      if (!ctx || ctx.state !== "running") return;
+      const nodes = ensureCruiserNodes();
+      if (!nodes) return;
+      const now = ctx.currentTime;
+      if (muted || !active || !cruisers || !cruisers.length || !listenerPos) {
+        nodes.masterGain.gain.setTargetAtTime(0, now, 0.08);
+        nodes.engineGain.gain.setTargetAtTime(0, now, 0.08);
+        nodes.sirenGain.gain.setTargetAtTime(0, now, 0.08);
+        return;
+      }
+      let minEngineD = Infinity;
+      let engineSpd = 0;
+      let minSirenD = Infinity;
+      let sirenState = "patrol";
+      for (let i = 0; i < cruisers.length; i++) {
+        const c = cruisers[i];
+        const d = Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y);
+        if (c.state !== "parked_alert" && c.state !== "idle_abandoned" && d < minEngineD) {
+          minEngineD = d;
+          engineSpd = c.speed || 0;
+        }
+        if (c.sirenActive && d < minSirenD) {
+          minSirenD = d;
+          sirenState = c.state;
+        }
+      }
+      const tc = Math.max(0.05, Math.min(0.25, (dt || 0.016) * 8));
+      const engRange = 620;
+      let engVol = minEngineD < engRange ? Math.pow(1 - minEngineD / engRange, 1.55) * 0.042 : 0;
+      const engFreq = 58 + Math.min(1, engineSpd / 340) * 54;
+      const sirRange = 1150;
+      let sirVol = minSirenD < sirRange ? Math.pow(1 - minSirenD / sirRange, 1.35) * 0.062 : 0;
+
+      if (isIndoors) {
+        engVol *= 0.32;
+        sirVol *= 0.38;
+        nodes.engineFilter.frequency.setTargetAtTime(125, now, 0.14);
+        nodes.sirenFilter.frequency.setTargetAtTime(580, now, 0.14);
+      } else {
+        nodes.engineFilter.frequency.setTargetAtTime(250, now, 0.14);
+        nodes.sirenFilter.frequency.setTargetAtTime(1450, now, 0.14);
+      }
+
+      if (sirVol > 0.0005) {
+        sirenClock += dt || 0.016;
+        // Yelp when close & actively racing; classic wail when parked or farther away
+        const useYelp = sirenState === "responding" && minSirenD < 460;
+        const rate = useYelp ? 1.75 : 0.28;
+        const sweep = 0.5 + 0.5 * Math.sin(sirenClock * rate * Math.PI * 2);
+        const sirFreq = useYelp ? (660 + sweep * 560) : (580 + sweep * 460);
+        nodes.sirenOsc.frequency.setTargetAtTime(sirFreq, now, 0.04);
+      }
+
+      nodes.masterGain.gain.setTargetAtTime(1.0, now, 0.12);
+      nodes.engineOsc.frequency.setTargetAtTime(engFreq, now, tc);
+      nodes.engineGain.gain.setTargetAtTime(engVol, now, tc);
+      nodes.sirenGain.gain.setTargetAtTime(sirVol, now, tc);
     },
     thunder(intensity = 0.85) {
       const c = ensureContext();
@@ -254,6 +364,18 @@
     knockout() {
       noiseBurst(0.09, 0.12, "lowpass", 420);
       tone(135, 55, 0.11, "triangle", 0.12);
+    },
+    chopWhoosh() {
+      noiseBurst(0.10, 0.08, "bandpass", 1650);
+      tone(540, 210, 0.10, "triangle", 0.06);
+    },
+    nightstickWhoosh() {
+      noiseBurst(0.14, 0.10, "bandpass", 920);
+      tone(420, 140, 0.15, "triangle", 0.075);
+    },
+    nightstickHit() {
+      noiseBurst(0.14, 0.19, "lowpass", 320);
+      tone(125, 48, 0.16, "triangle", 0.18);
     },
     civKill() {
       noiseBurst(0.22, 0.16);
