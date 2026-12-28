@@ -500,6 +500,9 @@
       hudRunLoot: document.getElementById("hudRunLoot"),
       hudBagInfo: document.getElementById("hudBagInfo"),
       hudToolBeltGrid: document.getElementById("hudToolBeltGrid"),
+      hudKeyring: document.getElementById("hudKeyring"),
+      hudKeyringLabel: document.getElementById("hudKeyringLabel"),
+      hudKeyringGrid: document.getElementById("hudKeyringGrid"),
       hudBagGrid: document.getElementById("hudBagGrid"),
       hudHeatLabel: document.getElementById("hudHeatLabel"),
       hudHeatStars: document.getElementById("hudHeatStars"),
@@ -528,10 +531,13 @@
       hudHideoutSub: document.getElementById("hudHideoutSub"),
       tabUpgrades: document.getElementById("tabUpgrades"),
       tabShop: document.getElementById("tabShop"),
+      tabKeys: document.getElementById("tabKeys"),
       tabHideout: document.getElementById("tabHideout"),
       tabShed: document.getElementById("tabShed"),
       upgradeGrid: document.getElementById("upgradeGrid"),
       shopSection: document.getElementById("shopSection"),
+      keysSection: document.getElementById("keysSection"),
+      heistSetupKeysPanel: document.getElementById("heistSetupKeysPanel"),
       shopBeltPanel: document.getElementById("shopBeltPanel"),
       shopGrid: document.getElementById("shopGrid"),
       hideoutShopSection: document.getElementById("hideoutShopSection"),
@@ -741,6 +747,8 @@
       activeTerminalTab =
         tab === "shop"
           ? "shop"
+          : tab === "keys"
+          ? "keys"
           : tab === "hideout"
           ? "hideout"
           : tab === "shed"
@@ -748,15 +756,18 @@
           : "upgrades";
       els.tabUpgrades.classList.toggle("active", activeTerminalTab === "upgrades");
       els.tabShop.classList.toggle("active", activeTerminalTab === "shop");
+      if (els.tabKeys) els.tabKeys.classList.toggle("active", activeTerminalTab === "keys");
       els.tabHideout.classList.toggle("active", activeTerminalTab === "hideout");
       if (els.tabShed) els.tabShed.classList.toggle("active", activeTerminalTab === "shed");
       els.upgradeGrid.classList.toggle("hidden", activeTerminalTab !== "upgrades");
       els.shopSection.classList.toggle("hidden", activeTerminalTab !== "shop");
+      if (els.keysSection) els.keysSection.classList.toggle("hidden", activeTerminalTab !== "keys");
       els.hideoutShopSection.classList.toggle("hidden", activeTerminalTab !== "hideout");
       if (els.shedSection) els.shedSection.classList.toggle("hidden", activeTerminalTab !== "shed");
     }
     els.tabUpgrades.addEventListener("click", () => setTerminalTab("upgrades"));
     els.tabShop.addEventListener("click", () => setTerminalTab("shop"));
+    if (els.tabKeys) els.tabKeys.addEventListener("click", () => setTerminalTab("keys"));
     els.tabHideout.addEventListener("click", () => setTerminalTab("hideout"));
     if (els.tabShed) els.tabShed.addEventListener("click", () => setTerminalTab("shed"));
     if (els.btnRepositionShedFromTab) {
@@ -818,6 +829,82 @@
       }
     }
 
+    function renderKeysPanel(container, save) {
+      if (!container) return;
+      const cfg = window.TF.config;
+      const maxSlots = cfg.MAX_KEY_LOADOUT || 3;
+      const stash = cfg.sanitizeKeyStash(save && save.keyStash);
+      const loadout = cfg.sanitizeKeyLoadout(save && save.keyLoadout, stash);
+      const tracked = cfg.sanitizeTrackedTarget(save && save.trackedTarget, stash);
+      const entries = Object.entries(stash).sort((a, b) => a[0].localeCompare(b[0]));
+
+      const equippedCounts = {};
+      for (const k of loadout) equippedCounts[k] = (equippedCounts[k] || 0) + 1;
+
+      const wrap = document.createElement("div");
+      wrap.className = "keys-panel";
+
+      const head = document.createElement("div");
+      head.className = "keys-header";
+      const targetText = tracked ? `Target: ${cfg.formatKeyName(tracked).replace(/ Key$/, "")}` : "Target: None";
+      head.innerHTML = `
+        <div class="keys-title">KEYS &amp; TARGET · ${loadout.length} / ${maxSlots} Equipped</div>
+        <div class="keys-target-badge${tracked ? " active" : ""}">${targetText}</div>
+      `;
+      wrap.appendChild(head);
+
+      const list = document.createElement("div");
+      list.className = "keys-list";
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "keys-empty";
+        empty.textContent = "No keys stashed yet. Search cabinets, desks, and dressers during heists.";
+        list.appendChild(empty);
+      } else {
+        for (const [k, count] of entries) {
+          const isEquipped = (equippedCounts[k] || 0) > 0;
+          const isTracked = tracked === k;
+          const row = document.createElement("div");
+          row.className = `key-row${isTracked ? " tracked" : ""}`;
+
+          const info = document.createElement("div");
+          info.className = "key-row-info";
+          info.innerHTML = `
+            <span class="key-row-name">🔑 ${cfg.formatKeyName(k)}</span>
+            <span class="key-count-badge">×${count}</span>
+          `;
+          row.appendChild(info);
+
+          const actions = document.createElement("div");
+          actions.className = "key-row-actions";
+
+          const eqBtn = document.createElement("button");
+          eqBtn.type = "button";
+          eqBtn.className = `key-action-btn${isEquipped ? " equipped" : ""}`;
+          eqBtn.textContent = isEquipped ? `Equipped (${equippedCounts[k]})` : "Equip";
+          eqBtn.addEventListener("click", () => {
+            if (callbacks.onToggleKeyLoadout) callbacks.onToggleKeyLoadout(k);
+          });
+          actions.appendChild(eqBtn);
+
+          const trBtn = document.createElement("button");
+          trBtn.type = "button";
+          trBtn.className = `key-action-btn${isTracked ? " tracking" : ""}`;
+          trBtn.textContent = isTracked ? "★ Tracking" : "Track Target";
+          trBtn.addEventListener("click", () => {
+            if (callbacks.onToggleTrackedTarget) callbacks.onToggleTrackedTarget(k);
+          });
+          actions.appendChild(trBtn);
+
+          row.appendChild(actions);
+          list.appendChild(row);
+        }
+      }
+      wrap.appendChild(list);
+      container.innerHTML = "";
+      container.appendChild(wrap);
+    }
+
     function setHeistSetupModal(visible, save) {
       if (!els.heistSetupOverlay) return;
       els.heistSetupOverlay.classList.toggle("hidden", !visible);
@@ -825,6 +912,7 @@
         const s = save.lastSeed || "48219";
         if (els.departSeedInput) els.departSeedInput.value = s;
         syncCityOptionSelects(save.lastCitySize, save.lastCityShape, save.lastTimeOfDay, save.lastWeather);
+        renderKeysPanel(els.heistSetupKeysPanel, save);
       }
     }
 
@@ -1553,6 +1641,10 @@
         els.hideoutPropertyGrid.appendChild(shedCard);
       }
 
+      // Render Keys & Target panels in Hideout Terminal + Pre-Run Setup modal
+      renderKeysPanel(els.keysSection, save);
+      renderKeysPanel(els.heistSetupKeysPanel, save);
+
       // Toggle Shed tab visibility and render Shed upgrades
       const shedState = hu.shed || { owned: false, placed: false, x: 0, y: 0, upgrades: {} };
       const shedStateMetal = Boolean(shedState.upgrades && shedState.upgrades.metal);
@@ -1721,6 +1813,34 @@
       els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
       renderToolBeltGrid(p);
       renderBagGrid(p, bp);
+      if (els.hudKeyringGrid && !bp.isHideout) {
+        const cfg = window.TF.config;
+        const rKeys = Array.isArray(p.runKeys) ? p.runKeys : [];
+        const minSlots = cfg.MAX_KEY_LOADOUT || 3;
+        const slotCount = Math.max(minSlots, rKeys.length);
+        const sig = `${slotCount}|${rKeys.join(",")}`;
+        if (els.hudKeyringLabel) {
+          els.hudKeyringLabel.textContent = `KEYS ${rKeys.length}/${slotCount}`;
+        }
+        if (els.hudKeyringGrid.dataset.sig !== sig) {
+          els.hudKeyringGrid.dataset.sig = sig;
+          els.hudKeyringGrid.innerHTML = "";
+          for (let i = 0; i < slotCount; i++) {
+            const slot = document.createElement("div");
+            if (i < rKeys.length) {
+              const k = rKeys[i];
+              const shortLabel = cfg.formatKeyShortLabel ? cfg.formatKeyShortLabel(k) : (cfg.formatKeyName(k) || k).replace(/ Key$/, "");
+              const fullLabel = cfg.formatKeyName ? cfg.formatKeyName(k) : k;
+              slot.className = "keyring-slot filled";
+              slot.title = fullLabel;
+              slot.textContent = `🔑 ${shortLabel}`;
+            } else {
+              slot.className = "keyring-slot";
+            }
+            els.hudKeyringGrid.appendChild(slot);
+          }
+        }
+      }
 
       const atmo = state.atmosphere;
       const todTag = atmo && atmo.tod ? atmo.tod.current.toUpperCase() : "";
@@ -1818,7 +1938,8 @@
       setHeistSetupModal,
       setSafeModal,
       setClosetModal,
-      refreshCloset
+      refreshCloset,
+      setTerminalTab
     };
   }
 

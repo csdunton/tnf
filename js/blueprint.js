@@ -258,6 +258,14 @@
     const isDebug = Boolean(options && options.debug);
     const seed = String(seedInput == null ? "48219" : seedInput).trim() || "48219";
     const rng = createRng(seed);
+    const rawTrackedTarget = !isDebug && options && options.trackedTarget ? String(options.trackedTarget).trim() : null;
+    const trackedTarget =
+      rawTrackedTarget && cfg.isValidKeyArchetype && cfg.isValidKeyArchetype(rawTrackedTarget)
+        ? rawTrackedTarget
+        : null;
+    const trackedTargetParsed = trackedTarget && cfg.parseArchetypeKey ? cfg.parseArchetypeKey(trackedTarget) : null;
+    let forcedTargetFp = null;
+    let trackedTargetLotId = null;
 
     const citySize = isDebug ? "medium" : cfg.sanitizeCitySize(options && options.size);
     const cityShape = isDebug ? "grid" : cfg.sanitizeCityShape(options && (options.type || options.shape));
@@ -1557,18 +1565,69 @@
     }
 
     if (!isDebug) {
+      const targetMatchesFp = (fp, ttType, ttTier) => {
+        const tc = fp.tileCount || (fp.cells && fp.cells.length) || 1;
+        if (ttType === "residential_home") return ttTier === 1 && tc === 1;
+        if (ttType === "liquor_store") return ttTier === 2 && (tc === 2 || tc === 1);
+        if (ttType === "gas_station") {
+          if (ttTier === 2) return tc === 2 && fp.gapMode !== "alley";
+          if (ttTier === 1) return tc === 1;
+          return false;
+        }
+        if (ttTier === 3) return tc >= 3;
+        if (ttTier === 2) return tc === 2;
+        if (ttTier === 1) return tc === 1;
+        return false;
+      };
+
+      const preTargetCands = trackedTargetParsed
+        ? footprints.filter((fp) => fp.fixedType === null && targetMatchesFp(fp, trackedTargetParsed.type, trackedTargetParsed.tier))
+        : [];
+
       // Assign Bank to one of the top 3 non-fixed footprints farthest from Extract
-      const bankCandidates = footprints
+      let bankCandidates = footprints
         .filter((fp) => fp.fixedType === null)
         .map((fp) => ({
           fp,
           dist: Math.min(...fp.cells.map((c) => Math.abs(c.gx - extractCoord.gx) + Math.abs(c.gy - extractCoord.gy)))
         }))
         .sort((a, b) => b.dist - a.dist);
+
+      if (trackedTargetParsed && trackedTargetParsed.type === "bank" && preTargetCands.length > 0) {
+        const matchingBank = bankCandidates.filter((c) => targetMatchesFp(c.fp, "bank", trackedTargetParsed.tier));
+        if (matchingBank.length > 0) bankCandidates = matchingBank;
+      } else if (trackedTargetParsed && trackedTargetParsed.type !== "bank" && preTargetCands.length === 1) {
+        const reserved = preTargetCands[0];
+        const filtered = bankCandidates.filter((c) => c.fp !== reserved);
+        if (filtered.length > 0) bankCandidates = filtered;
+      }
+
       if (bankCandidates.length > 0) {
         const bankPick = rng.pick(bankCandidates.slice(0, 3)).fp;
         bankPick.fixedType = "bank";
         bankPick.type = "bank";
+        if (trackedTargetParsed && trackedTargetParsed.type === "bank" && targetMatchesFp(bankPick, "bank", trackedTargetParsed.tier)) {
+          bankPick.isTrackedTarget = true;
+          forcedTargetFp = bankPick;
+        }
+      }
+
+      // Deterministic Tracked Target lot guarantee for non-bank types
+      if (trackedTargetParsed && trackedTargetParsed.type !== "bank" && !forcedTargetFp) {
+        const ttRng = createRng(`${seed}_tracked_${trackedTarget}`);
+        let ttCands = footprints.filter(
+          (fp) => fp.fixedType === null && targetMatchesFp(fp, trackedTargetParsed.type, trackedTargetParsed.tier)
+        );
+        if (ttCands.length === 0 && trackedTargetParsed.type === "liquor_store") {
+          ttCands = footprints.filter((fp) => fp.fixedType === null && (fp.tileCount || fp.cells.length || 1) === 1);
+        }
+        if (ttCands.length > 0) {
+          const ttPick = ttRng.pick(ttCands);
+          ttPick.fixedType = trackedTargetParsed.type;
+          ttPick.type = trackedTargetParsed.type;
+          ttPick.isTrackedTarget = true;
+          forcedTargetFp = ttPick;
+        }
       }
 
       // Build footprint orthogonal adjacency list
@@ -5676,6 +5735,19 @@
       lot.archetypeKey = arch.archetypeKey;
       lot.category = arch.category;
       lot.hasSecuritySystem = Boolean(arch.defaultAlarmed || arch.hasSecurityPanel);
+      if (forcedTargetFp && lot.gx === forcedTargetFp.gx && lot.gy === forcedTargetFp.gy && lot.type === forcedTargetFp.type) {
+        lot.isTrackedTarget = true;
+        trackedTargetLotId = lot.id;
+      } else {
+        lot.isTrackedTarget = false;
+      }
+    }
+    if (trackedTarget && !trackedTargetLotId) {
+      const matchLot = lots.find((l) => l.isIndoor && l.archetypeKey === trackedTarget);
+      if (matchLot) {
+        matchLot.isTrackedTarget = true;
+        trackedTargetLotId = matchLot.id;
+      }
     }
 
     // Place one exterior security panel flush against a solid outside wall of every indoor structure
@@ -7512,6 +7584,219 @@
       }
     }
 
+    // --- Priority 3: Tag Searchable Cabinets (distinct from display_units) ---
+    const searchables = [];
+    for (let i = 0; i < props.length; i++) {
+      const pr = props[i];
+      if (!pr || !pr.lotId) continue;
+      if (pr.kind === "display_unit") continue;
+      const isEligible =
+        (pr.kind === "filler_furniture" && pr.style === "filing_cabinet") ||
+        pr.kind === "locker" ||
+        pr.kind === "dresser" ||
+        pr.kind === "nightstand" ||
+        (pr.kind === "desk" && pr.counterRole !== "wing");
+      if (!isEligible) continue;
+      const lot = lotsByIdMap.get(pr.lotId);
+      if (!lot || !lot.isIndoor) continue;
+      const sId = `srch_${searchables.length}`;
+      pr.searchable = true;
+      pr.searchableId = sId;
+      const pw = pr.w != null ? pr.w : 18;
+      const ph = pr.h != null ? pr.h : 18;
+      searchables.push({
+        id: sId,
+        lotId: pr.lotId,
+        archetypeKey: lot.archetypeKey,
+        tier: lot.tier || 1,
+        propKind: pr.kind,
+        propStyle: pr.style || null,
+        x: pr.x,
+        y: pr.y,
+        w: pw,
+        h: ph,
+        cx: pr.x + pw * 0.5,
+        cy: pr.y + ph * 0.5,
+        wallSide: pr.wallSide || null,
+        orientation: pr.orientation || "h",
+        rollSeed: `${seed}_srch_${searchables.length}`
+      });
+    }
+
+    // --- Priority 3: Locked Safes (vault + public anchors, deterministic trackedTarget guarantee) ---
+    const safes = [];
+    const safeRng = createRng(`${seed}_safes`);
+    const safeChances = cfg.SAFE_SPAWN_CHANCES || {
+      1: { vault: 0.35, public: 0.10 },
+      2: { vault: 0.55, public: 0.20 },
+      3: { vault: 0.75, public: 0.30 }
+    };
+    const SAFE_SZ = 22;
+    const SAFE_SOLID_PROPS = new Set([
+      "display_unit", "filler_furniture", "desk", "dining_table", "dining_booth",
+      "bed", "nightstand", "dresser", "sofa", "coffee_table", "tv_stand",
+      "kitchen_counter", "locker", "locked_safe"
+    ]);
+    const rectEdgeDistSafe = (a, b) =>
+      Math.max(
+        Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w)),
+        Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h))
+      );
+    const rectOverlapsAnySafeWall = (r, padW) => {
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.shape === "diagonal") continue;
+        if (
+          r.x - padW < w.x + w.w &&
+          r.x + r.w + padW > w.x &&
+          r.y - padW < w.y + w.h &&
+          r.y + r.h + padW > w.y
+        ) return true;
+      }
+      return false;
+    };
+    const safeSpotValid = (rect, cx, cy, relax) => {
+      const doorDist = relax ? 34 : 46;
+      const duDist = relax ? 16 : 24;
+      const counterDist = relax ? 10 : 16;
+      const propPad = relax ? 2 : 5;
+      const lootDist = relax ? 18 : 26;
+      const civDist = relax ? 18 : 26;
+      if (rectBlocksAnyWindow(rect.x, rect.y, rect.w, rect.h)) return false;
+      if (rectOverlapsAnySafeWall(rect, 1)) return false;
+      if (nearAnyDoor(cx, cy, doorDist)) return false;
+      for (let i = 0; i < lockedDoors.length; i++) {
+        const ld = lockedDoors[i];
+        if (rectEdgeDistSafe(rect, ld) < doorDist * 0.65) return false;
+      }
+      for (let i = 0; i < interiorDoors.length; i++) {
+        const id = interiorDoors[i];
+        const iw = id.w || 68;
+        const ir = id.orientation === "h"
+          ? { x: id.x - iw / 2, y: id.y - 8, w: iw, h: 16 }
+          : { x: id.x - 8, y: id.y - iw / 2, w: 16, h: iw };
+        if (rectEdgeDistSafe(rect, ir) < doorDist * 0.65) return false;
+      }
+      for (let i = 0; i < displayUnits.length; i++) {
+        if (rectEdgeDistSafe(rect, displayUnits[i]) < duDist) return false;
+      }
+      if (rectNearAnyCounter(rect.x, rect.y, rect.w, rect.h, counterDist)) return false;
+      for (let i = 0; i < props.length; i++) {
+        const pr = props[i];
+        if (!SAFE_SOLID_PROPS.has(pr.kind)) continue;
+        const prRect = { x: pr.x, y: pr.y, w: pr.w != null ? pr.w : 18, h: pr.h != null ? pr.h : 18 };
+        if (
+          rect.x - propPad < prRect.x + prRect.w &&
+          rect.x + rect.w + propPad > prRect.x &&
+          rect.y - propPad < prRect.y + prRect.h &&
+          rect.y + rect.h + propPad > prRect.y
+        ) return false;
+      }
+      if (nearAnyLoot(cx, cy, lootDist)) return false;
+      if (nearAnyCiv(cx, cy, civDist)) return false;
+      // Ensure at least one clear front approach point in front of the safe
+      return true;
+    };
+    const buildSafeCandidatesForRoom = (room) => {
+      const cands = [];
+      const padWall = 2;
+      const step = 20;
+      for (let x = room.x + 10; x + SAFE_SZ <= room.x + room.w - 10; x += step) {
+        cands.push({ x, y: room.y + padWall, wallSide: "N" });
+        cands.push({ x, y: room.y + room.h - SAFE_SZ - padWall, wallSide: "S" });
+      }
+      for (let y = room.y + 10; y + SAFE_SZ <= room.y + room.h - 10; y += step) {
+        cands.push({ x: room.x + padWall, y, wallSide: "W" });
+        cands.push({ x: room.x + room.w - SAFE_SZ - padWall, y, wallSide: "E" });
+      }
+      return cands;
+    };
+    const pickSafeAnchorInRooms = (candidateRooms, relax) => {
+      for (const room of candidateRooms) {
+        if (!room || room.w < SAFE_SZ + 24 || room.h < SAFE_SZ + 24) continue;
+        const cands = buildSafeCandidatesForRoom(room);
+        shuffleArr(cands);
+        for (const c of cands) {
+          const rect = { x: c.x, y: c.y, w: SAFE_SZ, h: SAFE_SZ };
+          const cx = c.x + SAFE_SZ * 0.5;
+          const cy = c.y + SAFE_SZ * 0.5;
+          if (!safeSpotValid(rect, cx, cy, relax)) continue;
+          const nx = c.wallSide === "W" ? 1 : c.wallSide === "E" ? -1 : 0;
+          const ny = c.wallSide === "N" ? 1 : c.wallSide === "S" ? -1 : 0;
+          const ax = cx + nx * (SAFE_SZ * 0.5 + 14);
+          const ay = cy + ny * (SAFE_SZ * 0.5 + 14);
+          if (ax < room.x + 6 || ax > room.x + room.w - 6 || ay < room.y + 6 || ay > room.y + room.h - 6) continue;
+          if (hitsAnyWall(ax, ay, 8)) continue;
+          return { x: c.x, y: c.y, cx, cy, wallSide: c.wallSide, room };
+        }
+      }
+      return null;
+    };
+    const roomsByLot = new Map();
+    for (const r of rooms) {
+      let arr = roomsByLot.get(r.lotId);
+      if (!arr) { arr = []; roomsByLot.set(r.lotId, arr); }
+      arr.push(r);
+    }
+    for (const lot of lots) {
+      if (!lot || !lot.isIndoor || !lot.archetypeKey) continue;
+      if (cfg.isValidKeyArchetype && !cfg.isValidKeyArchetype(lot.archetypeKey)) continue;
+      const tier = Math.max(1, Math.min(3, lot.tier || 1));
+      const rates = safeChances[tier] || safeChances[1];
+      const lotRooms = roomsByLot.get(lot.id) || [];
+      if (!lotRooms.length) continue;
+      const vaultRooms = lotRooms.filter((r) => r.kind === "vault" || r.kind === "bedroom");
+      const publicRooms = lotRooms.filter((r) => r.kind !== "vault" && r.kind !== "bedroom");
+      const anchors = [
+        { kind: "vault", rooms: vaultRooms.length ? vaultRooms : lotRooms.slice(-1), chance: rates.vault },
+        { kind: "public", rooms: publicRooms.length ? publicRooms : [], chance: rates.public }
+      ];
+      for (const a of anchors) {
+        const forceThis = Boolean(lot.isTrackedTarget && a.kind === "vault");
+        const roll = safeRng.next();
+        if (!forceThis && roll >= a.chance) continue;
+        if (!a.rooms.length) continue;
+        let spot = pickSafeAnchorInRooms(a.rooms, false);
+        if (!spot && forceThis) {
+          spot = pickSafeAnchorInRooms(a.rooms, true) || pickSafeAnchorInRooms(lotRooms, true);
+        }
+        if (!spot) continue;
+        const safeId = `safe_${safes.length}`;
+        props.push({
+          kind: "locked_safe",
+          id: safeId,
+          safeId,
+          lotId: lot.id,
+          anchorKind: a.kind,
+          x: spot.x,
+          y: spot.y,
+          w: SAFE_SZ,
+          h: SAFE_SZ,
+          wallSide: spot.wallSide,
+          archetypeKey: lot.archetypeKey,
+          tier
+        });
+        safes.push({
+          id: safeId,
+          lotId: lot.id,
+          archetypeKey: lot.archetypeKey,
+          buildingType: lot.type,
+          tier,
+          anchorKind: a.kind,
+          roomId: spot.room ? spot.room.id : null,
+          roomKind: spot.room ? spot.room.kind : null,
+          x: spot.x,
+          y: spot.y,
+          w: SAFE_SZ,
+          h: SAFE_SZ,
+          cx: spot.cx,
+          cy: spot.cy,
+          wallSide: spot.wallSide,
+          rollSeed: `${seed}_safe_${safes.length}`
+        });
+      }
+    }
+
     // Restrict Glass Display Cases strictly to high-tier/vault/high-value display units (shared glassCaseId)
     const socketsByUnit = new Map();
     for (const sock of lootSockets) {
@@ -8713,6 +8998,10 @@
       interiorDoors,
       rooms,
       windows,
+      searchables,
+      safes,
+      trackedTarget,
+      trackedTargetLotId,
       patrolNodes,
       patrolEdges,
       sidewalkNodes,
@@ -9354,6 +9643,9 @@
         lockedDoors: (bp.lockedDoors || []).length,
         rooms: (bp.rooms || []).length,
         windows: (bp.windows || []).length,
+        searchables: (bp.searchables || []).length,
+        safes: (bp.safes || []).length,
+        trackedTarget: bp.trackedTarget || null,
         patrolNodes: bp.patrolNodes.length,
         patrolEdges: bp.patrolEdges.length
       }

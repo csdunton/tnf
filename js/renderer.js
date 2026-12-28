@@ -7716,6 +7716,41 @@
           addBox(worldGroup, pr.x, 0, pr.y, pr.w, 16.0, pr.h, tvCabMat);
           addBox(worldGroup, pr.x - 0.6, 16.0, pr.y - 0.6, pr.w + 1.2, 2.0, pr.h + 1.2, tvCabMat);
           addBox(worldGroup, pr.x + pr.w - 5.5, 18.0, pr.y + 7, 2.6, 22, pr.h - 14, tvScreenMat);
+        } else if (pr.kind === "locked_safe") {
+          const sw = pr.w || 22;
+          const sh = pr.h || 22;
+          const scx = pr.x + sw / 2;
+          const scz = pr.y + sh / 2;
+          pushContactShadow(scx, scz, sw + 6, sh + 6, 0.34);
+          const yaw = pr.wallSide === "N" ? 0
+            : pr.wallSide === "S" ? Math.PI
+            : pr.wallSide === "W" ? Math.PI / 2
+            : pr.wallSide === "E" ? -Math.PI / 2
+            : 0;
+          const safeSteelMat = getSimpleMat("safeSteel", 0x262f3b, { roughness: 0.42, metalness: 0.68 });
+          const safeTrimMat = getSimpleMat("safeTrim", 0x111827, { roughness: 0.35, metalness: 0.78 });
+          const safeInnerMat = getSimpleMat("safeInner", 0x0b0f17, { roughness: 0.85, metalness: 0.15 });
+          const safeGoldMat = getSimpleMat("safeGold", 0xd4a348, { roughness: 0.32, metalness: 0.8 });
+          const g = new THREE.Group();
+          g.position.set(scx, 0, scz);
+          g.rotation.y = yaw;
+          // Base plinth
+          addBox(g, -sw / 2 - 0.8, 0, -sh / 2 - 0.8, sw + 1.6, 2.2, sh + 1.6, safeTrimMat);
+          // Main steel carcass (recessed slightly on +Z front for dynamic hinged door)
+          addBox(g, -sw / 2, 2.2, -sh / 2, sw, 26.8, sh - 2.2, safeSteelMat);
+          // Dark interior cavity visible when door swings open
+          addBox(g, -sw / 2 + 2.6, 4.8, sh / 2 - 3.6, sw - 5.2, 21.6, 1.8, safeInnerMat);
+          // Gold treasure hint inside cavity when opened
+          addBox(g, -4.5, 5.4, sh / 2 - 3.0, 9.0, 3.2, 1.6, safeGoldMat);
+          // Top bevel cap & perimeter face frame
+          addBox(g, -sw / 2 - 0.6, 29.0, -sh / 2 - 0.6, sw + 1.2, 2.0, sh + 1.2, safeTrimMat);
+          addBox(g, -sw / 2, 2.2, sh / 2 - 2.2, 2.2, 26.8, 2.0, safeTrimMat);
+          addBox(g, sw / 2 - 2.2, 2.2, sh / 2 - 2.2, 2.2, 26.8, 2.0, safeTrimMat);
+          addBox(g, -sw / 2, 26.8, sh / 2 - 2.2, sw, 2.2, 2.0, safeTrimMat);
+          addBox(g, -sw / 2, 2.2, sh / 2 - 2.2, sw, 2.2, 2.0, safeTrimMat);
+          // Small top LED bezel housing
+          addBox(g, sw / 2 - 6.6, 29.2, sh / 2 - 3.4, 3.8, 2.8, 3.4, safeTrimMat);
+          bakeGroupToStaticBatches(g);
         } else if (pr.kind === "kitchen_counter") {
           // Exact surface top Y = 26.0 for flush loot placement
           const kcx = pr.x + pr.w / 2;
@@ -8883,6 +8918,7 @@
     const camMeshes = new Map();
     const doorMeshes = new Map();
     const panelMeshes = new Map();
+    const safeMeshes = new Map();
     const hideoutItemMeshes = new Map();
     const coneMeshes = new Map();
     let playerThirdPerson = null;
@@ -8977,8 +9013,47 @@
     let glassCaseBatch = null;
     let doorBatch = null;
     let panelBatch = null;
+    let safeDoorIm = null;
+    let safeWheelIm = null;
+    let safeLedIm = null;
+    let searchedDrawerIm = null;
+    let searchableBeaconIm = null;
+    const _safeDummy = new THREE.Object3D();
+    const _safeColorRed = new THREE.Color(0xff3838);
+    const _safeColorGreen = new THREE.Color(0x22c55e);
 
     function clearDynamicRegistries() {
+      if (safeDoorIm) {
+        if (safeDoorIm.parent) safeDoorIm.parent.remove(safeDoorIm);
+        if (safeDoorIm.material && typeof safeDoorIm.material.dispose === "function") safeDoorIm.material.dispose();
+        if (typeof safeDoorIm.dispose === "function") safeDoorIm.dispose();
+        safeDoorIm = null;
+      }
+      if (safeWheelIm) {
+        if (safeWheelIm.parent) safeWheelIm.parent.remove(safeWheelIm);
+        if (safeWheelIm.material && typeof safeWheelIm.material.dispose === "function") safeWheelIm.material.dispose();
+        if (typeof safeWheelIm.dispose === "function") safeWheelIm.dispose();
+        safeWheelIm = null;
+      }
+      if (safeLedIm) {
+        if (safeLedIm.parent) safeLedIm.parent.remove(safeLedIm);
+        if (safeLedIm.material && typeof safeLedIm.material.dispose === "function") safeLedIm.material.dispose();
+        if (typeof safeLedIm.dispose === "function") safeLedIm.dispose();
+        safeLedIm = null;
+      }
+      if (searchedDrawerIm) {
+        if (searchedDrawerIm.parent) searchedDrawerIm.parent.remove(searchedDrawerIm);
+        if (searchedDrawerIm.material && typeof searchedDrawerIm.material.dispose === "function") searchedDrawerIm.material.dispose();
+        if (typeof searchedDrawerIm.dispose === "function") searchedDrawerIm.dispose();
+        searchedDrawerIm = null;
+      }
+      if (searchableBeaconIm) {
+        if (searchableBeaconIm.parent) searchableBeaconIm.parent.remove(searchableBeaconIm);
+        if (searchableBeaconIm.material && typeof searchableBeaconIm.material.dispose === "function") searchableBeaconIm.material.dispose();
+        if (typeof searchableBeaconIm.dispose === "function") searchableBeaconIm.dispose();
+        searchableBeaconIm = null;
+      }
+      safeMeshes.clear();
       if (lootBatch) {
         lootBatch.dispose();
         lootBatch = null;
@@ -10328,6 +10403,190 @@
         entry.led.material.color.setHex(sp.disabled ? 0x64748b : 0xf97316);
       }
 
+      // Priority 3: Locked safes (batched doors, wheel handles & red/green LEDs — 3 draw calls total)
+      const safeList = state.safes || [];
+      if (safeList.length) {
+        if (!safeDoorIm) {
+          const n = safeList.length;
+          safeDoorIm = new THREE.InstancedMesh(
+            unitBoxGeo,
+            new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.36, metalness: 0.72 }),
+            n
+          );
+          safeWheelIm = new THREE.InstancedMesh(
+            unitCylGeo,
+            new THREE.MeshStandardMaterial({ color: 0xd4a348, roughness: 0.28, metalness: 0.85 }),
+            n
+          );
+          safeLedIm = new THREE.InstancedMesh(
+            lowPolySphereGeo,
+            new THREE.MeshBasicMaterial({ color: 0xffffff }),
+            n
+          );
+          safeDoorIm.frustumCulled = false;
+          safeWheelIm.frustumCulled = false;
+          safeLedIm.frustumCulled = false;
+          cEnt.add(safeDoorIm);
+          cEnt.add(safeWheelIm);
+          cEnt.add(safeLedIm);
+          for (let i = 0; i < n; i++) {
+            const sf = safeList[i];
+            safeMeshes.set(sf.id, { idx: i, led: { visible: true, mesh: safeLedIm } });
+          }
+        }
+        const _eulerQ = new THREE.Quaternion();
+        const _wheelQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+        for (let i = 0; i < safeList.length; i++) {
+          const sf = safeList[i];
+          const sw = sf.w || 22;
+          const sh = sf.h || 22;
+          const yaw = sf.wallSide === "N" ? 0
+            : sf.wallSide === "S" ? Math.PI
+            : sf.wallSide === "W" ? Math.PI / 2
+            : sf.wallSide === "E" ? -Math.PI / 2
+            : 0;
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const openAng = (sf.openAnim || 0) * -1.85;
+          const doorW = sw - 4.4;
+          // Hinge at local (-sw/2 + 2.2, 15.6, sh/2 - 1.2)
+          const hx = -sw / 2 + 2.2;
+          const hz = sh / 2 - 1.2;
+          const rx = hx + Math.cos(openAng) * (doorW / 2);
+          const rz = hz + Math.sin(openAng) * (doorW / 2);
+          const wx = sf.cx + rx * cosY + rz * sinY;
+          const wz = sf.cy - rx * sinY + rz * cosY;
+          _safeDummy.position.set(wx, 15.6, wz);
+          _safeDummy.rotation.set(0, yaw - openAng, 0);
+          _safeDummy.scale.set(doorW, 22.4, 2.0);
+          _safeDummy.updateMatrix();
+          safeDoorIm.setMatrixAt(i, _safeDummy.matrix);
+
+          // Brass wheel handle attached to door face
+          const lxW = hx + Math.cos(openAng) * (doorW * 0.65) - Math.sin(openAng) * 1.6;
+          const lzW = hz + Math.sin(openAng) * (doorW * 0.65) + Math.cos(openAng) * 1.6;
+          const wwx = sf.cx + lxW * cosY + lzW * sinY;
+          const wwz = sf.cy - lxW * sinY + lzW * cosY;
+          _safeDummy.position.set(wwx, 15.6, wwz);
+          _eulerQ.setFromEuler(new THREE.Euler(0, yaw - openAng, 0));
+          _safeDummy.quaternion.copy(_eulerQ).multiply(_wheelQ);
+          _safeDummy.scale.set(3.8, 1.4, 3.8);
+          _safeDummy.updateMatrix();
+          safeWheelIm.setMatrixAt(i, _safeDummy.matrix);
+
+          // Status LED (solid red when locked, solid green when unlocked; always visible=true)
+          const lxL = sw / 2 - 4.7;
+          const lzL = sh / 2 - 1.7;
+          const lwx = sf.cx + lxL * cosY + lzL * sinY;
+          const lwz = sf.cy - lxL * sinY + lzL * cosY;
+          _safeDummy.position.set(lwx, 31.4, lwz);
+          _safeDummy.rotation.set(0, yaw, 0);
+          _safeDummy.scale.set(1.9, 1.9, 1.9);
+          _safeDummy.updateMatrix();
+          safeLedIm.setMatrixAt(i, _safeDummy.matrix);
+          safeLedIm.setColorAt(i, sf.unlocked ? _safeColorGreen : _safeColorRed);
+        }
+        safeDoorIm.instanceMatrix.needsUpdate = true;
+        safeWheelIm.instanceMatrix.needsUpdate = true;
+        safeLedIm.instanceMatrix.needsUpdate = true;
+        if (safeLedIm.instanceColor) safeLedIm.instanceColor.needsUpdate = true;
+        safeLedIm.visible = true;
+      }
+
+      // Priority 3: Searchable cabinet visual state (1 InstancedMesh ajar drawer + 1 InstancedMesh cyan unsearched trim beacon)
+      const srchList = state.searchables || [];
+      if (srchList.length) {
+        let anySearched = false;
+        let anyUnsearched = false;
+        for (let i = 0; i < srchList.length; i++) {
+          if (srchList[i].searched) anySearched = true;
+          else anyUnsearched = true;
+        }
+        if (anyUnsearched) {
+          if (!searchableBeaconIm) {
+            searchableBeaconIm = new THREE.InstancedMesh(
+              unitBoxGeo,
+              new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+              srchList.length
+            );
+            searchableBeaconIm.frustumCulled = false;
+            cEnt.add(searchableBeaconIm);
+          }
+          searchableBeaconIm.visible = true;
+          for (let i = 0; i < srchList.length; i++) {
+            const sr = srchList[i];
+            if (sr.searched) {
+              searchableBeaconIm.setMatrixAt(i, ZERO_MATRIX);
+              continue;
+            }
+            const yaw = sr.wallSide === "N" ? 0
+              : sr.wallSide === "S" ? Math.PI
+              : sr.wallSide === "W" ? Math.PI / 2
+              : sr.wallSide === "E" ? -Math.PI / 2
+              : (sr.orientation === "v" ? Math.PI / 2 : 0);
+            const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
+            const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
+            const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
+            const topY = sr.propKind === "nightstand" ? 19.9
+              : sr.propKind === "dresser" ? 27.4
+              : sr.propKind === "desk" ? 26.8
+              : sr.propKind === "locker" ? 46.4
+              : 42.4;
+            const fwd = Math.max(0, cabD * 0.5 - 0.9);
+            const pulse = 0.9 + 0.1 * Math.sin(state.time * 4.2 + i * 0.9);
+            const wx = sr.cx + Math.sin(yaw) * fwd;
+            const wz = sr.cy + Math.cos(yaw) * fwd;
+            _safeDummy.position.set(wx, topY, wz);
+            _safeDummy.rotation.set(0, yaw, 0);
+            _safeDummy.scale.set(Math.max(10, Math.min(26, cabW - 2.4)) * pulse, 1.3, 1.8);
+            _safeDummy.updateMatrix();
+            searchableBeaconIm.setMatrixAt(i, _safeDummy.matrix);
+          }
+          searchableBeaconIm.instanceMatrix.needsUpdate = true;
+        } else if (searchableBeaconIm) {
+          searchableBeaconIm.visible = false;
+        }
+        if (anySearched) {
+          if (!searchedDrawerIm) {
+            searchedDrawerIm = new THREE.InstancedMesh(
+              unitBoxGeo,
+              new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.65, metalness: 0.25 }),
+              srchList.length
+            );
+            searchedDrawerIm.frustumCulled = false;
+            cEnt.add(searchedDrawerIm);
+          }
+          searchedDrawerIm.visible = true;
+          for (let i = 0; i < srchList.length; i++) {
+            const sr = srchList[i];
+            if (!sr.searched) {
+              searchedDrawerIm.setMatrixAt(i, ZERO_MATRIX);
+              continue;
+            }
+            const yaw = sr.wallSide === "N" ? 0
+              : sr.wallSide === "S" ? Math.PI
+              : sr.wallSide === "W" ? Math.PI / 2
+              : sr.wallSide === "E" ? -Math.PI / 2
+              : (sr.orientation === "v" ? Math.PI / 2 : 0);
+            const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
+            const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
+            const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
+            const fwd = cabD * 0.5 + 3.2;
+            const dy = sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0;
+            const wx = sr.cx + Math.sin(yaw) * fwd;
+            const wz = sr.cy + Math.cos(yaw) * fwd;
+            _safeDummy.position.set(wx, dy, wz);
+            _safeDummy.rotation.set(0, yaw, 0);
+            _safeDummy.scale.set(Math.max(8, Math.min(22, cabW - 2.6)), 6.2, 6.2);
+            _safeDummy.updateMatrix();
+            searchedDrawerIm.setMatrixAt(i, _safeDummy.matrix);
+          }
+          searchedDrawerIm.instanceMatrix.needsUpdate = true;
+        } else if (searchedDrawerIm) {
+          searchedDrawerIm.visible = false;
+        }
+      }
+
       // Hideout placed items
       if (bp.isHideout) {
         const liveUids = new Set();
@@ -10846,8 +11105,8 @@
       hctx.fill();
       hctx.restore();
 
-      // Pointer-lock hint when unlocked (suppressed while targeting loot so it never overlaps the tooltip)
-      if (!pointerLocked && !state.targetedLoot) {
+      // Pointer-lock hint when unlocked (suppressed while targeting loot or interactable so it never overlaps the tooltip)
+      if (!pointerLocked && !state.targetedLoot && !state.targetedInteract) {
         hctx.save();
         const text = "Click canvas to lock mouse & look around  (Esc to unlock)";
         hctx.font = "700 13px Segoe UI, sans-serif";
@@ -11087,6 +11346,79 @@
         hctx.restore();
       }
 
+      // Crosshair-adjacent center-cursor tooltip for Safes & Searchables
+      if (state.targetedInteract && !state.targetedLoot) {
+        const ti = state.targetedInteract;
+        const accent = ti.accentColor || "#38bdf8";
+        const keyCap = String(ti.keyCap || "E");
+        const title = String(ti.title || "");
+        const subtitle = String(ti.subtitle || "");
+        const prog = Math.max(0, Math.min(1, ti.progress || 0));
+
+        hctx.save();
+        hctx.font = "800 11px Segoe UI, sans-serif";
+        const titleW = hctx.measureText(title).width;
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        const subW = hctx.measureText(subtitle).width;
+        const keycapW = Math.max(22, hctx.measureText(keyCap).width + 10);
+        const textW = Math.max(titleW, subW);
+        const cardW = Math.max(176, Math.round(keycapW + 12 + textW + 24));
+        const cardH = prog > 0 ? 52 : 46;
+        const bx = cx - cardW / 2;
+        const by = cy + 32;
+
+        hctx.fillStyle = "rgba(10, 15, 25, 0.90)";
+        hctx.strokeStyle = accent;
+        hctx.lineWidth = 1.6;
+        hctx.beginPath();
+        hctx.roundRect(bx, by, cardW, cardH, 9);
+        hctx.fill();
+        hctx.stroke();
+
+        // Keycap badge on left
+        const kx = bx + 10;
+        const ky = by + (cardH - 22) / 2;
+        hctx.fillStyle = "rgba(30, 41, 59, 0.92)";
+        hctx.strokeStyle = accent;
+        hctx.lineWidth = 1.2;
+        hctx.beginPath();
+        hctx.roundRect(kx, ky, keycapW, 22, 5);
+        hctx.fill();
+        hctx.stroke();
+        hctx.font = "800 11px Segoe UI, sans-serif";
+        hctx.fillStyle = accent;
+        hctx.textAlign = "center";
+        hctx.textBaseline = "middle";
+        hctx.fillText(keyCap, kx + keycapW / 2, ky + 11.5);
+
+        // Title + subtitle
+        const tx = kx + keycapW + 10;
+        hctx.textAlign = "left";
+        hctx.textBaseline = "middle";
+        hctx.font = "800 11px Segoe UI, sans-serif";
+        hctx.fillStyle = accent;
+        hctx.fillText(title, tx, by + 16);
+        hctx.font = "700 11px Segoe UI, sans-serif";
+        hctx.fillStyle = "#e2e8f0";
+        hctx.fillText(subtitle, tx, by + 32);
+
+        // Inline hold progress bar
+        if (prog > 0) {
+          const barX = bx + 10;
+          const barY = by + cardH - 7;
+          const barW = cardW - 20;
+          hctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+          hctx.beginPath();
+          hctx.roundRect(barX, barY, barW, 4, 2);
+          hctx.fill();
+          hctx.fillStyle = accent;
+          hctx.beginPath();
+          hctx.roundRect(barX, barY, Math.max(4, barW * prog), 4, 2);
+          hctx.fill();
+        }
+        hctx.restore();
+      }
+
       // Active action progress ring
       if (p.activeAction && p.activeAction.progress > 0) {
         const prog = Math.max(0, Math.min(1, p.activeAction.progress));
@@ -11101,7 +11433,7 @@
         hctx.beginPath();
         hctx.arc(cx, cy, 26, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
         hctx.stroke();
-        if (p.activeAction.label) {
+        if (p.activeAction.label && !state.targetedInteract) {
           hctx.fillStyle = "#fef3c7";
           hctx.font = "800 11px Segoe UI, sans-serif";
           hctx.textAlign = "center";
@@ -11545,6 +11877,46 @@
         if (bp.extractZone) {
           hctx.fillStyle = "#f5b942";
           hctx.fillRect(bp.extractZone.x * scale, bp.extractZone.y * scale, Math.max(5, bp.extractZone.w * scale), Math.max(5, bp.extractZone.h * scale));
+        }
+
+        // Priority 3: Pulsing gold highlight on Tracked Target building
+        if (bp.trackedTargetLotId) {
+          const tLot = (bp.lots || []).find((l) => l.id === bp.trackedTargetLotId);
+          if (tLot) {
+            const parts = Array.isArray(tLot.buildingParts) && tLot.buildingParts.length
+              ? tLot.buildingParts
+              : [tLot.buildingRect].filter(Boolean);
+            const pulse = 0.65 + 0.35 * Math.sin(state.time * 5.2);
+            hctx.save();
+            hctx.strokeStyle = `rgba(250, 204, 21, ${pulse.toFixed(2)})`;
+            hctx.fillStyle = `rgba(245, 185, 66, ${(0.18 + 0.14 * pulse).toFixed(2)})`;
+            hctx.lineWidth = 2.2;
+            let cxSum = 0, cySum = 0, pCnt = 0;
+            for (const pr of parts) {
+              hctx.fillRect(pr.x * scale, pr.y * scale, pr.w * scale, pr.h * scale);
+              hctx.strokeRect(pr.x * scale, pr.y * scale, pr.w * scale, pr.h * scale);
+              cxSum += (pr.x + pr.w * 0.5) * scale;
+              cySum += (pr.y + pr.h * 0.5) * scale;
+              pCnt++;
+            }
+            if (pCnt > 0) {
+              const mx = cxSum / pCnt;
+              const my = cySum / pCnt;
+              const dr = 3.8 + 1.4 * pulse;
+              hctx.fillStyle = "#fde047";
+              hctx.beginPath();
+              hctx.moveTo(mx, my - dr);
+              hctx.lineTo(mx + dr, my);
+              hctx.lineTo(mx, my + dr);
+              hctx.lineTo(mx - dr, my);
+              hctx.closePath();
+              hctx.fill();
+              hctx.strokeStyle = "#78350f";
+              hctx.lineWidth = 0.9;
+              hctx.stroke();
+            }
+            hctx.restore();
+          }
         }
 
         for (const it of state.loot || []) {

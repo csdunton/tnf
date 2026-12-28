@@ -1278,8 +1278,214 @@
       safe: Array(9).fill(null),
       hideoutItems: [],
       hideoutUpgrades: defaultHideoutUpgrades(),
-      appearance: cloneAppearance(PLAYER_APPEARANCE_DEFAULTS)
+      appearance: cloneAppearance(PLAYER_APPEARANCE_DEFAULTS),
+      keyStash: {},
+      keyLoadout: [],
+      trackedTarget: null
     };
+  }
+
+  const MAX_KEY_LOADOUT = 3;
+
+  const SAFE_SPAWN_CHANCES = {
+    1: { vault: 0.35, public: 0.10 },
+    2: { vault: 0.55, public: 0.20 },
+    3: { vault: 0.75, public: 0.30 }
+  };
+
+  const SEARCHABLE_CONFIG = {
+    searchTime: 1.3,
+    weights: { cash: 0.45, item: 0.25, key: 0.20, empty: 0.10 },
+    cashRangeByTier: {
+      1: [15, 40],
+      2: [25, 60],
+      3: [40, 80]
+    },
+    smallLootPool: [
+      "phone_box",
+      "tablet_slate",
+      "watch_tray",
+      "gold_bracelet",
+      "craft_sixpack",
+      "house_wine",
+      "cash_box"
+    ]
+  };
+
+  const SAFE_UNLOCK_TIME = 1.5;
+
+  const SAFE_BONUS_KEY_CHANCE = 0.05;
+
+  const SAFE_T3_GLOBAL_POOL = Object.values(ITEMS)
+    .filter((it) => it && it.kind !== "cash" && (it.rarity || 0) >= 3)
+    .map((it) => it.id);
+
+  const SAFE_PAYLOAD_BY_TIER = {
+    1: { cashRange: [500, 1100], itemCount: 1 },
+    2: { cashRange: [900, 1550], itemCount: 1 },
+    3: { cashRange: [1350, 2000], itemCount: 1 }
+  };
+
+  const SAFE_BUILDING_LOOT_POOLS = {
+    corner_store: ["vr_headset", "drone_pack", "vintage_champagne", "diamond_case", "gold_bar"],
+    electronics: ["vr_headset", "drone_pack", "gpu_crate", "server_blade"],
+    jewelry: ["diamond_case", "emerald_brooch", "royal_tiara", "faberge_egg"],
+    pawn_shop: ["gold_bar", "gold_stack", "bearer_bonds", "diamond_case", "royal_tiara"],
+    atm_plaza: ["gold_bar", "gold_stack", "bearer_bonds", "treasury_plates"],
+    bank: ["gold_bar", "gold_stack", "bearer_bonds", "treasury_plates", "diamond_case"],
+    restaurant: ["vintage_champagne", "rare_scotch"],
+    gas_station: ["vintage_champagne", "rare_scotch", "vr_headset", "drone_pack"],
+    liquor_store: ["vintage_champagne", "rare_scotch"],
+    residential_home: ["diamond_case", "emerald_brooch", "royal_tiara", "vr_headset", "drone_pack", "vintage_champagne"]
+  };
+
+  const BUILDING_SHORT_NAMES = {
+    bank: "Bank",
+    jewelry: "Jewelry",
+    electronics: "Tech",
+    pawn_shop: "Pawn",
+    corner_store: "Corner",
+    atm_plaza: "ATM",
+    restaurant: "Diner",
+    gas_station: "Gas",
+    liquor_store: "Liquor",
+    residential_home: "Home"
+  };
+
+  const BUILDING_DISPLAY_NAMES = {
+    bank: "Bank",
+    jewelry: "Jewelry Store",
+    electronics: "Electronics",
+    pawn_shop: "Pawn Shop",
+    corner_store: "Corner Store",
+    atm_plaza: "ATM Plaza",
+    restaurant: "Restaurant",
+    gas_station: "Gas Station",
+    liquor_store: "Liquor Store",
+    residential_home: "Residential Home"
+  };
+
+  const KEY_POOL_BY_TIER = {
+    1: [
+      "corner_store:t1",
+      "electronics:t1",
+      "jewelry:t1",
+      "pawn_shop:t1",
+      "atm_plaza:t1",
+      "bank:t1",
+      "restaurant:t1",
+      "gas_station:t1",
+      "residential_home:t1"
+    ],
+    2: [
+      "corner_store:t2",
+      "electronics:t2",
+      "jewelry:t2",
+      "pawn_shop:t2",
+      "atm_plaza:t2",
+      "bank:t2",
+      "restaurant:t2",
+      "gas_station:t2",
+      "liquor_store:t2"
+    ],
+    3: [
+      "corner_store:t3",
+      "electronics:t3",
+      "jewelry:t3",
+      "pawn_shop:t3",
+      "atm_plaza:t3",
+      "bank:t3",
+      "restaurant:t3",
+      "liquor_store:t3"
+    ]
+  };
+
+  const HEISTABLE_BUILDING_TYPES = new Set(Object.keys(SAFE_BUILDING_LOOT_POOLS));
+
+  function parseArchetypeKey(key) {
+    if (typeof key !== "string") return null;
+    const m = /^([a-z_]+):t([1-3])$/.exec(key.trim());
+    if (!m) return null;
+    const type = m[1];
+    const tier = Number(m[2]);
+    if (!Object.prototype.hasOwnProperty.call(BUILDING_ARCHETYPES, type)) return null;
+    return { type, tier, key: `${type}:t${tier}` };
+  }
+
+  function isValidKeyArchetype(key) {
+    const parsed = parseArchetypeKey(key);
+    if (!parsed) return false;
+    if (!HEISTABLE_BUILDING_TYPES.has(parsed.type)) return false;
+    return resolveArchetype(parsed.type, parsed.tier).archetypeKey === parsed.key;
+  }
+
+  function formatKeyName(archetypeKey) {
+    const parsed = parseArchetypeKey(archetypeKey);
+    if (!parsed) return String(archetypeKey || "Unknown Key");
+    const label = BUILDING_DISPLAY_NAMES[parsed.type] || parsed.type;
+    return `${label} T${parsed.tier} Key`;
+  }
+
+  function formatKeyShortLabel(archetypeKey) {
+    const parsed = parseArchetypeKey(archetypeKey);
+    if (!parsed) return String(archetypeKey || "Key");
+    const label = BUILDING_SHORT_NAMES[parsed.type] || parsed.type;
+    return `${label} T${parsed.tier}`;
+  }
+
+  function rollKeyDrop(rngObj, lotTier) {
+    const t = Math.max(1, Math.min(3, Math.floor(Number(lotTier) || 1)));
+    const next = typeof rngObj === "function" ? rngObj : () => rngObj.next();
+    const r = next();
+    let targetTier = t;
+    if (t === 1) {
+      targetTier = r < 0.82 ? 1 : 2;
+    } else if (t === 2) {
+      targetTier = r < 0.20 ? 1 : r < 0.80 ? 2 : 3;
+    } else {
+      targetTier = r < 0.10 ? 1 : r < 0.45 ? 2 : 3;
+    }
+    const pool = KEY_POOL_BY_TIER[targetTier] || KEY_POOL_BY_TIER[1];
+    const idx = Math.floor(next() * pool.length) % pool.length;
+    return pool[idx];
+  }
+
+  function sanitizeKeyStash(raw) {
+    const out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    for (const k of Object.keys(raw)) {
+      if (!isValidKeyArchetype(k)) continue;
+      const n = Math.floor(Number(raw[k]));
+      if (Number.isFinite(n) && n > 0) out[k] = n;
+    }
+    return out;
+  }
+
+  function cloneKeyStash(stash) {
+    return sanitizeKeyStash(stash);
+  }
+
+  function sanitizeKeyLoadout(raw, keyStash) {
+    if (!Array.isArray(raw)) return [];
+    const stash = sanitizeKeyStash(keyStash);
+    const used = {};
+    const out = [];
+    for (let i = 0; i < raw.length && out.length < MAX_KEY_LOADOUT; i++) {
+      const k = raw[i];
+      if (!isValidKeyArchetype(k)) continue;
+      const avail = stash[k] || 0;
+      const already = used[k] || 0;
+      if (already >= avail) continue;
+      used[k] = already + 1;
+      out.push(k);
+    }
+    return out;
+  }
+
+  function sanitizeTrackedTarget(raw, keyStash) {
+    if (!isValidKeyArchetype(raw)) return null;
+    const stash = sanitizeKeyStash(keyStash);
+    return (stash[raw] || 0) > 0 ? raw : null;
   }
 
   const SAVE_KEY = "tf_save_v1";
@@ -1342,6 +1548,7 @@
       const parsed = JSON.parse(raw);
       const base = defaultSave();
       const mergedUpgrades = { ...base.upgrades, ...(parsed.upgrades || {}) };
+      const cleanKeyStash = sanitizeKeyStash(parsed.keyStash);
       return {
         ...base,
         ...parsed,
@@ -1355,7 +1562,10 @@
         safe: sanitizeSafe(parsed.safe, maxSafeSlots(mergedUpgrades)),
         hideoutItems: sanitizeHideoutItems(parsed.hideoutItems),
         hideoutUpgrades: sanitizeHideoutUpgrades(parsed.hideoutUpgrades),
-        appearance: sanitizeAppearance(parsed.appearance)
+        appearance: sanitizeAppearance(parsed.appearance),
+        keyStash: cleanKeyStash,
+        keyLoadout: sanitizeKeyLoadout(parsed.keyLoadout, cleanKeyStash),
+        trackedTarget: sanitizeTrackedTarget(parsed.trackedTarget, cleanKeyStash)
       };
     } catch (_) {
       return defaultSave();
@@ -1755,6 +1965,7 @@
     mailbox: { mode: "center", w: 10, h: 10, navBlock: true, navInflate: 7 },
     patio_table: { mode: "rect", navBlock: true, navInflate: 9 },
     grill: { mode: "rect", navBlock: true, navInflate: 9 },
+    locked_safe: { mode: "rect", navBlock: true, navInflate: 10 },
     street_clutter: {
       mode: "style_center",
       navBlock: true,
@@ -1899,6 +2110,26 @@
   window.TF.config = {
     BUILDING_ARCHETYPES,
     resolveArchetype,
+    MAX_KEY_LOADOUT,
+    SAFE_SPAWN_CHANCES,
+    SEARCHABLE_CONFIG,
+    SAFE_UNLOCK_TIME,
+    SAFE_BONUS_KEY_CHANCE,
+    SAFE_T3_GLOBAL_POOL,
+    SAFE_PAYLOAD_BY_TIER,
+    SAFE_BUILDING_LOOT_POOLS,
+    BUILDING_DISPLAY_NAMES,
+    BUILDING_SHORT_NAMES,
+    KEY_POOL_BY_TIER,
+    parseArchetypeKey,
+    isValidKeyArchetype,
+    formatKeyName,
+    formatKeyShortLabel,
+    rollKeyDrop,
+    sanitizeKeyStash,
+    cloneKeyStash,
+    sanitizeKeyLoadout,
+    sanitizeTrackedTarget,
     ITEMS,
     HOT_CATEGORIES,
     RARITY_INFO,

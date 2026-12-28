@@ -886,6 +886,9 @@
     }
 
     // Co-op-ready: array of player entities even though M1 controls players[0]
+    const initialKeyLoadout = !blueprint.isHideout
+      ? window.TF.config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash)
+      : [];
     const players = [
       {
         id: "p1",
@@ -908,6 +911,9 @@
         toolBelt: window.TF.config.sanitizeToolBelt(save.toolBelt, stats.toolBeltSlots),
         toolBeltDirty: false,
         bag: window.TF.config.sanitizeBag(save.bag, stats.bagSlots), // [{ id, name, kind, category, value }] or tool entries
+        runKeys: initialKeyLoadout.slice(),
+        keysFoundThisRun: [],
+        keysUsedThisRun: 0,
         fencedCash: 0,
         cashCollected: 0,
         fenceBonusEarned: 0,
@@ -1129,6 +1135,15 @@
     for (let i = 0; i < (blueprint.walls || []).length; i++) {
       if (blueprint.walls[i].kind === "window") blueprint.walls[i].broken = false;
     }
+    const searchables = (blueprint.searchables || []).map((s) => ({
+      ...s,
+      searched: false
+    }));
+    const safes = (blueprint.safes || []).map((s) => ({
+      ...s,
+      unlocked: false,
+      openAnim: 0
+    }));
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
@@ -1146,6 +1161,9 @@
       evadeTimer: 0,
       players,
       loot,
+      searchables,
+      safes,
+      deployedLoadout: initialKeyLoadout.slice(),
       cameras,
       securityPanels,
       civilians,
@@ -2960,6 +2978,7 @@
     // Contextual interactions (Loot, Locked Back Door, Fence, Extract, Knockout)
     state.prompt = null;
     state.targetedLoot = null;
+    state.targetedInteract = null;
 
     let bestKnockoutCiv = null;
     let bestKnockoutD = TUNING.civKnockoutRange;
@@ -3050,8 +3069,57 @@
       }
     }
 
-    // Priority: Loot -> closer of (Security Panel, Locked Back Door) -> Fence -> Extract
+    let bestSafe = null;
+    let bestSafeScore = Infinity;
+    for (const sf of state.safes || []) {
+      if (sf.unlocked) continue;
+      const d = dist(p.x, p.y, sf.cx, sf.cy);
+      if (d > 56) continue;
+      const angDiff = Math.abs(normalizeAng(Math.atan2(sf.cy - p.y, sf.cx - p.x) - p.angle));
+      const maxCone = d < 26 ? 1.1 : 0.85;
+      if (angDiff > maxCone) continue;
+      if (d > 16 && !hasLineOfSight(p.x, p.y, sf.cx, sf.cy, solidWalls, [], state.lockedDoors)) continue;
+      const score = angDiff * 40 + d * 0.55;
+      if (score < bestSafeScore) {
+        bestSafeScore = score;
+        bestSafe = sf;
+      }
+    }
+
+    let bestSearchable = null;
+    let bestSearchableScore = Infinity;
+    let bestSearchedFallback = null;
+    let bestSearchedScore = Infinity;
+    for (const sr of state.searchables || []) {
+      const d = dist(p.x, p.y, sr.cx, sr.cy);
+      if (d > 52) continue;
+      const angDiff = Math.abs(normalizeAng(Math.atan2(sr.cy - p.y, sr.cx - p.x) - p.angle));
+      const maxCone = d < 26 ? 1.1 : 0.85;
+      if (angDiff > maxCone) continue;
+      if (d > 16 && !hasLineOfSight(p.x, p.y, sr.cx, sr.cy, solidWalls, [], state.lockedDoors)) continue;
+      const score = angDiff * 40 + d * 0.55;
+      if (!sr.searched) {
+        if (score < bestSearchableScore) {
+          bestSearchableScore = score;
+          bestSearchable = sr;
+        }
+      } else if (score < bestSearchedScore) {
+        bestSearchedScore = score;
+        bestSearchedFallback = sr;
+      }
+    }
+
+    // Priority: Loot -> Safe -> closer of (Security Panel, Locked Back Door) -> Unsearched Cabinet -> Fence -> Extract -> Searched Cabinet
     const choosePanel = bestPanel && (!bestDoor || bestPanelD <= bestDoorD);
+    const searchableLabel = (sr) => {
+      if (!sr) return "Container";
+      if (sr.propStyle === "filing_cabinet") return "Filing Cabinet";
+      if (sr.propKind === "desk") return "Desk";
+      if (sr.propKind === "dresser") return "Dresser";
+      if (sr.propKind === "nightstand") return "Nightstand";
+      if (sr.propKind === "locker") return "Locker";
+      return "Cabinet";
+    };
     if (bestLoot) {
       const isCash = bestLoot.def.kind === "cash";
       const full = !isCash && p.bag.length >= p.stats.bagSlots;
@@ -3174,6 +3242,106 @@
           p.activeAction = null;
         }
       }
+    } else if (bestSafe) {
+      const cfgP3 = window.TF.config;
+      const keyName = cfgP3.formatKeyName ? cfgP3.formatKeyName(bestSafe.archetypeKey) : bestSafe.archetypeKey;
+      const keyIdx = Array.isArray(p.runKeys) ? p.runKeys.indexOf(bestSafe.archetypeKey) : -1;
+      if (keyIdx < 0) {
+        state.targetedInteract = {
+          kind: "safe_locked",
+          keyCap: "🔒",
+          title: "LOCKED SAFE",
+          subtitle: `REQUIRES ${keyName}`,
+          accentColor: "#f87171",
+          progress: 0
+        };
+        if (input.interactPressed) {
+          addPopup(state, bestSafe.cx, bestSafe.cy - 18, `REQUIRES ${keyName}`, "#f87171");
+          state.events.push({ type: "safe_locked" });
+        }
+        p.activeAction = null;
+      } else {
+        const curProg =
+          p.activeAction && p.activeAction.kind === "unlock_safe" && p.activeAction.targetId === bestSafe.id
+            ? p.activeAction.progress
+            : 0;
+        state.targetedInteract = {
+          kind: "safe_unlock",
+          keyCap: "E",
+          title: "LOCKED SAFE",
+          subtitle: `HOLD TO UNLOCK (${keyName})`,
+          accentColor: "#f5b942",
+          progress: curProg
+        };
+        if (input.interact) {
+          const duration = cfgP3.SAFE_UNLOCK_TIME || 1.5;
+          if (!p.activeAction || p.activeAction.kind !== "unlock_safe" || p.activeAction.targetId !== bestSafe.id) {
+            p.activeAction = {
+              kind: "unlock_safe",
+              targetId: bestSafe.id,
+              label: "Unlocking Safe...",
+              progress: 0,
+              duration
+            };
+          }
+          p.activeAction.progress += dt / p.activeAction.duration;
+          state.targetedInteract.progress = Math.min(1, p.activeAction.progress);
+          if (p.activeAction.progress >= 1) {
+            p.runKeys.splice(keyIdx, 1);
+            p.keysUsedThisRun = (p.keysUsedThisRun || 0) + 1;
+            bestSafe.unlocked = true;
+            const sfRng = window.TF.rng.createRng(bestSafe.rollSeed || bestSafe.id);
+            const tier = Math.max(1, Math.min(3, bestSafe.tier || 1));
+            const payCfg = (cfgP3.SAFE_PAYLOAD_BY_TIER && cfgP3.SAFE_PAYLOAD_BY_TIER[tier]) || { cashRange: [500, 1100], itemCount: 1 };
+            const cashAmt = Math.max(500, Math.min(2000, Math.round(sfRng.range(payCfg.cashRange[0], payCfg.cashRange[1]))));
+            p.cashCollected += cashAmt;
+            const rawPool = (cfgP3.SAFE_BUILDING_LOOT_POOLS && cfgP3.SAFE_BUILDING_LOOT_POOLS[bestSafe.buildingType]) || [];
+            let validPool = rawPool.filter((id) => cfgP3.ITEMS[id] && (cfgP3.ITEMS[id].rarity || 0) >= 3);
+            if (!validPool.length) {
+              validPool = (cfgP3.SAFE_T3_GLOBAL_POOL && cfgP3.SAFE_T3_GLOBAL_POOL.length)
+                ? cfgP3.SAFE_T3_GLOBAL_POOL
+                : Object.values(cfgP3.ITEMS).filter((it) => it && it.kind !== "cash" && (it.rarity || 0) >= 3).map((it) => it.id);
+            }
+            const itemId = sfRng.pick(validPool);
+            const def = cfgP3.ITEMS[itemId];
+            const gainedNames = [];
+            if (def) {
+              if (def.kind === "cash") {
+                p.cashCollected += def.value;
+                gainedNames.push(`+$${def.value}`);
+              } else if (p.bag.length < p.stats.bagSlots) {
+                p.bag.push({ ...def });
+                gainedNames.push(def.name);
+              } else {
+                p.cashCollected += def.value;
+                gainedNames.push(`+$${def.value}`);
+              }
+            }
+            const bonusChance = cfgP3.SAFE_BONUS_KEY_CHANCE != null ? cfgP3.SAFE_BONUS_KEY_CHANCE : 0.05;
+            const bonusKey = sfRng.next() < bonusChance ? cfgP3.rollKeyDrop(sfRng, tier) : null;
+            if (bonusKey) {
+              if (!Array.isArray(p.runKeys)) p.runKeys = [];
+              if (!Array.isArray(p.keysFoundThisRun)) p.keysFoundThisRun = [];
+              p.runKeys.push(bonusKey);
+              p.keysFoundThisRun.push(bonusKey);
+              state.events.push({ type: "key_found" });
+              addPopup(state, bestSafe.cx, bestSafe.cy - 34, `+BONUS ${cfgP3.formatKeyName(bonusKey)}`, "#fde047");
+            }
+            bestSafe.lastReward = {
+              cash: cashAmt,
+              itemId: def ? def.id : null,
+              itemRarity: def ? (def.rarity || 0) : 0,
+              bonusKey
+            };
+            const summary = gainedNames.length ? `+$${cashAmt} & ${gainedNames.join(", ")}` : `+$${cashAmt}`;
+            addPopup(state, bestSafe.cx, bestSafe.cy - 20, `SAFE OPENED! ${summary}`, "#f5b942");
+            state.events.push({ type: "safe_unlock" });
+            p.activeAction = null;
+          }
+        } else {
+          p.activeAction = null;
+        }
+      }
     } else if (choosePanel) {
       const { ITEMS } = window.TF.config;
       const hasZapper = hasToolBeltItem(p, "zapper");
@@ -3270,6 +3438,88 @@
       } else {
         p.activeAction = null;
       }
+    } else if (bestSearchable) {
+      const cfgP3 = window.TF.config;
+      const sCfg = cfgP3.SEARCHABLE_CONFIG || {
+        searchTime: 1.3,
+        cashRangeByTier: { 1: [15, 40], 2: [25, 60], 3: [40, 80] },
+        smallLootPool: ["phone_box", "watch_tray", "cash_box"]
+      };
+      const curProg =
+        p.activeAction && p.activeAction.kind === "search" && p.activeAction.targetId === bestSearchable.id
+          ? p.activeAction.progress
+          : 0;
+      state.targetedInteract = {
+        kind: "searchable",
+        keyCap: "E",
+        title: searchableLabel(bestSearchable).toUpperCase(),
+        subtitle: "HOLD TO SEARCH",
+        accentColor: "#38bdf8",
+        progress: curProg
+      };
+      if (input.interact) {
+        const duration = sCfg.searchTime || 1.3;
+        if (!p.activeAction || p.activeAction.kind !== "search" || p.activeAction.targetId !== bestSearchable.id) {
+          p.activeAction = {
+            kind: "search",
+            targetId: bestSearchable.id,
+            label: "Searching...",
+            progress: 0,
+            duration
+          };
+        }
+        p.activeAction.progress += dt / p.activeAction.duration;
+        state.targetedInteract.progress = Math.min(1, p.activeAction.progress);
+        if (p.activeAction.progress >= 1) {
+          bestSearchable.searched = true;
+          const sRng = window.TF.rng.createRng(bestSearchable.rollSeed || bestSearchable.id);
+          const r = sRng.next();
+          const tier = Math.max(1, Math.min(3, bestSearchable.tier || 1));
+          if (r < 0.45) {
+            const cr = (sCfg.cashRangeByTier && sCfg.cashRangeByTier[tier]) || [15, 40];
+            const amt = Math.round(sRng.range(cr[0], cr[1]));
+            p.cashCollected += amt;
+            addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, `+$${amt}`, "#4ade80");
+            state.events.push({ type: "search_done" });
+          } else if (r < 0.70) {
+            const pool = sCfg.smallLootPool || ["phone_box"];
+            const itemId = sRng.pick(pool);
+            const def = cfgP3.ITEMS[itemId];
+            if (!def) {
+              p.cashCollected += 25;
+              addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, `+$25`, "#4ade80");
+              state.events.push({ type: "search_done" });
+            } else if (def.kind === "cash") {
+              p.cashCollected += def.value;
+              addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, `+$${def.value}`, def.color);
+              state.events.push({ type: "loot" });
+            } else if (p.bag.length < p.stats.bagSlots) {
+              p.bag.push({ ...def });
+              addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, `+${def.name}`, def.color);
+              state.events.push({ type: "loot" });
+            } else {
+              p.cashCollected += def.value;
+              addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, `Bag Full — +$${def.value}`, "#fbbf24");
+              state.events.push({ type: "loot" });
+            }
+          } else if (r < 0.90) {
+            const keyId = cfgP3.rollKeyDrop(sRng, tier);
+            if (!Array.isArray(p.runKeys)) p.runKeys = [];
+            if (!Array.isArray(p.keysFoundThisRun)) p.keysFoundThisRun = [];
+            p.runKeys.push(keyId);
+            p.keysFoundThisRun.push(keyId);
+            const kName = cfgP3.formatKeyName(keyId);
+            addPopup(state, bestSearchable.cx, bestSearchable.cy - 16, `+${kName}`, "#f5b942");
+            state.events.push({ type: "key_found" });
+          } else {
+            addPopup(state, bestSearchable.cx, bestSearchable.cy - 14, "Nothing useful", "#94a3b8");
+            state.events.push({ type: "search_done" });
+          }
+          p.activeAction = null;
+        }
+      } else {
+        p.activeAction = null;
+      }
     } else if (inFence && totals.hotCount > 0) {
       state.prompt = {
         key: "E",
@@ -3322,6 +3572,16 @@
         finishExtraction(state, p);
         return;
       }
+    } else if (bestSearchedFallback) {
+      state.targetedInteract = {
+        kind: "searched",
+        keyCap: "✓",
+        title: searchableLabel(bestSearchedFallback).toUpperCase(),
+        subtitle: "SEARCHED",
+        accentColor: "#94a3b8",
+        progress: 0
+      };
+      p.activeAction = null;
     } else {
       p.activeAction = null;
     }
@@ -3356,7 +3616,10 @@
       hotLeftUnfenced: totals.hotCount,
       totalPayout,
       peakHeat: state.peakHeatLevel,
-      durationSec: Math.round(state.time)
+      durationSec: Math.round(state.time),
+      keysFound: (p.keysFoundThisRun || []).length,
+      keysUsed: p.keysUsedThisRun || 0,
+      keysExtracted: (p.runKeys || []).length
     };
     state.events.push({ type: "extract" });
   }
@@ -3401,7 +3664,7 @@
             const activeCrime =
               state.committedCrime ||
               p.aiming ||
-              (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel"));
+              (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel" || p.activeAction.kind === "unlock_safe"));
             if (!activeCrime) continue; // cameras only trigger once you're doing/have done a crime!
             state.spottedThisTick = true;
             if (cam.alertTimer <= 0) {
@@ -4204,6 +4467,16 @@
         state.heat = minHeat;
         state.heatLevel = Math.max(state.permanentHeatStars || 0, heatLevelFromValue(state.heat));
         state.evadeTimer = 0;
+      }
+    }
+
+    // Update safe door open animations
+    if (state.safes && state.safes.length) {
+      for (let i = 0; i < state.safes.length; i++) {
+        const sf = state.safes[i];
+        if (sf.unlocked && sf.openAnim < 1) {
+          sf.openAnim = Math.min(1, sf.openAnim + stepDt * 3.5);
+        }
       }
     }
 

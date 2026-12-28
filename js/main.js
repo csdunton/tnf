@@ -43,6 +43,8 @@
       shape: activeCityShape
     };
     if (activeCornerStyleMode) out.cornerStyleMode = activeCornerStyleMode;
+    const tt = config.sanitizeTrackedTarget(save.trackedTarget, save.keyStash);
+    if (tt) out.trackedTarget = tt;
     return out;
   }
   let runState = null;
@@ -626,6 +628,53 @@
         runState.players[0].toolBelt = config.cloneToolBelt(save.toolBelt);
         ui.updateHUD(runState, save, activeSeed);
       }
+      ui.refreshHideout(save);
+    },
+    onToggleKeyLoadout(archetypeKey) {
+      if (!config.isValidKeyArchetype(archetypeKey)) return;
+      save.keyStash = config.sanitizeKeyStash(save.keyStash);
+      const avail = save.keyStash[archetypeKey] || 0;
+      if (avail <= 0) return;
+      save.keyLoadout = config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash);
+      const idx = save.keyLoadout.indexOf(archetypeKey);
+      if (idx >= 0) {
+        save.keyLoadout.splice(idx, 1);
+        if (save.trackedTarget === archetypeKey && !save.keyLoadout.includes(archetypeKey)) {
+          save.trackedTarget = null;
+        }
+      } else if (save.keyLoadout.length < (config.MAX_KEY_LOADOUT || 3)) {
+        save.keyLoadout.push(archetypeKey);
+      } else {
+        // Replace last non-tracked slot if loadout is full
+        let repIdx = -1;
+        for (let i = save.keyLoadout.length - 1; i >= 0; i--) {
+          if (save.keyLoadout[i] !== save.trackedTarget) { repIdx = i; break; }
+        }
+        if (repIdx >= 0) save.keyLoadout[repIdx] = archetypeKey;
+      }
+      config.persistSave(save);
+      audio.unlock();
+      ui.refreshHideout(save);
+    },
+    onToggleTrackedTarget(archetypeKey) {
+      if (!config.isValidKeyArchetype(archetypeKey)) return;
+      save.keyStash = config.sanitizeKeyStash(save.keyStash);
+      if ((save.keyStash[archetypeKey] || 0) <= 0) return;
+      save.keyLoadout = config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash);
+      if (save.trackedTarget === archetypeKey) {
+        save.trackedTarget = null;
+      } else {
+        save.trackedTarget = archetypeKey;
+        if (!save.keyLoadout.includes(archetypeKey)) {
+          if (save.keyLoadout.length < (config.MAX_KEY_LOADOUT || 3)) {
+            save.keyLoadout.push(archetypeKey);
+          } else {
+            save.keyLoadout[save.keyLoadout.length - 1] = archetypeKey;
+          }
+        }
+      }
+      config.persistSave(save);
+      audio.unlock();
       ui.refreshHideout(save);
     },
     onBuyHideoutItem(itemId) {
@@ -1215,6 +1264,10 @@
       else if (ev.type === "cop_kill") audio.copKill();
       else if (ev.type === "unlock") audio.unlock();
       else if (ev.type === "panel_disable") audio.panelDisable();
+      else if (ev.type === "search_done" && audio.searchDone) audio.searchDone();
+      else if (ev.type === "key_found" && audio.keyFound) audio.keyFound();
+      else if (ev.type === "safe_unlock" && audio.safeUnlock) audio.safeUnlock();
+      else if (ev.type === "safe_locked" && audio.safeLocked) audio.safeLocked();
       else if (ev.type === "target_bell") audio.targetBell();
       else if (ev.type === "place_item") audio.placeItem();
       else if (ev.type === "pickup_item") audio.pickupItem();
@@ -1239,6 +1292,15 @@
 
     if (!runState.blueprint.isDebug) {
       save.runs += 1;
+      const nextKeyStash = config.cloneKeyStash(save.keyStash);
+      const deployedKeys = Array.isArray(runState.deployedLoadout) ? runState.deployedLoadout : [];
+      for (let i = 0; i < deployedKeys.length; i++) {
+        const k = deployedKeys[i];
+        if (nextKeyStash[k]) {
+          nextKeyStash[k] -= 1;
+          if (nextKeyStash[k] <= 0) delete nextKeyStash[k];
+        }
+      }
       if (res.status === "extracted") {
         save.extractions += 1;
         save.bank += res.totalPayout;
@@ -1248,9 +1310,19 @@
           runState.players[0].bag.filter((it) => it && it.kind !== "cash"),
           config.maxBagSlots(save.upgrades)
         );
+        const extractedKeys = Array.isArray(runState.players[0].runKeys) ? runState.players[0].runKeys : [];
+        for (let i = 0; i < extractedKeys.length; i++) {
+          const k = extractedKeys[i];
+          if (config.isValidKeyArchetype(k)) {
+            nextKeyStash[k] = (nextKeyStash[k] || 0) + 1;
+          }
+        }
       } else {
         save.bag = [];
       }
+      save.keyStash = config.sanitizeKeyStash(nextKeyStash);
+      save.keyLoadout = config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash);
+      save.trackedTarget = config.sanitizeTrackedTarget(save.trackedTarget, save.keyStash);
       config.persistSave(save);
     }
     exitPointerLockSafe();
@@ -1612,9 +1684,43 @@
     const fillerWindowBlocks = (cityBp.props || []).filter((pr) => pr.kind === "filler_furniture" && blocksWindow(pr)).length;
     const signalIndicators = (cityBp.props || []).filter((pr) => pr.kind === "crosswalk_signal").length;
     const crosswalkCount = (cityBp.crosswalks || []).length;
+    // Priority 3 invariants
+    const lotsByIdInv = new Map((cityBp.lots || []).map((l) => [l.id, l]));
+    const safePropsInv = new Map((cityBp.props || []).filter((pr) => pr.kind === "locked_safe").map((pr) => [pr.id, pr]));
+    const srchPropsInv = new Map((cityBp.props || []).filter((pr) => pr.searchable).map((pr) => [pr.searchableId, pr]));
+    let orphanSafeIds = 0;
+    let orphanSearchableIds = 0;
+    let invalidKeyArchetypes = 0;
+    for (const sf of cityBp.safes || []) {
+      const lot = lotsByIdInv.get(sf.lotId);
+      if (!lot || lot.archetypeKey !== sf.archetypeKey || !safePropsInv.has(sf.id)) orphanSafeIds++;
+      if (!config.isValidKeyArchetype(sf.archetypeKey)) invalidKeyArchetypes++;
+    }
+    for (const sr of cityBp.searchables || []) {
+      const lot = lotsByIdInv.get(sr.lotId);
+      if (!lot || !srchPropsInv.has(sr.id)) orphanSearchableIds++;
+      if (!config.isValidKeyArchetype(sr.archetypeKey)) invalidKeyArchetypes++;
+    }
+    for (const k of Object.keys(save.keyStash || {})) {
+      if (!config.isValidKeyArchetype(k)) invalidKeyArchetypes++;
+    }
+    for (const k of save.keyLoadout || []) {
+      if (!config.isValidKeyArchetype(k)) invalidKeyArchetypes++;
+    }
+    const activeTT = (optsOverride && optsOverride.trackedTarget) || cityBp.trackedTarget || null;
+    if (activeTT && !config.isValidKeyArchetype(activeTT)) invalidKeyArchetypes++;
+    const trackedTargetSpawned = activeTT
+      ? (cityBp.lots || []).some((l) => l.archetypeKey === activeTT && (cityBp.safes || []).some((sf) => sf.lotId === l.id && sf.anchorKind === "vault"))
+      : null;
     const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
     const decalStats = window.TF.LAST_DECAL_STATS || {};
     return {
+      safeCount: (cityBp.safes || []).length,
+      searchableCount: (cityBp.searchables || []).length,
+      orphanSafeIds,
+      orphanSearchableIds,
+      invalidKeyArchetypes,
+      trackedTargetSpawned,
       roadCorridors: roads.length,
       lotRoadOverlaps,
       overlapPairs,
@@ -2316,6 +2422,60 @@
           lookY,
           pitch: 0.08
         };
+      }
+    } else if (key === "safe") {
+      const sf = (runState.safes || []).find((s) => !s.unlocked) || (runState.safes || [])[0];
+      if (sf) {
+        const nx = sf.wallSide === "W" ? 1 : sf.wallSide === "E" ? -1 : 0;
+        const ny = sf.wallSide === "N" ? 1 : sf.wallSide === "S" ? -1 : 0;
+        const baseAng = Math.atan2(ny || 1, nx || 0);
+        const dists = [36, 40, 32, 44];
+        const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1];
+        let stand = null;
+        outerSafe: for (const d of dists) {
+          for (const oa of offsets) {
+            const ang = baseAng + oa;
+            const sx = sf.cx + Math.cos(ang) * d;
+            const sy = sf.cy + Math.sin(ang) * d;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, sf.cx, sf.cy)) {
+              stand = { x: sx, y: sy };
+              break outerSafe;
+            }
+          }
+        }
+        if (!stand) stand = { x: sf.cx + (nx || 0) * 36, y: sf.cy + (ny || 1) * 36 };
+        const dLook = Math.max(1, Math.hypot(sf.cx - stand.x, sf.cy - stand.y));
+        const pitch = Math.max(-0.82, Math.min(0.82, Math.atan2(22 - 46, dLook)));
+        target = { x: stand.x, y: stand.y, lookX: sf.cx, lookY: sf.cy, pitch };
+      }
+    } else if (key === "searchable") {
+      const sr =
+        (runState.searchables || []).find((s) => !s.searched && s.propStyle === "filing_cabinet") ||
+        (runState.searchables || []).find((s) => !s.searched && (s.propKind === "dresser" || s.propKind === "nightstand")) ||
+        (runState.searchables || []).find((s) => !s.searched) ||
+        (runState.searchables || [])[0];
+      if (sr) {
+        const nx = sr.wallSide === "W" ? 1 : sr.wallSide === "E" ? -1 : (sr.orientation === "v" ? 1 : 0);
+        const ny = sr.wallSide === "N" ? 1 : sr.wallSide === "S" ? -1 : (sr.orientation === "h" ? 1 : 0);
+        const baseAng = Math.atan2(ny || 1, nx || 0);
+        const dists = [34, 38, 30, 42];
+        const offsets = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, Math.PI];
+        let stand = null;
+        outerSr: for (const d of dists) {
+          for (const oa of offsets) {
+            const ang = baseAng + oa;
+            const sx = sr.cx + Math.cos(ang) * d;
+            const sy = sr.cy + Math.sin(ang) * d;
+            if (isStandClear(sx, sy) && hasClearLos(sx, sy, sr.cx, sr.cy)) {
+              stand = { x: sx, y: sy };
+              break outerSr;
+            }
+          }
+        }
+        if (!stand) stand = { x: sr.cx + (nx || 0) * 34, y: sr.cy + (ny || 1) * 34 };
+        const dLook = Math.max(1, Math.hypot(sr.cx - stand.x, sr.cy - stand.y));
+        const pitch = Math.max(-0.82, Math.min(0.82, Math.atan2(24 - 46, dLook)));
+        target = { x: stand.x, y: stand.y, lookX: sr.cx, lookY: sr.cy, pitch };
       }
     } else if (key === "counterwing") {
       const wingSock = (bp.lootSockets || []).find((s) => s.onCounterWing === true);

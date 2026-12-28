@@ -304,6 +304,22 @@
     },
     pickupItem() {
       tone(380, 560, 0.1, "triangle", 0.08);
+    },
+    searchDone() {
+      noiseBurst(0.08, 0.06, "bandpass", 1400);
+      tone(520, 680, 0.08, "triangle", 0.06);
+    },
+    keyFound() {
+      tone(1240, 1560, 0.09, "sine", 0.08);
+      tone(1680, 2040, 0.11, "triangle", 0.07, 0.05);
+    },
+    safeUnlock() {
+      noiseBurst(0.07, 0.10, "lowpass", 650);
+      tone(340, 480, 0.10, "square", 0.06);
+      tone(740, 1120, 0.18, "triangle", 0.09, 0.09);
+    },
+    safeLocked() {
+      tone(180, 140, 0.11, "sawtooth", 0.06);
     }
   };
 

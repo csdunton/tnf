@@ -34,6 +34,10 @@
             <div class="toolbelt-label">TOOL BELT</div>
             <div class="toolbelt-grid" id="hudToolBeltGrid"></div>
           </div>
+          <div class="keyring-hud hud-run-only" id="hudKeyring">
+            <div class="toolbelt-label" id="hudKeyringLabel">KEYS 0/3</div>
+            <div class="keyring-grid" id="hudKeyringGrid"></div>
+          </div>
           <div class="bag-grid" id="hudBagGrid"></div>
         </div>
         <div class="hud-card hud-heat-card">
@@ -179,6 +183,7 @@
         <div class="terminal-tabs" id="terminalTabs">
           <button id="tabUpgrades" class="terminal-tab active" type="button" data-tab="upgrades">Upgrades</button>
           <button id="tabShop" class="terminal-tab" type="button" data-tab="shop">Shop</button>
+          <button id="tabKeys" class="terminal-tab" type="button" data-tab="keys">Keys</button>
           <button id="tabHideout" class="terminal-tab" type="button" data-tab="hideout">Hideout</button>
           <button id="tabShed" class="terminal-tab hidden" type="button" data-tab="shed">Shed</button>
         </div>
@@ -189,6 +194,8 @@
           <div class="shop-belt-panel" id="shopBeltPanel"></div>
           <div class="shop-grid" id="shopGrid"></div>
         </div>
+
+        <div class="keys-section hidden" id="keysSection"></div>
 
         <div class="hideout-shop-section hidden" id="hideoutShopSection">
           <div class="hideout-subsection-title">PROPERTY UPGRADES</div>
@@ -268,6 +275,8 @@
             </div>
           </div>
         </div>
+
+        <div class="keys-deploy-wrap" id="heistSetupKeysPanel"></div>
 
         <div class="action-row">
           <button id="btnLaunchHeistFromHideout" class="btn primary large">Start Heist Run</button>
