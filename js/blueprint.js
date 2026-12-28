@@ -9526,6 +9526,985 @@
       }
     }
 
+    // --- Phase 2: Multi-Story Upper Floors, Interior Stairwells, Fire Escapes & Skyline Fillers ---
+    const msRng = createRng(`${seed}_multistory`);
+    const msCfg = (TUNING && window.TF.config.MULTI_STORY_CONFIG) || window.TF.config.MULTI_STORY_CONFIG || {
+      maxTotalStories: 4,
+      fireEscape: { depth: 42, lowLen: 20, flightLen: 64, highLen: 46, doorW: 42, doorH: 78 },
+      skylineTierRules: { 1: [[1, 0.85], [2, 0.15]], 2: [[2, 0.5], [3, 0.5]], 3: [[2, 0.2], [3, 0.4], [4, 0.4]] }
+    };
+    const stairwells = [];
+    const fireEscapes = [];
+    const upperWalls = [];
+    const upperWindows = [];
+    const upperRooms = [];
+    const skylineFillers = [];
+    const curbBaseY = (TUNING && TUNING.sidewalkCurbHeight) || 4.0;
+    const msWallT = wt || 16;
+
+    const hashLotSeedMs = (lotObj) => {
+      const s = `${lotObj ? (lotObj.id || "") : ""}|${lotObj ? (lotObj.label || "") : ""}`;
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      return h;
+    };
+    const isLotBrickExterior = (lotObj) => {
+      if (!lotObj) return false;
+      if (lotObj.type === "residential_home") return lotObj.variant === "brick_ranch";
+      const t = (lotObj.tier === 1 || lotObj.tier === 2 || lotObj.tier === 3)
+        ? lotObj.tier
+        : lotObj.type === "bank" ? 3
+        : (lotObj.type === "electronics" || lotObj.type === "jewelry" || lotObj.type === "pawn_shop" || lotObj.type === "liquor_store") ? 2
+        : 1;
+      const idx = hashLotSeedMs(lotObj) % 3;
+      return (t === 1 && idx === 1) || (t === 3 && idx === 2);
+    };
+
+    const UPPER_LOOT_BY_TYPE = {
+      bank: ["bearer_bonds", "gold_bar", "mint_coins", "bullion_medals", "platinum_bar", "cash_box"],
+      electronics: ["laptop_case", "tablet_slate", "vr_headset", "drone_pack", "gpu_crate", "server_blade"],
+      restaurant: ["vintage_champagne", "top_shelf_whiskey", "cash_box", "rare_scotch", "phone_box"],
+      liquor_store: ["rare_scotch", "vintage_champagne", "top_shelf_whiskey", "cash_box", "house_wine"],
+      default: ["cash_box", "laptop_case", "watch_tray", "tablet_slate"]
+    };
+
+    const rectsOverlap = (a, b, pad = 0) =>
+      a.x < b.x + b.w + pad &&
+      a.x + a.w + pad > b.x &&
+      a.y < b.y + b.h + pad &&
+      a.y + a.h + pad > b.y;
+
+    const rectInside = (inner, outer, margin = 0) =>
+      inner.x >= outer.x + margin &&
+      inner.y >= outer.y + margin &&
+      inner.x + inner.w <= outer.x + outer.w - margin &&
+      inner.y + inner.h <= outer.y + outer.h - margin;
+
+    const otherLotBuildingRects = [];
+    for (const l of lots) {
+      const parts = Array.isArray(l.buildingParts) && l.buildingParts.length
+        ? l.buildingParts
+        : [l.buildingRect, l.extraRect].filter(Boolean);
+      for (const p of parts) {
+        if (p) otherLotBuildingRects.push({ lotId: l.id, x: p.x, y: p.y, w: p.w, h: p.h });
+      }
+    }
+
+    const collectWallDoorGaps = (br) => {
+      const gaps = [];
+      const edgeTol = msWallT + 4;
+      const bw = br.w;
+      const bh = br.h;
+      const segs = { N: [], S: [], W: [], E: [] };
+      for (let i = 0; i < walls.length; i++) {
+        const w = walls[i];
+        if (w.kind !== "building" && w.kind !== "window") continue;
+        if (Math.abs(w.y - br.y) <= edgeTol && w.x >= br.x - 4 && w.x + w.w <= br.x + bw + 4 && w.w > w.h) {
+          segs.N.push([w.x, w.x + w.w]);
+        } else if (Math.abs((w.y + w.h) - (br.y + bh)) <= edgeTol && w.x >= br.x - 4 && w.x + w.w <= br.x + bw + 4 && w.w > w.h) {
+          segs.S.push([w.x, w.x + w.w]);
+        } else if (Math.abs(w.x - br.x) <= edgeTol && w.y >= br.y - 4 && w.y + w.h <= br.y + bh + 4 && w.h > w.w) {
+          segs.W.push([w.y, w.y + w.h]);
+        } else if (Math.abs((w.x + w.w) - (br.x + bw)) <= edgeTol && w.y >= br.y - 4 && w.y + w.h <= br.y + bh + 4 && w.h > w.w) {
+          segs.E.push([w.y, w.y + w.h]);
+        }
+      }
+      const findGaps = (list, start, end, side) => {
+        const sorted = list.slice().sort((a, b) => a[0] - b[0]);
+        let cur = start + msWallT;
+        const limit = end - msWallT;
+        for (const [a, b] of sorted) {
+          if (a - cur >= 28) {
+            const c = (cur + a) * 0.5;
+            const gw = a - cur;
+            if (side === "N") gaps.push({ side, x: cur, y: br.y - 26, w: gw, h: 66, cx: c, cy: br.y });
+            else if (side === "S") gaps.push({ side, x: cur, y: br.y + bh - 40, w: gw, h: 66, cx: c, cy: br.y + bh });
+            else if (side === "W") gaps.push({ side, x: br.x - 26, y: cur, w: 66, h: gw, cx: br.x, cy: c });
+            else if (side === "E") gaps.push({ side, x: br.x + bw - 40, y: cur, w: 66, h: gw, cx: br.x + bw, cy: c });
+          }
+          if (b > cur) cur = b;
+        }
+        if (limit - cur >= 28) {
+          const c = (cur + limit) * 0.5;
+          const gw = limit - cur;
+          if (side === "N") gaps.push({ side, x: cur, y: br.y - 26, w: gw, h: 66, cx: c, cy: br.y });
+          else if (side === "S") gaps.push({ side, x: cur, y: br.y + bh - 40, w: gw, h: 66, cx: c, cy: br.y + bh });
+          else if (side === "W") gaps.push({ side, x: br.x - 26, y: cur, w: 66, h: gw, cx: br.x, cy: c });
+          else if (side === "E") gaps.push({ side, x: br.x + bw - 40, y: cur, w: 66, h: gw, cx: br.x + bw, cy: c });
+        }
+      };
+      findGaps(segs.N, br.x, br.x + bw, "N");
+      findGaps(segs.S, br.x, br.x + bw, "S");
+      findGaps(segs.W, br.y, br.y + bh, "W");
+      findGaps(segs.E, br.y, br.y + bh, "E");
+      return gaps;
+    };
+
+    const addUpperPerimeter = (lotId, br, topY, storyH, upperDoor, lotUpperWins) => {
+      const t = msWallT;
+      const pushSeg = (x, y, w, h, extra) => {
+        if (w < 2 || h < 2) return;
+        const seg = { kind: "building", lotId, floor: 1, x, y, w, h, baseY: topY, height: storyH };
+        if (extra) Object.assign(seg, extra);
+        upperWalls.push(seg);
+      };
+      const pushLintel = (ud) => {
+        const dH = ud.doorH || 78;
+        const lintelH = storyH - dH;
+        if (lintelH > 1) {
+          pushSeg(ud.x, ud.y, ud.w, ud.h, { isLintel: true, blocksMovement: false, baseY: topY + dH, height: lintelH });
+        }
+      };
+      const emitEdgeWithGaps = (side, startCoord, endCoord, fixedCoord, isHoriz) => {
+        const cuts = [];
+        if (upperDoor && upperDoor.side === side) {
+          cuts.push({
+            s: isHoriz ? upperDoor.x : upperDoor.y,
+            e: isHoriz ? (upperDoor.x + upperDoor.w) : (upperDoor.y + upperDoor.h),
+            kind: "door",
+            ref: upperDoor
+          });
+        }
+        if (lotUpperWins && lotUpperWins.length) {
+          for (const uw of lotUpperWins) {
+            if (uw.side !== side) continue;
+            cuts.push({
+              s: isHoriz ? uw.x : uw.y,
+              e: isHoriz ? (uw.x + uw.w) : (uw.y + uw.h),
+              kind: "window",
+              ref: uw
+            });
+          }
+        }
+        cuts.sort((a, b) => a.s - b.s);
+        let cur = startCoord;
+        for (const c of cuts) {
+          const cs = Math.max(startCoord, c.s);
+          const ce = Math.min(endCoord, c.e);
+          if (cs > cur) {
+            if (isHoriz) pushSeg(cur, fixedCoord, cs - cur, t);
+            else pushSeg(fixedCoord, cur, t, cs - cur);
+          }
+          if (c.kind === "door") {
+            pushLintel(c.ref);
+          } else {
+            const win = c.ref;
+            const sillH = win.sillH || 24;
+            const winTop = sillH + (win.winH || 44);
+            // Solid sill prevents falling through 2F windows; satisfies missingUpperWalls check
+            pushSeg(win.x, win.y, win.w, win.h, {
+              isWindowSill: true,
+              blocksMovement: true,
+              baseY: topY,
+              height: sillH
+            });
+            if (storyH > winTop + 1) {
+              pushSeg(win.x, win.y, win.w, win.h, {
+                isLintel: true,
+                blocksMovement: false,
+                baseY: topY + winTop,
+                height: storyH - winTop
+              });
+            }
+          }
+          if (ce > cur) cur = ce;
+        }
+        if (cur < endCoord) {
+          if (isHoriz) pushSeg(cur, fixedCoord, endCoord - cur, t);
+          else pushSeg(fixedCoord, cur, t, endCoord - cur);
+        }
+      };
+
+      emitEdgeWithGaps("N", br.x, br.x + br.w, br.y, true);
+      emitEdgeWithGaps("S", br.x, br.x + br.w, br.y + br.h - t, true);
+      emitEdgeWithGaps("W", br.y + t, br.y + br.h - t, br.x, false);
+      emitEdgeWithGaps("E", br.y + t, br.y + br.h - t, br.x + br.w - t, false);
+    };
+
+    const buildStairColliders = (sw) => {
+      const th = 4;
+      const d = String(sw.dir || "s").toLowerCase();
+      const isHoriz = d === "e" || d === "w";
+      const groundColliders = [];
+      const upperColliders = [];
+      if (sw.kind === "fire_escape" && sw.flight && sw.highLanding && sw.lowLanding) {
+        const fl = sw.flight;
+        const hl = sw.highLanding;
+        const ll = sw.lowLanding;
+        const nonHighLen = (!isHoriz ? (ll.h + fl.h) : (ll.w + fl.w));
+        if (!isHoriz) {
+          const wallOnEast = sw.side === "W"; // W building wall touches east edge of fire escape
+          const wallX = wallOnEast ? (sw.x + sw.w - th) : sw.x;
+          const outerX = wallOnEast ? sw.x : (sw.x + sw.w - th);
+          // Outer flank runs full length (lowLanding + flight + highLanding)
+          groundColliders.push({ x: outerX, y: sw.y, w: th, h: sw.h, role: wallOnEast ? "flank_l" : "flank_r" });
+          // Wall-side flank STOPS at highLanding edge so upperDoor re-entry is 100% open!
+          groundColliders.push({ x: wallX, y: sw.y, w: th, h: nonHighLen, role: wallOnEast ? "flank_r" : "flank_l" });
+          // Far-end guardrail at back of highLanding
+          groundColliders.push({ x: sw.x, y: sw.y + sw.h - th, w: sw.w, h: th, role: "high_end" });
+          // Floor-0 anti-teleport underside covers flight + highLanding (only lowLanding mouth is open)
+          groundColliders.push({ x: sw.x + th, y: fl.y, w: sw.w - th * 2, h: fl.h + hl.h, role: "back_base" });
+          // Floor-1 balcony guardrails (outer edge + far end + wall-side flight edge; upperDoor stays open!)
+          upperColliders.push({ x: outerX, y: sw.y, w: th, h: sw.h, role: "outer_flank" });
+          upperColliders.push({ x: sw.x, y: sw.y + sw.h - th, w: sw.w, h: th, role: "high_end" });
+          upperColliders.push({ x: wallX, y: sw.y, w: th, h: nonHighLen, role: "wall_flight_flank" });
+        } else {
+          const wallOnSouth = sw.side === "N"; // N building wall touches south edge of fire escape
+          const wallY = wallOnSouth ? (sw.y + sw.h - th) : sw.y;
+          const outerY = wallOnSouth ? sw.y : (sw.y + sw.h - th);
+          groundColliders.push({ x: sw.x, y: outerY, w: sw.w, h: th, role: wallOnSouth ? "flank_l" : "flank_r" });
+          groundColliders.push({ x: sw.x, y: wallY, w: nonHighLen, h: th, role: wallOnSouth ? "flank_r" : "flank_l" });
+          groundColliders.push({ x: sw.x + sw.w - th, y: sw.y, w: th, h: sw.h, role: "high_end" });
+          groundColliders.push({ x: fl.x, y: sw.y + th, w: fl.w + hl.w, h: sw.h - th * 2, role: "back_base" });
+          upperColliders.push({ x: sw.x, y: outerY, w: sw.w, h: th, role: "outer_flank" });
+          upperColliders.push({ x: sw.x + sw.w - th, y: sw.y, w: th, h: sw.h, role: "high_end" });
+          upperColliders.push({ x: sw.x, y: wallY, w: nonHighLen, h: th, role: "wall_flight_flank" });
+        }
+      } else if (!isHoriz) {
+        groundColliders.push({ x: sw.x, y: sw.y, w: th, h: sw.h, role: "flank_l" });
+        groundColliders.push({ x: sw.x + sw.w - th, y: sw.y, w: th, h: sw.h, role: "flank_r" });
+        const bbH = Math.round(sw.h * 0.70);
+        const bbY = d === "s" ? (sw.y + sw.h - bbH) : sw.y;
+        groundColliders.push({ x: sw.x + th, y: bbY, w: sw.w - th * 2, h: bbH, role: "back_base" });
+        if (sw.kind === "interior_stair") {
+          upperColliders.push({ x: sw.x, y: sw.y, w: th, h: sw.h, role: "rail_l" });
+          upperColliders.push({ x: sw.x + sw.w - th, y: sw.y, w: th, h: sw.h, role: "rail_r" });
+          const endY = d === "s" ? sw.y : (sw.y + sw.h - th);
+          upperColliders.push({ x: sw.x, y: endY, w: sw.w, h: th, role: "rail_end" });
+        }
+      } else {
+        groundColliders.push({ x: sw.x, y: sw.y, w: sw.w, h: th, role: "flank_l" });
+        groundColliders.push({ x: sw.x, y: sw.y + sw.h - th, w: sw.w, h: th, role: "flank_r" });
+        const bbW = Math.round(sw.w * 0.70);
+        const bbX = d === "e" ? (sw.x + sw.w - bbW) : sw.x;
+        groundColliders.push({ x: bbX, y: sw.y + th, w: bbW, h: sw.h - th * 2, role: "back_base" });
+        if (sw.kind === "interior_stair") {
+          upperColliders.push({ x: sw.x, y: sw.y, w: sw.w, h: th, role: "rail_l" });
+          upperColliders.push({ x: sw.x, y: sw.y + sw.h - th, w: sw.w, h: th, role: "rail_r" });
+          const endX = d === "e" ? sw.x : (sw.x + sw.w - th);
+          upperColliders.push({ x: endX, y: sw.y, w: th, h: sw.h, role: "rail_end" });
+        }
+      }
+      sw.groundColliders = groundColliders;
+      sw.upperColliders = upperColliders;
+      sw.fullFootprint = { x: sw.x, y: sw.y, w: sw.w, h: sw.h };
+    };
+
+    const STAIR_BLOCK_PROP_KINDS = new Set(["desk", "display_unit", "filler_furniture", "dining_table", "dining_booth", "counter", "shelf"]);
+    const STAIR_BLOCK_WALL_KINDS = new Set(["building", "interior", "vault", "counter", "window", "pillar", "prop_collider"]);
+
+    for (const lot of lots) {
+      const arch = resolveArchetype(lot.type, lot.tier);
+      const isMulti = (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1;
+      const tileCountForTier = lot.tileCount || (lot.footprintShape === "L" ? 3 : ((lot.spanW || 1) * (lot.spanH || 1))) || 1;
+      const buildingTier = tileCountForTier >= 3 ? 3 : tileCountForTier >= 2 ? 2 : 1;
+      lot.storyHeight =
+        lot.type === "residential_home" ? 78 :
+        (lot.type === "bank" || isMulti) ? 112 : 92;
+      lot.buildingTier = buildingTier;
+      lot.totalStories = 1;
+      lot.isBrickExterior = isLotBrickExterior(lot);
+      lot.hasUpperFloor = false;
+      lot.hasFireEscape = false;
+      lot.skylineFillers = [];
+      lot.upperFloorRect = null;
+
+      const br = lot.buildingRect || (lot.buildingParts && lot.buildingParts[0]);
+      if (!br || !lot.isIndoor) continue;
+
+      const tier = lot.tier || 1;
+      const canUpper =
+        arch.hasUpperFloor === true &&
+        tier >= 2 &&
+        br.w >= 200 &&
+        br.h >= 200;
+
+      if (canUpper) {
+        const baseY = curbBaseY;
+        const topY = baseY + lot.storyHeight;
+        const doorGaps = collectWallDoorGaps(br);
+        const lotLocked = lockedDoors.filter((d) => d.lotId === lot.id);
+        const lotIntDoors = interiorDoors.filter((d) => d.lotId === lot.id);
+        const lotProps = props.filter((p) => p.lotId === lot.id);
+        const lotVaults = rooms.filter((r) => r.lotId === lot.id && r.kind === "vault");
+        const lotSafes = safes.filter((s) => s.lotId === lot.id && !s.floor);
+        const lotSearchables = searchables.filter((s) => s.lotId === lot.id && !s.floor);
+        const lotLoot = lootSockets.filter((l) => l.lotId === lot.id && !l.floor);
+        const lotPanels = securityPanels.filter((sp) => sp.lotId === lot.id);
+        const lotWalls = walls.filter((w) => STAIR_BLOCK_WALL_KINDS.has(w.kind) && rectsOverlap(w, br, 28));
+
+        // 1. Strict interior stairwell candidate search with >= 60u landing aprons
+        const innerX = br.x + msWallT + 4;
+        const innerY = br.y + msWallT + 4;
+        const innerR = br.x + br.w - msWallT - 4;
+        const innerB = br.y + br.h - msWallT - 4;
+        const innerBounds = { x: br.x + msWallT + 2, y: br.y + msWallT + 2, w: br.w - (msWallT + 2) * 2, h: br.h - (msWallT + 2) * 2 };
+        const swShort = 44;
+        const swLong = 112;
+        const apronD = 60;
+        const stairCands = [];
+        const addVertRun = (sx, sy) => {
+          if (sx < innerX || sx + swShort > innerR || sy < innerY || sy + swLong > innerB) return;
+          stairCands.push({ x: sx, y: sy, w: swShort, h: swLong, dir: "s" });
+          stairCands.push({ x: sx, y: sy, w: swShort, h: swLong, dir: "n" });
+        };
+        const addHorizRun = (sx, sy) => {
+          if (sx < innerX || sx + swLong > innerR || sy < innerY || sy + swShort > innerB) return;
+          stairCands.push({ x: sx, y: sy, w: swLong, h: swShort, dir: "e" });
+          stairCands.push({ x: sx, y: sy, w: swLong, h: swShort, dir: "w" });
+        };
+        const xOffsets = [0, 36, 72, 112, Math.round((innerR - innerX) * 0.5) - swShort * 0.5];
+        const yFracs = [0.18, 0.35, 0.5, 0.65, 0.82];
+        for (const xo of xOffsets) {
+          for (const yf of yFracs) {
+            const sy = Math.round(innerY + (innerB - innerY - swLong) * yf);
+            addVertRun(Math.round(innerX + xo), sy);
+            addVertRun(Math.round(innerR - swShort - xo), sy);
+          }
+        }
+        const yOffsets = [0, 36, 72, 112, Math.round((innerB - innerY) * 0.5) - swShort * 0.5];
+        const xFracs = [0.18, 0.35, 0.5, 0.65, 0.82];
+        for (const yo of yOffsets) {
+          for (const xf of xFracs) {
+            const sx = Math.round(innerX + (innerR - innerX - swLong) * xf);
+            addHorizRun(sx, Math.round(innerY + yo));
+            addHorizRun(sx, Math.round(innerB - swShort - yo));
+          }
+        }
+
+        const makeAprons = (cand) => {
+          if (cand.dir === "s") {
+            return {
+              bottomApron: { x: cand.x, y: cand.y - apronD, w: cand.w, h: apronD },
+              topApron: { x: cand.x, y: cand.y + cand.h, w: cand.w, h: apronD }
+            };
+          }
+          if (cand.dir === "n") {
+            return {
+              bottomApron: { x: cand.x, y: cand.y + cand.h, w: cand.w, h: apronD },
+              topApron: { x: cand.x, y: cand.y - apronD, w: cand.w, h: apronD }
+            };
+          }
+          if (cand.dir === "e") {
+            return {
+              bottomApron: { x: cand.x - apronD, y: cand.y, w: apronD, h: cand.h },
+              topApron: { x: cand.x + cand.w, y: cand.y, w: apronD, h: cand.h }
+            };
+          }
+          return {
+            bottomApron: { x: cand.x + cand.w, y: cand.y, w: apronD, h: cand.h },
+            topApron: { x: cand.x - apronD, y: cand.y, w: apronD, h: cand.h }
+          };
+        };
+
+        const isRectClearForStair = (r) => {
+          if (!rectInside(r, innerBounds, 0)) return false;
+          for (const w of lotWalls) {
+            const pad = w.kind === "window" ? 24 : 2;
+            if (rectsOverlap(r, w, pad)) return false;
+          }
+          for (const g of doorGaps) { if (rectsOverlap(r, g, 4)) return false; }
+          for (const d of lotLocked) { if (rectsOverlap(r, d, 8)) return false; }
+          for (const id of lotIntDoors) {
+            if (rectsOverlap(r, { x: id.x - 16, y: id.y - 16, w: 32, h: 32 }, 4)) return false;
+          }
+          for (const vr of lotVaults) { if (rectsOverlap(r, vr, 6)) return false; }
+          for (const sf of lotSafes) { if (rectsOverlap(r, sf, 6)) return false; }
+          for (const sr of lotSearchables) { if (rectsOverlap(r, sr, 4)) return false; }
+          for (const lk of lotLoot) {
+            if (rectsOverlap(r, { x: lk.x - 10, y: lk.y - 10, w: 20, h: 20 }, 2)) return false;
+          }
+          for (const pr of lotProps) {
+            if (STAIR_BLOCK_PROP_KINDS.has(pr.kind)) {
+              const prR = { x: pr.x, y: pr.y, w: pr.w || 18, h: pr.h || 18 };
+              if (rectsOverlap(r, prR, 2)) return false;
+            }
+          }
+          return true;
+        };
+
+        let bestStair = null;
+        let bestAprons = null;
+        for (const cand of stairCands) {
+          const ap = makeAprons(cand);
+          if (isRectClearForStair(cand) && isRectClearForStair(ap.bottomApron) && isRectClearForStair(ap.topApron)) {
+            bestStair = cand;
+            bestAprons = ap;
+            break;
+          }
+        }
+
+        // Strict policy: if NO zero-conflict stairwell + aprons exist, skip accessible 2F (still run skyline fillers below!)
+        if (bestStair) {
+        lot.hasUpperFloor = true;
+        lot.upperFloorRect = { x: br.x, y: br.y, w: br.w, h: br.h };
+
+        const isHoriz = bestStair.w > bestStair.h;
+        let lowLanding;
+        let highLanding;
+        if (bestStair.dir === "s") {
+          lowLanding = { x: bestStair.x, y: bestStair.y, w: bestStair.w, h: 24 };
+          highLanding = { x: bestStair.x, y: bestStair.y + bestStair.h - 24, w: bestStair.w, h: 24 };
+        } else if (bestStair.dir === "n") {
+          lowLanding = { x: bestStair.x, y: bestStair.y + bestStair.h - 24, w: bestStair.w, h: 24 };
+          highLanding = { x: bestStair.x, y: bestStair.y, w: bestStair.w, h: 24 };
+        } else if (bestStair.dir === "e") {
+          lowLanding = { x: bestStair.x, y: bestStair.y, w: 24, h: bestStair.h };
+          highLanding = { x: bestStair.x + bestStair.w - 24, y: bestStair.y, w: 24, h: bestStair.h };
+        } else {
+          lowLanding = { x: bestStair.x + bestStair.w - 24, y: bestStair.y, w: 24, h: bestStair.h };
+          highLanding = { x: bestStair.x, y: bestStair.y, w: 24, h: bestStair.h };
+        }
+        const intSwEntry = {
+          id: `stair_${lot.id}`,
+          lotId: lot.id,
+          kind: "interior_stair",
+          x: bestStair.x,
+          y: bestStair.y,
+          w: bestStair.w,
+          h: bestStair.h,
+          dir: bestStair.dir,
+          horizontal: isHoriz,
+          lowLanding,
+          highLanding,
+          bottomApron: bestAprons.bottomApron,
+          topApron: bestAprons.topApron,
+          floorLow: 0,
+          floorHigh: 1,
+          baseY,
+          topY,
+          storyHeight: lot.storyHeight
+        };
+        buildStairColliders(intSwEntry);
+        stairwells.push(intSwEntry);
+
+        // 2. External fire escape (contiguous non-overlapping lowLanding + flight + highLanding)
+        let upperDoor = null;
+        const feCfg = msCfg.fireEscape || { depth: 42, lowLen: 20, flightLen: 64, highLen: 46, doorW: 42, doorH: 78 };
+        const feDoorH = feCfg.doorH || 78;
+        if (arch.hasFireEscape === true && lot.rect) {
+          const feDepth = feCfg.depth || 42;
+          const lowLen = feCfg.lowLen || 20;
+          const flightLen = feCfg.flightLen || 64;
+          const highLen = feCfg.highLen || 46;
+          const feLen = lowLen + flightLen + highLen; // 130u
+          const udW = feCfg.doorW || 42;
+          const sidesOrder = ["W", "E", "N", "S"];
+          const rot = Math.floor(msRng.next() * 4) % 4;
+          const orderedSides = sidesOrder.slice(rot).concat(sidesOrder.slice(0, rot));
+          for (const side of orderedSides) {
+            const offsets = [0.5, 0.25, 0.75];
+            let placedFe = false;
+            for (const frac of offsets) {
+              let feX;
+              let feY;
+              let feW;
+              let feH;
+              let feDir;
+              if (side === "W") {
+                feW = feDepth; feH = feLen; feX = br.x - feDepth; feY = Math.round(br.y + (br.h - feLen) * frac); feDir = "s";
+              } else if (side === "E") {
+                feW = feDepth; feH = feLen; feX = br.x + br.w; feY = Math.round(br.y + (br.h - feLen) * frac); feDir = "s";
+              } else if (side === "N") {
+                feW = feLen; feH = feDepth; feX = Math.round(br.x + (br.w - feLen) * frac); feY = br.y - feDepth; feDir = "e";
+              } else {
+                feW = feLen; feH = feDepth; feX = Math.round(br.x + (br.w - feLen) * frac); feY = br.y + br.h; feDir = "e";
+              }
+              const feRect = { x: feX, y: feY, w: feW, h: feH };
+              if (!rectInside(feRect, lot.rect, 8)) continue;
+              let blocked = false;
+              for (const ob of otherLotBuildingRects) {
+                if (ob.lotId === lot.id && ob.x === br.x && ob.y === br.y && ob.w === br.w && ob.h === br.h) continue;
+                if (rectsOverlap(feRect, ob, 2)) { blocked = true; break; }
+              }
+              if (blocked) continue;
+              for (const g of doorGaps) {
+                if (rectsOverlap(feRect, { x: g.cx - 20, y: g.cy - 20, w: 40, h: 40 }, 24)) { blocked = true; break; }
+              }
+              if (blocked) continue;
+              for (const sp of lotPanels) {
+                if (rectsOverlap(feRect, { x: sp.x - 7, y: sp.y - 7, w: 14, h: 14 }, 20)) { blocked = true; break; }
+              }
+              if (blocked) continue;
+              // Keep fire escape clear of sidewalk pedestrian nodes (26u)
+              for (let sni = 0; sni < sidewalkNodes.length; sni++) {
+                const sn = sidewalkNodes[sni];
+                if (sn.x >= feRect.x - 26 && sn.x <= feRect.x + feRect.w + 26 && sn.y >= feRect.y - 26 && sn.y <= feRect.y + feRect.h + 26) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (blocked) continue;
+
+              lot.hasFireEscape = true;
+              let feLow;
+              let feFlight;
+              let feHigh;
+              let feBottomApron;
+              let feTopApron;
+              const doorMargin = Math.floor((highLen - udW) * 0.5);
+              if (side === "W" || side === "E") {
+                feLow = { x: feX, y: feY, w: feW, h: lowLen };
+                feFlight = { x: feX, y: feY + lowLen, w: feW, h: flightLen };
+                feHigh = { x: feX, y: feY + lowLen + flightLen, w: feW, h: highLen };
+                feBottomApron = { x: feX, y: feY - 24, w: feW, h: 24 };
+                feTopApron = {
+                  x: side === "W" ? (br.x + msWallT) : (br.x + br.w - msWallT - 28),
+                  y: feHigh.y,
+                  w: 28,
+                  h: highLen
+                };
+                upperDoor = {
+                  side,
+                  x: side === "W" ? br.x : br.x + br.w - msWallT,
+                  y: feHigh.y + doorMargin,
+                  w: msWallT,
+                  h: udW,
+                  doorH: feDoorH
+                };
+              } else {
+                feLow = { x: feX, y: feY, w: lowLen, h: feH };
+                feFlight = { x: feX + lowLen, y: feY, w: flightLen, h: feH };
+                feHigh = { x: feX + lowLen + flightLen, y: feY, w: highLen, h: feH };
+                feBottomApron = { x: feX - 24, y: feY, w: 24, h: feH };
+                feTopApron = {
+                  x: feHigh.x,
+                  y: side === "N" ? (br.y + msWallT) : (br.y + br.h - msWallT - 28),
+                  w: highLen,
+                  h: 28
+                };
+                upperDoor = {
+                  side,
+                  x: feHigh.x + doorMargin,
+                  y: side === "N" ? br.y : br.y + br.h - msWallT,
+                  w: udW,
+                  h: msWallT,
+                  doorH: feDoorH
+                };
+              }
+              const weatherSeed = msRng.next();
+              const metalVariant = (lot.isBrickExterior && weatherSeed < 0.55) ? "rust_red" : "charcoal";
+              const feEntry = {
+                id: `fe_${lot.id}`,
+                lotId: lot.id,
+                kind: "fire_escape",
+                side,
+                x: feX,
+                y: feY,
+                w: feW,
+                h: feH,
+                dir: feDir,
+                lowLanding: feLow,
+                flight: feFlight,
+                highLanding: feHigh,
+                bottomApron: feBottomApron,
+                topApron: feTopApron,
+                upperDoor,
+                metalVariant,
+                weatherSeed,
+                floorLow: 0,
+                floorHigh: 1,
+                baseY,
+                topY,
+                storyHeight: lot.storyHeight
+              };
+              buildStairColliders(feEntry);
+              fireEscapes.push(feEntry);
+              stairwells.push(feEntry);
+              placedFe = true;
+              break;
+            }
+            if (placedFe) break;
+          }
+        }
+
+        // 3. Optional interior partition wall on 2F
+        const lotPartRects = [];
+        if (br.w >= 260 && br.h >= 240) {
+          const partY = Math.round(br.y + br.h * 0.48);
+          const doorCX = Math.round(br.x + br.w * 0.5);
+          const doorW = 56;
+          const partRect = { x: br.x + msWallT, y: partY - 6, w: br.w - msWallT * 2, h: 12 };
+          const stairClear = !bestStair || (!rectsOverlap(partRect, bestStair, 8) && !rectsOverlap(partRect, bestAprons.topApron, 6));
+          const udoorClear = !upperDoor || !rectsOverlap(partRect, upperDoor, 56);
+          if (stairClear && udoorClear) {
+            const leftW = (doorCX - doorW * 0.5) - (br.x + msWallT);
+            const rightX = doorCX + doorW * 0.5;
+            const rightW = (br.x + br.w - msWallT) - rightX;
+            if (leftW >= 24) {
+              const seg = { kind: "interior", lotId: lot.id, floor: 1, x: br.x + msWallT, y: partY - 6, w: leftW, h: 12, baseY: topY, height: lot.storyHeight };
+              upperWalls.push(seg);
+              lotPartRects.push(seg);
+            }
+            if (rightW >= 24) {
+              const seg = { kind: "interior", lotId: lot.id, floor: 1, x: rightX, y: partY - 6, w: rightW, h: 12, baseY: topY, height: lot.storyHeight };
+              upperWalls.push(seg);
+              lotPartRects.push(seg);
+            }
+          }
+        }
+
+        // 4. Upper-floor room entry
+        upperRooms.push({
+          id: `ufloor_${lot.id}`,
+          lotId: lot.id,
+          floor: 1,
+          x: br.x + msWallT,
+          y: br.y + msWallT,
+          w: br.w - msWallT * 2,
+          h: br.h - msWallT * 2,
+          label: `${lot.label || lot.type} 2F`,
+          floorTheme: lot.floorTheme || "store",
+          baseY: topY
+        });
+
+        // 5. Upper-floor loot, safe & searchables (with real 2F solid props underneath every anchor!)
+        const uPad = msWallT + 22;
+        const ux0 = br.x + uPad;
+        const uy0 = br.y + uPad;
+        const ux1 = br.x + br.w - uPad;
+        const uy1 = br.y + br.h - uPad;
+        const placedUpperSpots = [];
+        const lotUpperPropBoxes = [];
+        const isUpperSpotClear = (sx, sy, halfW = 16, halfH = 16) => {
+          const r = { x: sx - halfW, y: sy - halfH, w: halfW * 2, h: halfH * 2 };
+          if (sx - halfW < ux0 || sx + halfW > ux1 || sy - halfH < uy0 || sy + halfH > uy1) return false;
+          if (bestStair && rectsOverlap(r, bestStair, 14)) return false;
+          if (bestAprons && rectsOverlap(r, bestAprons.topApron, 6)) return false;
+          if (upperDoor && rectsOverlap(r, upperDoor, 56)) return false;
+          for (const pr of lotPartRects) {
+            if (rectsOverlap(r, pr, 12)) return false;
+          }
+          for (const ps of placedUpperSpots) {
+            if (rectsOverlap(r, ps, 14)) return false;
+          }
+          return true;
+        };
+        const pickUpperSpot = (preferred, halfW = 16, halfH = 16) => {
+          for (const pt of preferred) {
+            if (isUpperSpotClear(pt.x, pt.y, halfW, halfH)) {
+              const box = { x: pt.x - halfW, y: pt.y - halfH, w: halfW * 2, h: halfH * 2 };
+              placedUpperSpots.push(box);
+              return pt;
+            }
+          }
+          for (let tries = 0; tries < 28; tries++) {
+            const sx = Math.round(msRng.range(ux0 + halfW + 4, ux1 - halfW - 4));
+            const sy = Math.round(msRng.range(uy0 + halfH + 4, uy1 - halfH - 4));
+            if (isUpperSpotClear(sx, sy, halfW, halfH)) {
+              const box = { x: sx - halfW, y: sy - halfH, w: halfW * 2, h: halfH * 2 };
+              placedUpperSpots.push(box);
+              return { x: sx, y: sy };
+            }
+          }
+          return null;
+        };
+
+        const corners = [
+          { x: ux0 + 24, y: uy0 + 24 },
+          { x: ux1 - 24, y: uy0 + 24 },
+          { x: ux0 + 24, y: uy1 - 24 },
+          { x: ux1 - 24, y: uy1 - 24 },
+          { x: Math.round((ux0 + ux1) * 0.5), y: uy0 + 28 },
+          { x: Math.round((ux0 + ux1) * 0.5), y: uy1 - 28 }
+        ];
+        const upperDeskStyle =
+          lot.type === "electronics" ? "tech"
+          : lot.type === "bank" ? "reception"
+          : lot.type === "restaurant" ? "restaurant"
+          : lot.type === "liquor_store" ? "liquor"
+          : "register";
+
+        // 1 upper-floor safe (with id === safeId so orphanSafeIds === 0)
+        const safeSz = 26;
+        const safePt = pickUpperSpot(corners, safeSz * 0.5 + 1, safeSz * 0.5 + 1);
+        if (safePt) {
+          const uSafeId = `safe_2f_${safes.length}`;
+          const safeProp = {
+            id: uSafeId,
+            kind: "locked_safe",
+            safeId: uSafeId,
+            lotId: lot.id,
+            floor: 1,
+            baseY: topY,
+            blocksMovement: true,
+            anchorKind: "upper_floor",
+            x: safePt.x - safeSz * 0.5,
+            y: safePt.y - safeSz * 0.5,
+            w: safeSz,
+            h: safeSz,
+            wallSide: "N",
+            archetypeKey: lot.archetypeKey,
+            tier
+          };
+          props.push(safeProp);
+          lotUpperPropBoxes.push(safeProp);
+          safes.push({
+            id: uSafeId,
+            lotId: lot.id,
+            floor: 1,
+            archetypeKey: lot.archetypeKey,
+            buildingType: lot.type,
+            tier,
+            anchorKind: "upper_floor",
+            roomId: `ufloor_${lot.id}`,
+            roomKind: "upper_office",
+            x: safePt.x - safeSz * 0.5,
+            y: safePt.y - safeSz * 0.5,
+            w: safeSz,
+            h: safeSz,
+            cx: safePt.x,
+            cy: safePt.y,
+            baseY: topY,
+            wallSide: "N",
+            rollSeed: `${seed}_safe_2f_${lot.id}`
+          });
+        }
+
+        // 2-3 upper-floor lootSockets, each supported by a solid 2F desk prop (surfaceY = topY + 26)
+        const lootPool = UPPER_LOOT_BY_TYPE[lot.type] || UPPER_LOOT_BY_TYPE.default;
+        const lootCount = 2 + (msRng.next() < 0.5 ? 1 : 0);
+        const lDeskW = 32;
+        const lDeskH = 20;
+        for (let li = 0; li < lootCount; li++) {
+          const lPt = pickUpperSpot(corners.slice(li).concat(corners.slice(0, li)), lDeskW * 0.5 + 1, lDeskH * 0.5 + 1);
+          if (!lPt) continue;
+          const itemId = lootPool[Math.floor(msRng.next() * lootPool.length) % lootPool.length];
+          const lDeskProp = {
+            kind: "desk",
+            style: upperDeskStyle,
+            lotId: lot.id,
+            floor: 1,
+            baseY: topY,
+            surfaceH: 26,
+            blocksMovement: true,
+            x: lPt.x - lDeskW * 0.5,
+            y: lPt.y - lDeskH * 0.5,
+            w: lDeskW,
+            h: lDeskH,
+            wallSide: null,
+            orientation: "h"
+          };
+          props.push(lDeskProp);
+          lotUpperPropBoxes.push(lDeskProp);
+          lootSockets.push({
+            id: `l_2f_${lootId++}`,
+            lotId: lot.id,
+            floor: 1,
+            archetypeKey: lot.archetypeKey,
+            x: lPt.x,
+            y: lPt.y,
+            itemId,
+            onDesk: true,
+            surfaceY: topY + 26
+          });
+        }
+
+        // 1-2 upper-floor searchables, each backed by a matching solid 2F desk prop
+        const srchCount = 1 + (msRng.next() < 0.5 ? 1 : 0);
+        for (let si = 0; si < srchCount; si++) {
+          const srchW = 36;
+          const srchH = 18;
+          const sPt = pickUpperSpot([
+            { x: Math.round((ux0 + ux1) * 0.5), y: Math.round((uy0 + uy1) * 0.5) + (si === 0 ? -36 : 36) },
+            { x: ux0 + 64, y: Math.round((uy0 + uy1) * 0.5) },
+            { x: ux1 - 64, y: Math.round((uy0 + uy1) * 0.5) }
+          ], srchW * 0.5 + 1, srchH * 0.5 + 1);
+          if (!sPt) continue;
+          const sId = `srch_2f_${searchables.length}`;
+          const srchDeskProp = {
+            kind: "desk",
+            style: upperDeskStyle,
+            lotId: lot.id,
+            floor: 1,
+            baseY: topY,
+            surfaceH: 26,
+            blocksMovement: true,
+            searchable: true,
+            searchableId: sId,
+            x: sPt.x - srchW * 0.5,
+            y: sPt.y - srchH * 0.5,
+            w: srchW,
+            h: srchH,
+            wallSide: null,
+            orientation: "h"
+          };
+          props.push(srchDeskProp);
+          lotUpperPropBoxes.push(srchDeskProp);
+          searchables.push({
+            id: sId,
+            lotId: lot.id,
+            floor: 1,
+            archetypeKey: lot.archetypeKey,
+            tier,
+            propKind: "desk",
+            propStyle: upperDeskStyle,
+            x: sPt.x - srchW * 0.5,
+            y: sPt.y - srchH * 0.5,
+            w: srchW,
+            h: srchH,
+            cx: sPt.x,
+            cy: sPt.y,
+            baseY: topY,
+            wallSide: null,
+            orientation: "h",
+            rollSeed: `${seed}_srch_2f_${searchables.length}`
+          });
+        }
+
+        // 5b. Clearance-checked 2F exterior windows (NEVER clip upperDoor, stairwell, topApron, partitions, or 2F props!)
+        const lotUpperWindows = [];
+        const winW = 36;
+        const winH = 44;
+        const sillH = 24;
+        const cornerClear = 28;
+        const tryPlaceSideWindows = (side) => {
+          const isHoriz = side === "N" || side === "S";
+          const startC = isHoriz ? (br.x + cornerClear) : (br.y + cornerClear);
+          const endC = isHoriz ? (br.x + br.w - cornerClear) : (br.y + br.h - cornerClear);
+          const usable = endC - startC;
+          if (usable < winW + 8) return;
+          const targetCount = usable >= 320 ? 3 : usable >= 180 ? 2 : 1;
+          for (let wi = 0; wi < targetCount; wi++) {
+            const frac = (wi + 1) / (targetCount + 1);
+            const center = Math.round(startC + usable * frac);
+            const c0 = center - Math.floor(winW * 0.5);
+            if (c0 < startC || c0 + winW > endC) continue;
+            let wr;
+            let checkRect;
+            if (side === "N") {
+              wr = { x: c0, y: br.y, w: winW, h: msWallT };
+              checkRect = { x: c0 - 14, y: br.y, w: winW + 28, h: msWallT + 28 };
+            } else if (side === "S") {
+              wr = { x: c0, y: br.y + br.h - msWallT, w: winW, h: msWallT };
+              checkRect = { x: c0 - 14, y: br.y + br.h - msWallT - 28, w: winW + 28, h: msWallT + 28 };
+            } else if (side === "W") {
+              wr = { x: br.x, y: c0, w: msWallT, h: winW };
+              checkRect = { x: br.x, y: c0 - 14, w: msWallT + 28, h: winW + 28 };
+            } else {
+              wr = { x: br.x + br.w - msWallT, y: c0, w: msWallT, h: winW };
+              checkRect = { x: br.x + br.w - msWallT - 28, y: c0 - 14, w: msWallT + 28, h: winW + 28 };
+            }
+            if (upperDoor && rectsOverlap(wr, upperDoor, 16)) continue;
+            if (upperDoor && rectsOverlap(checkRect, upperDoor, 8)) continue;
+            if (bestStair && rectsOverlap(checkRect, bestStair, 8)) continue;
+            if (bestAprons && rectsOverlap(checkRect, bestAprons.topApron, 4)) continue;
+            let blocked = false;
+            for (const pr of lotPartRects) {
+              if (rectsOverlap(checkRect, pr, 14)) { blocked = true; break; }
+            }
+            if (blocked) continue;
+            for (const pr of lotUpperPropBoxes) {
+              if (rectsOverlap(checkRect, pr, 2)) { blocked = true; break; }
+            }
+            if (blocked) continue;
+            for (const existing of lotUpperWindows) {
+              if (existing.side === side && rectsOverlap(wr, existing, 18)) { blocked = true; break; }
+            }
+            if (blocked) continue;
+            const uwEntry = {
+              id: `uwin_${lot.id}_${upperWindows.length}`,
+              lotId: lot.id,
+              side,
+              x: wr.x,
+              y: wr.y,
+              w: wr.w,
+              h: wr.h,
+              baseY: topY,
+              sillH,
+              winH,
+              storyH: lot.storyHeight,
+              isUpperWindow: true
+            };
+            lotUpperWindows.push(uwEntry);
+            upperWindows.push(uwEntry);
+          }
+        };
+        tryPlaceSideWindows("N");
+        tryPlaceSideWindows("S");
+        tryPlaceSideWindows("W");
+        tryPlaceSideWindows("E");
+
+        // 5c. Emit upper-floor perimeter walls split cleanly around upperDoor & upperWindows
+        addUpperPerimeter(lot.id, br, topY, lot.storyHeight, upperDoor, lotUpperWindows);
+        }
+      }
+
+      // 6. Full-Height Tier-Distributed Skyline-Filler Massing (story height >= lot.storyHeight, max 4 stories total)
+      const baseStories = lot.hasUpperFloor ? 2 : 1;
+      const isFillerEligible =
+        arch.skylineFillerFloors > 0 &&
+        lot.type !== "gas_station" &&
+        lot.type !== "residential_home" &&
+        lot.type !== "park" &&
+        lot.type !== "extract_lot" &&
+        lot.type !== "fence_alley" &&
+        !String(lot.type || "").startsWith("hideout_");
+      let totalStories = baseStories;
+      if (isFillerEligible) {
+        const tierRules = (msCfg.skylineTierRules && msCfg.skylineTierRules[buildingTier]) || [[1, 0.85], [2, 0.15]];
+        const pick = msRng.next();
+        let acc = 0;
+        let rolled = tierRules[tierRules.length - 1][0];
+        for (const [cnt, prob] of tierRules) {
+          acc += prob;
+          if (pick <= acc) { rolled = cnt; break; }
+        }
+        const maxStories = msCfg.maxTotalStories || 4;
+        totalStories = Math.max(baseStories, Math.min(maxStories, rolled));
+        const fillerCount = totalStories - baseStories;
+        let curBaseY = curbBaseY + baseStories * lot.storyHeight;
+        let curInset = 0;
+        const styles = ["setback", "stepped", "tower", "parapet"];
+        const lotStyle = styles[Math.floor(msRng.next() * styles.length) % styles.length];
+        const roofSeed = msRng.next();
+        let actualFillers = 0;
+        for (let fi = 0; fi < fillerCount; fi++) {
+          const stepInset = fi === 0
+            ? Math.round(msRng.range(0, 6))
+            : (msRng.next() < 0.45 ? Math.round(msRng.range(4, 8)) : 0);
+          const nextInset = curInset + stepInset;
+          let fw = br.w - nextInset * 2;
+          let fh = br.h - nextInset * 2;
+          if (fw < 72 || fh < 72) {
+            // Keep footprint flush if setback would shrink below 72u
+            fw = br.w - curInset * 2;
+            fh = br.h - curInset * 2;
+          } else {
+            curInset = nextInset;
+          }
+          const h = lot.storyHeight; // Exact story-height parity (>= baseFloorHeight)
+          const filler = {
+            id: `sky_${lot.id}_${fi}`,
+            lotId: lot.id,
+            tier: buildingTier,
+            storyIndex: baseStories + fi,
+            totalStories,
+            style: lotStyle,
+            x: br.x + curInset,
+            y: br.y + curInset,
+            w: fw,
+            h: fh,
+            baseY: curBaseY,
+            height: h,
+            baseFloorHeight: lot.storyHeight,
+            isTopStory: fi === fillerCount - 1,
+            roofSeed: roofSeed + fi * 0.13
+          };
+          lot.skylineFillers.push(filler);
+          skylineFillers.push(filler);
+          curBaseY += h;
+          actualFillers++;
+        }
+        lot.totalStories = baseStories + actualFillers;
+      } else {
+        lot.totalStories = baseStories;
+      }
+    }
+
     return {
       version: 2,
       seed,
@@ -9578,6 +10557,12 @@
       windows,
       searchables,
       safes,
+      stairwells,
+      fireEscapes,
+      upperWalls,
+      upperWindows,
+      upperRooms,
+      skylineFillers,
       trackedTarget,
       trackedTargetLotId,
       patrolNodes,
@@ -10181,6 +11166,12 @@
       roadCentersY: [],
       roadLaneGraph: null,
       cruiserSpawns: [],
+      stairwells: [],
+      fireEscapes: [],
+      upperWalls: [],
+      upperWindows: [],
+      upperRooms: [],
+      skylineFillers: [],
       spawn,
       fenceZone: null,
       extractZone: null,

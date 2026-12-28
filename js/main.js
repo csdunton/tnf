@@ -1421,7 +1421,15 @@
   }
 
   function checkInvariants(seedOverride, optsOverride) {
-    const cityBp = blueprint.buildCityBlueprint(seedOverride != null ? String(seedOverride) : (activeSeed || "48219"), optsOverride || getCityOptions());
+    const rawOpts = optsOverride || getCityOptions();
+    const normOpts = rawOpts
+      ? {
+          ...rawOpts,
+          size: rawOpts.size != null ? rawOpts.size : rawOpts.citySize,
+          shape: rawOpts.shape != null ? rawOpts.shape : (rawOpts.cityShape != null ? rawOpts.cityShape : rawOpts.type)
+        }
+      : getCityOptions();
+    const cityBp = blueprint.buildCityBlueprint(seedOverride != null ? String(seedOverride) : (activeSeed || "48219"), normOpts);
     const rw = (cityBp.world && cityBp.world.roadWidth) || 0;
     const hw = rw * 0.5;
     const pNodes = cityBp.patrolNodes || [];
@@ -1491,7 +1499,7 @@
     }
     const isolatedAlleyNodes = pNodes.filter((n) => n && n.kind === "alley").length;
     const doorlessIndoorParts = (cityBp.lots || []).filter((l) => l.isIndoor && (!l.doors || l.doors.length === 0)).length;
-    const displayUnits = (cityBp.props || []).filter((pr) => pr.kind === "display_unit");
+    const displayUnits = (cityBp.props || []).filter((pr) => pr.kind === "display_unit" && pr.floor !== 1);
     const emptyDisplayUnits = displayUnits.filter((du) =>
       !(cityBp.lootSockets || []).some((ls) =>
         (du.glassCaseId && ls.glassCaseId === du.glassCaseId) ||
@@ -1581,7 +1589,7 @@
       }
     }
     const hitsAnyApron = (r) => doorwayAprons.some((a) => r.x < a.x + a.w && r.x + r.w > a.x && r.y < a.y + a.h && r.y + r.h > a.y);
-    const allDesks = (cityBp.props || []).filter((pr) => pr.kind === "desk");
+    const allDesks = (cityBp.props || []).filter((pr) => pr.kind === "desk" && pr.floor !== 1);
     const counterWalls = allWalls.filter((w) => w.kind === "counter");
     let counterDoorwayViolations = 0;
     for (const pr of allDesks) {
@@ -1639,6 +1647,7 @@
     const propColliderCount = allWalls.filter((w) => w.kind === "prop_collider").length;
     let uncollidedSolidProps = 0;
     for (const pr of cityBp.props || []) {
+      if (pr.floor === 1) continue; // 2F props collide directly in moveEntityWithCollisions (Floor >= 1)
       if (nonCollidingKinds.has(pr.kind)) continue;
       const pcx = pr.w != null ? pr.x + pr.w * 0.5 : pr.x;
       const pcy = pr.h != null ? pr.y + pr.h * 0.5 : pr.y;
@@ -1815,7 +1824,140 @@
       }
     }
     const decalStats = window.TF.LAST_DECAL_STATS || {};
+    // Multi-story invariants
+    const lotByIdMs = new Map((cityBp.lots || []).map((l) => [l.id, l]));
+    const upperFloorLots = (cityBp.lots || []).filter((l) => l.hasUpperFloor).length;
+    const fireEscapeList = cityBp.fireEscapes || [];
+    const fireEscapeCount = fireEscapeList.length;
+    const skylineFillerCount = (cityBp.skylineFillers || []).length;
+    let fireEscapeRoadOverlaps = 0;
+    for (const fe of fireEscapeList) {
+      for (const rd of roads) {
+        if (fe.x < rd.x + rd.w && fe.x + fe.w > rd.x && fe.y < rd.y + rd.h && fe.y + fe.h > rd.y) {
+          fireEscapeRoadOverlaps++;
+        }
+      }
+    }
+    let upperFloorOrphanAnchors = 0;
+    const inRectMs = (x, y, r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    for (const l of (cityBp.lootSockets || []).filter((x) => x.floor === 1)) {
+      const lot = lotByIdMs.get(l.lotId);
+      if (!lot || !lot.upperFloorRect || !inRectMs(l.x, l.y, lot.upperFloorRect)) upperFloorOrphanAnchors++;
+    }
+    for (const sf of (cityBp.safes || []).filter((x) => x.floor === 1)) {
+      const lot = lotByIdMs.get(sf.lotId);
+      if (!lot || !lot.upperFloorRect || !inRectMs(sf.cx, sf.cy, lot.upperFloorRect)) upperFloorOrphanAnchors++;
+    }
+    for (const sr of (cityBp.searchables || []).filter((x) => x.floor === 1)) {
+      const lot = lotByIdMs.get(sr.lotId);
+      if (!lot || !lot.upperFloorRect || !inRectMs(sr.cx, sr.cy, lot.upperFloorRect)) upperFloorOrphanAnchors++;
+    }
+    let stairwellDoorwayViolations = 0;
+    let missingUpperWalls = 0;
+    let stairwellPropOverlaps = 0;
+    let stairwellWallClearanceViolations = 0;
+    let fireEscapeDoorGapCount = 0;
+    const stairwellPartitionsRemaining = 0;
+    const ovMs = (a, b, pad = 0) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+    const blockPropsMs = new Set(["desk", "display_unit", "filler_furniture", "dining_table", "dining_booth", "counter", "shelf"]);
+    const blockWallsMs = new Set(["building", "interior", "vault", "counter", "window", "pillar", "prop_collider"]);
+    for (const lot of cityBp.lots || []) {
+      if (!lot.hasUpperFloor || !lot.upperFloorRect) continue;
+      const uw = (cityBp.upperWalls || []).filter((w) => w.lotId === lot.id && w.kind === "building" && !w.isLintel);
+      const ur = lot.upperFloorRect;
+      const hasN = uw.some((w) => Math.abs(w.y - ur.y) < 3);
+      const hasS = uw.some((w) => Math.abs((w.y + w.h) - (ur.y + ur.h)) < 3);
+      const hasW = uw.some((w) => Math.abs(w.x - ur.x) < 3);
+      const hasE = uw.some((w) => Math.abs((w.x + w.w) - (ur.x + ur.w)) < 3);
+      if (!hasN || !hasS || !hasW || !hasE) missingUpperWalls++;
+    }
+    for (const fe of fireEscapeList) {
+      const ud = fe.upperDoor;
+      const hasLintel = ud && (cityBp.upperWalls || []).some((w) => w.lotId === fe.lotId && w.isLintel && Math.abs(w.x - ud.x) < 2 && Math.abs(w.y - ud.y) < 2);
+      if (!hasLintel) fireEscapeDoorGapCount++;
+    }
+    let fireEscapeLandingOverlapCount = 0;
+    for (const fe of fireEscapeList) {
+      const ll = fe.lowLanding;
+      const fl = fe.flight;
+      const hl = fe.highLanding;
+      if (ll && fl && ovMs(ll, fl, 0)) fireEscapeLandingOverlapCount++;
+      if (fl && hl && ovMs(fl, hl, 0)) fireEscapeLandingOverlapCount++;
+      if (ll && hl && ovMs(ll, hl, 0)) fireEscapeLandingOverlapCount++;
+    }
+    let fillerHeightViolations = 0;
+    for (const sf of cityBp.skylineFillers || []) {
+      if (sf.baseFloorHeight != null && sf.height < sf.baseFloorHeight) fillerHeightViolations++;
+    }
+    let hiddenUpperContainerCount = 0;
+    const upperPropsInv = (cityBp.props || []).filter((pr) => pr.floor === 1);
+    for (const sf of (cityBp.safes || []).filter((x) => x.floor === 1)) {
+      if (!upperPropsInv.some((p) => p.kind === "locked_safe" && p.id === sf.id)) hiddenUpperContainerCount++;
+    }
+    for (const sr of (cityBp.searchables || []).filter((x) => x.floor === 1)) {
+      if (!upperPropsInv.some((p) => p.searchableId === sr.id && p.kind === "desk")) hiddenUpperContainerCount++;
+    }
+    for (const ls of (cityBp.lootSockets || []).filter((x) => x.floor === 1)) {
+      if (!upperPropsInv.some((p) => (p.kind === "desk" || p.kind === "display_unit") && inRectMs(ls.x, ls.y, p))) hiddenUpperContainerCount++;
+    }
+    let maxStories = 0;
+    const storyDistributionByTier = {
+      1: { 1: 0, 2: 0, 3: 0, 4: 0 },
+      2: { 1: 0, 2: 0, 3: 0, 4: 0 },
+      3: { 1: 0, 2: 0, 3: 0, 4: 0 }
+    };
+    for (const lot of cityBp.lots || []) {
+      if (!lot.isIndoor || lot.type === "gas_station" || lot.type === "residential_home" || lot.type === "park") continue;
+      const bt = lot.buildingTier || 1;
+      const ts = lot.totalStories || 1;
+      if (ts > maxStories) maxStories = ts;
+      if (storyDistributionByTier[bt] && storyDistributionByTier[bt][ts] != null) {
+        storyDistributionByTier[bt][ts]++;
+      }
+    }
+    for (const sw of cityBp.stairwells || []) {
+      if (sw.kind !== "interior_stair") continue;
+      for (const ld of cityBp.lockedDoors || []) {
+        if (ld.lotId === sw.lotId && sw.x < ld.x + ld.w + 4 && sw.x + sw.w + 4 > ld.x && sw.y < ld.y + ld.h + 4 && sw.y + sw.h + 4 > ld.y) {
+          stairwellDoorwayViolations++;
+        }
+      }
+      const floor0Regions = [sw, sw.bottomApron].filter(Boolean);
+      const floor1Regions = [sw, sw.topApron].filter(Boolean);
+      for (const pr of cityBp.props || []) {
+        if (pr.lotId !== sw.lotId || !blockPropsMs.has(pr.kind)) continue;
+        const pRect = { x: pr.x, y: pr.y, w: pr.w || 18, h: pr.h || 18 };
+        const regs = pr.floor === 1 ? floor1Regions : floor0Regions;
+        for (const reg of regs) {
+          if (ovMs(reg, pRect, 0)) stairwellPropOverlaps++;
+        }
+      }
+      const regions = [sw, sw.bottomApron, sw.topApron].filter(Boolean);
+      for (const reg of regions) {
+        for (const w of cityBp.walls || []) {
+          if (!blockWallsMs.has(w.kind)) continue;
+          const pad = w.kind === "window" ? 22 : 0;
+          if (ovMs(reg, w, pad)) stairwellWallClearanceViolations++;
+        }
+      }
+    }
     return {
+      upperFloorLots,
+      fireEscapeCount,
+      skylineFillerCount,
+      fireEscapeRoadOverlaps,
+      upperFloorOrphanAnchors,
+      stairwellDoorwayViolations,
+      missingUpperWalls,
+      stairwellPropOverlaps,
+      stairwellWallClearanceViolations,
+      fireEscapeDoorGapCount,
+      fireEscapeLandingOverlapCount,
+      fillerHeightViolations,
+      hiddenUpperContainerCount,
+      maxStories,
+      storyDistributionByTier,
+      stairwellPartitionsRemaining,
       copCount: footCopCount,
       footCopCount,
       cruiserCount,
@@ -2129,7 +2271,7 @@
         );
         audio.updateWeather(runState && runState.atmosphere, dt, true, _isIndoors);
         if (audio.updateCruisers) {
-          audio.updateCruisers(runState && runState.cruisers, _p0, dt, true, _isIndoors);
+          audio.updateCruisers(runState && runState.cruisers, _p0, dt, true, _isIndoors, (_p0 && _p0.floor) || 0);
         }
       }
       const _tUi0 = _perf ? performance.now() : 0;
@@ -2199,6 +2341,7 @@
   window.TF.getRunState = function () {
     return runState;
   };
+  window.TF.syncCameraFromPlayer = (pitch) => { syncFpsAnglesFromPlayer(); if (Number.isFinite(pitch)) fpsPitch = pitch; };
   window.TF.getAtmosphere = function () {
     return sim.getAtmosphereSnapshot ? sim.getAtmosphereSnapshot(runState) : null;
   };
@@ -2575,6 +2718,90 @@
           ? { x: wz.x + wz.w + 40, y: cy, lookX: cx, lookY: cy }
           : { x: cx, y: wz.y + wz.h + 40, lookX: cx, lookY: cy };
       }
+    } else if (key === "upperfloor") {
+      const lot = (bp.lots || []).find((l) => l.hasUpperFloor && l.upperFloorRect);
+      if (!lot) return { ok: false, reason: "no_upper_floor" };
+      const ur = lot.upperFloorRect;
+      const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+      const topY = curbH + (lot.storyHeight || 92);
+      const st = (bp.stairwells || []).find((sw) => sw.lotId === lot.id && sw.kind === "interior_stair");
+      const sf = (bp.safes || []).find((s) => s.lotId === lot.id && s.floor === 1);
+      const targetX = st ? st.x + st.w * 0.5 : (sf ? sf.cx : ur.x + ur.w * 0.5);
+      const targetY = st ? st.y + st.h * 0.5 : (sf ? sf.cy : ur.y + ur.h * 0.5);
+      const lotUpperWalls = (bp.upperWalls || []).filter((w) => w.lotId === lot.id);
+      const isUpperClear = (cx, cy) => {
+        if (cx < ur.x + 28 || cx > ur.x + ur.w - 28 || cy < ur.y + 28 || cy > ur.y + ur.h - 28) return false;
+        if (st && cx >= st.x - 18 && cx <= st.x + st.w + 18 && cy >= st.y - 18 && cy <= st.y + st.h + 18) return false;
+        for (const w of lotUpperWalls) {
+          if (cx >= w.x - 14 && cx <= w.x + w.w + 14 && cy >= w.y - 14 && cy <= w.y + w.h + 14) return false;
+        }
+        return true;
+      };
+      // Prefer standing 110–155u from stairwell center on same side of any interior partition
+      const cands = [];
+      const dists = [132, 118, 148, 110, 155, 96, 172];
+      const angles = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, Math.PI * 0.5, -Math.PI * 0.5, Math.PI * 0.75, -Math.PI * 0.75, Math.PI];
+      const baseAng = Math.atan2((ur.y + ur.h * 0.5) - targetY, (ur.x + ur.w * 0.5) - targetX);
+      for (const dist of dists) {
+        for (const da of angles) {
+          const ang = baseAng + da;
+          cands.push({ x: targetX + Math.cos(ang) * dist, y: targetY + Math.sin(ang) * dist });
+        }
+      }
+      let sx = ur.x + Math.round(ur.w * 0.5);
+      let sy = ur.y + Math.round(ur.h * 0.5);
+      for (const c of cands) {
+        if (isUpperClear(c.x, c.y)) { sx = Math.round(c.x); sy = Math.round(c.y); break; }
+      }
+      p.x = sx;
+      p.y = sy;
+      p.floor = 1;
+      p.elevation = topY;
+      p.angle = Math.atan2(targetY - sy, targetX - sx);
+      p.vx = 0;
+      p.vy = 0;
+      syncFpsAnglesFromPlayer();
+      if (typeof fpsPitch === "number") fpsPitch = -0.14;
+      return { ok: true, label: "upperfloor", lotId: lot.id, floor: 1, x: Math.round(p.x), y: Math.round(p.y) };
+    } else if (key === "fireescape") {
+      const fe = (bp.fireEscapes || [])[0];
+      if (!fe) return { ok: false, reason: "no_fire_escape" };
+      const fcx = fe.x + fe.w * 0.5;
+      const fcy = fe.y + fe.h * 0.5;
+      let nx = 0, ny = 0, tx = 0, ty = 0;
+      if (fe.side === "W") { nx = -1; ny = 0; tx = 0; ty = 1; }
+      else if (fe.side === "E") { nx = 1; ny = 0; tx = 0; ty = 1; }
+      else if (fe.side === "N") { nx = 0; ny = -1; tx = 1; ty = 0; }
+      else { nx = 0; ny = 1; tx = 1; ty = 0; }
+      const outDists = [148, 134, 164, 178, 122];
+      const latOffsets = [45, -45, 70, -70, 0];
+      let px = fcx + nx * 148 + tx * 45;
+      let py = fcy + ny * 148 + ty * 45;
+      for (const od of outDists) {
+        let found = false;
+        for (const lat of latOffsets) {
+          const cx = fcx + nx * od + tx * lat;
+          const cy = fcy + ny * od + ty * lat;
+          if (isStandClear(cx, cy)) { px = cx; py = cy; found = true; break; }
+        }
+        if (found) break;
+      }
+      px = Math.max(24, Math.min(bp.world.width - 24, px));
+      py = Math.max(24, Math.min(bp.world.height - 24, py));
+      const dToFe = Math.max(1, Math.hypot(fcx - px, fcy - py));
+      const midY = (fe.baseY || 4) + (fe.storyHeight || 92) * 0.55;
+      const eyeY = 4 + 46;
+      const wantPitch = Math.max(0.14, Math.min(0.28, Math.atan2(midY - eyeY, dToFe)));
+      p.x = px;
+      p.y = py;
+      p.floor = 0;
+      p.elevation = null;
+      p.angle = Math.atan2(fcy - py, fcx - px);
+      p.vx = 0;
+      p.vy = 0;
+      syncFpsAnglesFromPlayer();
+      if (typeof fpsPitch === "number") fpsPitch = wantPitch;
+      return { ok: true, label: "fireescape", lotId: fe.lotId, floor: 0, x: Math.round(p.x), y: Math.round(p.y), pitch: Number(wantPitch.toFixed(3)) };
     } else if (key === "alley") {
       const az = (bp.zones || []).find((z) => z.kind === "alley" && z.isPairedAlley)
         || (bp.zones || []).find((z) => z.kind === "alley");

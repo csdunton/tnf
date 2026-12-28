@@ -358,6 +358,86 @@
     return true;
   }
 
+  function getStairwellProgress(sw, x, y) {
+    if (!sw) return 0;
+    const d = String(sw.dir || "s").toLowerCase();
+    const region = sw.flight || sw;
+    let t = 0;
+    if (d === "s") {
+      t = (y - region.y) / Math.max(1, region.h);
+    } else if (d === "n") {
+      t = ((region.y + region.h) - y) / Math.max(1, region.h);
+    } else if (d === "e") {
+      t = (x - region.x) / Math.max(1, region.w);
+    } else if (d === "w") {
+      t = ((region.x + region.w) - x) / Math.max(1, region.w);
+    }
+    return clamp(t, 0, 1);
+  }
+
+  function findContainingStairwell(bp, x, y, pad = 0) {
+    const list = bp && bp.stairwells;
+    if (!list || !list.length) return null;
+    for (let i = 0; i < list.length; i++) {
+      const sw = list[i];
+      if (x >= sw.x - pad && x <= sw.x + sw.w + pad && y >= sw.y - pad && y <= sw.y + sw.h + pad) {
+        return sw;
+      }
+    }
+    return null;
+  }
+
+  function isNearFloorTransition(bp, x, y, pad = 72) {
+    return Boolean(findContainingStairwell(bp, x, y, pad));
+  }
+
+  function findContainingUpperLot(bp, x, y, pad = 0) {
+    const lots = bp && bp.lots;
+    if (!lots || !lots.length) return null;
+    for (let i = 0; i < lots.length; i++) {
+      const l = lots[i];
+      const ur = l && l.hasUpperFloor && l.upperFloorRect;
+      if (!ur) continue;
+      if (x >= ur.x - pad && x <= ur.x + ur.w + pad && y >= ur.y - pad && y <= ur.y + ur.h + pad) {
+        return l;
+      }
+    }
+    return null;
+  }
+
+  function getEntityFloorElevation(bp, entity) {
+    if (!bp || !entity) return null;
+    const sw = findContainingStairwell(bp, entity.x, entity.y, 4);
+    if (sw) {
+      const t = getStairwellProgress(sw, entity.x, entity.y);
+      return sw.baseY + (sw.topY - sw.baseY) * t;
+    }
+    if ((entity.floor || 0) >= 1) {
+      const lot = findContainingUpperLot(bp, entity.x, entity.y, 4);
+      const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+      if (lot) return curbH + (lot.storyHeight || 92);
+      return curbH + 92;
+    }
+    return null;
+  }
+
+  function hasFloorAwareLOS(bp, obsX, obsY, obsFloor, tgtX, tgtY, tgtFloor, walls, smokeClouds, lockedDoors) {
+    const fA = obsFloor || 0;
+    const fB = tgtFloor || 0;
+    if (fA === fB) {
+      const wList = fA >= 1 ? (bp && bp.upperWalls ? bp.upperWalls : []) : walls;
+      const dList = (lockedDoors || []).filter((d) => (d.floor || 0) === fA);
+      return hasLineOfSight(obsX, obsY, tgtX, tgtY, wList, smokeClouds, dList);
+    }
+    if (
+      (isNearFloorTransition(bp, obsX, obsY, 72) || isNearFloorTransition(bp, tgtX, tgtY, 72)) &&
+      Math.hypot(obsX - tgtX, obsY - tgtY) <= 165
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   window.TF.geom = {
     clamp,
     dist,
@@ -368,7 +448,12 @@
     rayCircleIntersect,
     getRectGrid,
     castVisionRay,
-    hasLineOfSight
+    hasLineOfSight,
+    getStairwellProgress,
+    findContainingStairwell,
+    isNearFloorTransition,
+    getEntityFloorElevation,
+    hasFloorAwareLOS
   };
 
   // --- Simulation ---
@@ -574,6 +659,11 @@
       assignedLotIds: opts.assignedLotIds || [],
       x: spawnX,
       y: spawnY,
+      floor: 0,
+      elevation: null,
+      activeStairId: null,
+      stairProgress: 0,
+      canUseStairs: true,
       angle: 0,
       radius: TUNING.copRadius,
       state: isReinforcement ? "investigate" : "patrol",
@@ -1073,6 +1163,11 @@
       out.push({
         id: `rciv_${i}`,
         isRoaming: true,
+        canUseStairs: false,
+        floor: 0,
+        elevation: null,
+        activeStairId: null,
+        stairProgress: 0,
         role,
         variantIdx: Math.floor(rng.next() * 1000) + i,
         x: sx,
@@ -1156,6 +1251,11 @@
         id: "p1",
         x: blueprint.spawn.x,
         y: blueprint.spawn.y,
+        floor: 0,
+        elevation: null,
+        activeStairId: null,
+        stairProgress: 0,
+        canUseStairs: true,
         angle: -Math.PI / 2,
         radius: TUNING.playerRadius,
         hp: TUNING.playerMaxHp,
@@ -1214,6 +1314,8 @@
         glassCaseId: s.glassCaseId || null,
         caseBroken: false,
         facing: s.facing != null ? s.facing : null,
+        floor: s.floor || 0,
+        baseY: s.baseY != null ? s.baseY : null,
         surfaceY: s.surfaceY != null ? s.surfaceY : null,
         alarmed: s.alarmed != null ? Boolean(s.alarmed) : null
       };
@@ -1459,10 +1561,14 @@
     }
     const searchables = (blueprint.searchables || []).map((s) => ({
       ...s,
+      floor: s.floor || 0,
+      baseY: s.baseY != null ? s.baseY : null,
       searched: false
     }));
     const safes = (blueprint.safes || []).map((s) => ({
       ...s,
+      floor: s.floor || 0,
+      baseY: s.baseY != null ? s.baseY : null,
       unlocked: false,
       openAnim: 0
     }));
@@ -1659,6 +1765,23 @@
           const wx = (c + 0.5) * cell;
           if (wx < w.x - wallInflate || wx > w.x + w.w + wallInflate) continue;
           solid[r * cols + c] = 1;
+        }
+      }
+    }
+
+    // Mark external fire-escape footprints (padded by 6u) so roaming civs route cleanly around them
+    if (bp.fireEscapes && bp.fireEscapes.length) {
+      for (let i = 0; i < bp.fireEscapes.length; i++) {
+        const fe = bp.fireEscapes[i];
+        const pad = 6;
+        const c0 = clamp(Math.floor((fe.x - pad) / cell), 0, cols - 1);
+        const c1 = clamp(Math.floor((fe.x + fe.w + pad) / cell), 0, cols - 1);
+        const r0 = clamp(Math.floor((fe.y - pad) / cell), 0, rows - 1);
+        const r1 = clamp(Math.floor((fe.y + fe.h + pad) / cell), 0, rows - 1);
+        for (let r = r0; r <= r1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            solid[r * cols + c] = 1;
+          }
         }
       }
     }
@@ -2482,6 +2605,8 @@
   }
 
   function moveEntityWithCollisions(entity, vx, vy, dt, blueprint, lockedDoors) {
+    const prevX = entity.x;
+    const prevY = entity.y;
     entity.x += vx * dt;
     entity.y += vy * dt;
 
@@ -2489,19 +2614,186 @@
     entity.x = clamp(entity.x, r, blueprint.world.width - r);
     entity.y = clamp(entity.y, r, blueprint.world.height - r);
 
+    const floor = entity.floor || 0;
     const m = r * 2 + 2;
-    const walls = blueprint.walls;
-    const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
-    for (let k = 0; k < wc.length; k++) {
-      const w = walls[wc[k]];
-      if (w.kind === "window" && w.broken) continue;
-      resolveCircleRect(entity, w);
+    const canStairs = entity.canUseStairs !== false && !entity.isRoaming;
+    const swList = blueprint.stairwells || [];
+    const activeSw = (canStairs && entity.activeStairId)
+      ? swList.find((s) => s.id === entity.activeStairId) || null
+      : null;
+
+    if (!canStairs) {
+      // Roaming civilians & non-stair ground actors stay locked to Floor 0 and walk around stairs/fire escapes
+      entity.floor = 0;
+      entity.elevation = null;
+      entity.activeStairId = null;
+      entity.stairProgress = 0;
+      const walls = blueprint.walls;
+      const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+      for (let k = 0; k < wc.length; k++) {
+        const w = walls[wc[k]];
+        if (w.kind === "window" && w.broken) continue;
+        resolveCircleRect(entity, w);
+      }
+      if (lockedDoors && lockedDoors.length) {
+        const dc = queryRectCells(getRectGrid(lockedDoors), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+        for (let k = 0; k < dc.length; k++) {
+          const d = lockedDoors[dc[k]];
+          if (d.locked && (d.floor || 0) === 0) resolveCircleRect(entity, d);
+        }
+      }
+      for (let si = 0; si < swList.length; si++) {
+        const sw = swList[si];
+        resolveCircleRect(entity, sw.fullFootprint || sw);
+      }
+      return;
     }
-    if (lockedDoors && lockedDoors.length) {
-      const dc = queryRectCells(getRectGrid(lockedDoors), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
-      for (let k = 0; k < dc.length; k++) {
-        const d = lockedDoors[dc[k]];
-        if (d.locked) resolveCircleRect(entity, d);
+
+    if (floor >= 1 && blueprint.upperWalls && blueprint.upperWalls.length) {
+      // Constrain Floor 1 entities to union of upperFloorRect and connected stairwells/fire escapes
+      const inUpper = Boolean(findContainingUpperLot(blueprint, entity.x, entity.y, 2));
+      const inStair = Boolean(findContainingStairwell(blueprint, entity.x, entity.y, 4));
+      if (!inUpper && !inStair) {
+        const tryX = Boolean(findContainingUpperLot(blueprint, entity.x, prevY, 2)) || Boolean(findContainingStairwell(blueprint, entity.x, prevY, 4));
+        const tryY = Boolean(findContainingUpperLot(blueprint, prevX, entity.y, 2)) || Boolean(findContainingStairwell(blueprint, prevX, entity.y, 4));
+        if (tryX && !tryY) entity.y = prevY;
+        else if (tryY && !tryX) entity.x = prevX;
+        else { entity.x = prevX; entity.y = prevY; }
+      }
+      if (!activeSw) {
+        const uw = blueprint.upperWalls;
+        const uwc = queryRectCells(getRectGrid(uw), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+        for (let k = 0; k < uwc.length; k++) {
+          const w = uw[uwc[k]];
+          if (w.isLintel || w.blocksMovement === false) continue;
+          resolveCircleRect(entity, w);
+        }
+        // Guardrail colliders along the non-exit edges of every interior stairwell cutout & fire-escape balcony
+        for (let si = 0; si < swList.length; si++) {
+          const sw = swList[si];
+          const uc = sw.upperColliders;
+          if (!uc) continue;
+          for (let ci = 0; ci < uc.length; ci++) resolveCircleRect(entity, uc[ci]);
+        }
+      } else {
+        // Inside active stairwell channel: collide against side flanks (+ high_end guardrail on fire escapes)
+        // Wall-side flank on fire escapes stops at highLanding so upperDoor re-entry is unobstructed.
+        const gc = activeSw.groundColliders;
+        if (gc) {
+          for (let ci = 0; ci < gc.length; ci++) {
+            const role = gc[ci].role;
+            if (role === "flank_l" || role === "flank_r" || role === "high_end") resolveCircleRect(entity, gc[ci]);
+          }
+        }
+        // Resolve Floor 1 exterior/door-jamb walls when crossing between fire-escape balcony and upperFloorRect
+        if (activeSw.kind === "fire_escape") {
+          const uw = blueprint.upperWalls;
+          const uwc = queryRectCells(getRectGrid(uw), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+          for (let k = 0; k < uwc.length; k++) {
+            const w = uw[uwc[k]];
+            if (w.isLintel || w.blocksMovement === false) continue;
+            resolveCircleRect(entity, w);
+          }
+        }
+      }
+      // Solid Floor 1 props (desks, display units, safes) collide only on Floor 1+
+      const allProps = blueprint.props;
+      if (allProps && allProps.length) {
+        for (let pi = 0; pi < allProps.length; pi++) {
+          const pr = allProps[pi];
+          if (pr.floor !== 1 || pr.blocksMovement === false) continue;
+          if (pr.w == null || pr.h == null) continue;
+          resolveCircleRect(entity, pr);
+        }
+      }
+      if (lockedDoors && lockedDoors.length) {
+        for (let k = 0; k < lockedDoors.length; k++) {
+          const d = lockedDoors[k];
+          if (d.locked && (d.floor || 0) === floor) resolveCircleRect(entity, d);
+        }
+      }
+    } else {
+      const walls = blueprint.walls;
+      const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+      for (let k = 0; k < wc.length; k++) {
+        const w = walls[wc[k]];
+        if (w.kind === "window" && w.broken) continue;
+        resolveCircleRect(entity, w);
+      }
+      if (lockedDoors && lockedDoors.length) {
+        const dc = queryRectCells(getRectGrid(lockedDoors), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+        for (let k = 0; k < dc.length; k++) {
+          const d = lockedDoors[dc[k]];
+          if (d.locked && (d.floor || 0) === 0) resolveCircleRect(entity, d);
+        }
+      }
+      if (!activeSw) {
+        // Solid flank & back/underside base colliders block wrong-side entry on Floor 0
+        for (let si = 0; si < swList.length; si++) {
+          const gc = swList[si].groundColliders;
+          if (!gc) continue;
+          for (let ci = 0; ci < gc.length; ci++) resolveCircleRect(entity, gc[ci]);
+        }
+      } else {
+        const gc = activeSw.groundColliders;
+        if (gc) {
+          for (let ci = 0; ci < gc.length; ci++) {
+            if (gc[ci].role === "flank_l" || gc[ci].role === "flank_r") resolveCircleRect(entity, gc[ci]);
+          }
+        }
+      }
+    }
+
+    // Directional mouth-entry & continuous stairwell progression (ZERO outer padding)
+    if (swList.length) {
+      if (activeSw) {
+        const stillIn =
+          entity.x >= activeSw.x - 4 && entity.x <= activeSw.x + activeSw.w + 4 &&
+          entity.y >= activeSw.y - 4 && entity.y <= activeSw.y + activeSw.h + 4;
+        if (stillIn) {
+          const t = getStairwellProgress(activeSw, entity.x, entity.y);
+          if (Math.abs(t - (entity.stairProgress || 0)) <= 0.40) {
+            entity.stairProgress = t;
+            entity.elevation = activeSw.baseY + (activeSw.topY - activeSw.baseY) * t;
+            entity.floor = t >= 0.5 ? 1 : 0;
+          }
+        } else {
+          if ((entity.stairProgress || 0) >= 0.65) {
+            entity.floor = 1;
+            entity.elevation = activeSw.topY;
+          } else {
+            entity.floor = 0;
+            entity.elevation = null;
+          }
+          entity.activeStairId = null;
+          entity.stairProgress = 0;
+        }
+      } else {
+        const sw = findContainingStairwell(blueprint, entity.x, entity.y, 0);
+        if (sw) {
+          const t = getStairwellProgress(sw, entity.x, entity.y);
+          if ((entity.floor || 0) === 0 && t <= 0.25) {
+            entity.activeStairId = sw.id;
+            entity.stairProgress = t;
+            entity.elevation = sw.baseY + (sw.topY - sw.baseY) * t;
+          } else if ((entity.floor || 0) === 1 && t >= 0.75) {
+            entity.activeStairId = sw.id;
+            entity.stairProgress = t;
+            entity.elevation = sw.baseY + (sw.topY - sw.baseY) * t;
+          }
+          // Otherwise reject wrong-side entry: keep current floor & elevation unchanged
+        } else if ((entity.floor || 0) >= 1) {
+          const lot = findContainingUpperLot(blueprint, entity.x, entity.y, 4);
+          if (lot) {
+            const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+            entity.elevation = curbH + (lot.storyHeight || 92);
+          } else {
+            entity.floor = 0;
+            entity.elevation = null;
+          }
+        } else {
+          entity.elevation = null;
+        }
       }
     }
   }
@@ -2514,7 +2806,7 @@
       const d = dist(cop.x, cop.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       if (d <= cop.viewRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle) {
-        if (hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+        if (hasFloorAwareLOS(bp, cop.x, cop.y, cop.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) {
           return { kind: "cop", entity: cop };
         }
       }
@@ -2544,7 +2836,7 @@
       const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
       const inCone = d <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
       const closeBump = d <= 32;
-      if ((inCone || closeBump) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+      if ((inCone || closeBump) && hasFloorAwareLOS(bp, cop.x, cop.y, cop.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) {
         return { kind: "cop", entity: cop };
       }
     }
@@ -3504,6 +3796,7 @@
     let bestLootScore = Infinity;
     for (const item of state.loot) {
       if (item.taken) continue;
+      if ((item.floor || 0) !== (p.floor || 0)) continue;
       const d = dist(p.x, p.y, item.x, item.y);
       const maxDist = item.onDesk ? 50 : (item.def && item.def.id === "atm_cash" ? 48 : 45);
       if (d > maxDist) continue;
@@ -3547,6 +3840,7 @@
     let bestSafeScore = Infinity;
     for (const sf of state.safes || []) {
       if (sf.unlocked) continue;
+      if ((sf.floor || 0) !== (p.floor || 0)) continue;
       const d = dist(p.x, p.y, sf.cx, sf.cy);
       if (d > 56) continue;
       const angDiff = Math.abs(normalizeAng(Math.atan2(sf.cy - p.y, sf.cx - p.x) - p.angle));
@@ -3565,6 +3859,7 @@
     let bestSearchedFallback = null;
     let bestSearchedScore = Infinity;
     for (const sr of state.searchables || []) {
+      if ((sr.floor || 0) !== (p.floor || 0)) continue;
       const d = dist(p.x, p.y, sr.cx, sr.cy);
       if (d > 52) continue;
       const angDiff = Math.abs(normalizeAng(Math.atan2(sr.cy - p.y, sr.cx - p.x) - p.angle));
@@ -5062,7 +5357,7 @@
       const angToP = Math.atan2(p.y - cop.y, p.x - cop.x);
       const effectiveRange = cop.viewRange * (p.sneaking ? 0.78 : 1) * (state.heatLevel >= 3 ? 1.12 : 1);
       const inCone = dToP <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
-      const seesPlayer = (inCone || dToP <= peripheralR) && hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+      const seesPlayer = (inCone || dToP <= peripheralR) && hasFloorAwareLOS(bp, cop.x, cop.y, cop.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors);
 
       // Doing a visible crime in front of a cop flags you immediately; otherwise clean players can walk right past!
       const caughtRedHanded =
@@ -5284,6 +5579,43 @@
         (cop.state === "investigate" || cop.state === "chase") &&
         Boolean(state.alarmedVaultRooms && state.alarmedVaultRooms.size > 0);
 
+      // Multi-story cop routing: steer through nearest stairwell / fire escape when chasing across floors
+      if (
+        cop.state === "chase" &&
+        bp.stairwells && bp.stairwells.length &&
+        (cop.floor || 0) !== (p.floor || 0)
+      ) {
+        let bestSw = null;
+        let bestSwD = Infinity;
+        for (let si = 0; si < bp.stairwells.length; si++) {
+          const sw = bp.stairwells[si];
+          const scx = sw.x + sw.w * 0.5;
+          const scy = sw.y + sw.h * 0.5;
+          const d = dist(p.x, p.y, scx, scy) + dist(cop.x, cop.y, scx, scy) * 0.4;
+          if (d < bestSwD) {
+            bestSwD = d;
+            bestSw = sw;
+          }
+        }
+        if (bestSw) {
+          const copF = cop.floor || 0;
+          const entry = copF === 0 ? bestSw.lowLanding : bestSw.highLanding;
+          const exit = copF === 0 ? bestSw.highLanding : bestSw.lowLanding;
+          const apron = copF === 0 ? bestSw.bottomApron : bestSw.topApron;
+          const inSw = cop.activeStairId === bestSw.id || findContainingStairwell(bp, cop.x, cop.y, 4) === bestSw;
+          if (inSw && exit) {
+            targetX = exit.x + exit.w * 0.5;
+            targetY = exit.y + exit.h * 0.5;
+          } else if (apron && dist(cop.x, cop.y, entry.x + entry.w * 0.5, entry.y + entry.h * 0.5) > 56) {
+            targetX = apron.x + apron.w * 0.5;
+            targetY = apron.y + apron.h * 0.5;
+          } else if (entry) {
+            targetX = entry.x + entry.w * 0.5;
+            targetY = entry.y + entry.h * 0.5;
+          }
+        }
+      }
+
       // Compute path-steered waypoint so cops enter/exit via unlocked entrances instead of pushing into walls
       let moveX = targetX;
       let moveY = targetY;
@@ -5412,7 +5744,7 @@
               state.events.push({ type: "nightstick_whoosh" });
               if (
                 dToP <= (ns.strikeReach != null ? ns.strikeReach : 56) &&
-                hasLineOfSight(cop.x, cop.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
+                hasFloorAwareLOS(bp, cop.x, cop.y, cop.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)
               ) {
                 const dmg = ns.damage != null ? ns.damage : 24;
                 p.hp = Math.max(0, p.hp - dmg);
@@ -6518,6 +6850,11 @@
     dispatchNearestCruiser,
     findNearestCurbsideDropoff,
     findCruiserRoadPath,
-    resolveCircleOBB
+    resolveCircleOBB,
+    getStairwellProgress,
+    findContainingStairwell,
+    isNearFloorTransition,
+    getEntityFloorElevation,
+    hasFloorAwareLOS
   };
 })();

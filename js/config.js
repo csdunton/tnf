@@ -2069,6 +2069,7 @@
     patio_table: { mode: "rect", navBlock: true, navInflate: 9 },
     grill: { mode: "rect", navBlock: true, navInflate: 9 },
     locked_safe: { mode: "rect", navBlock: true, navInflate: 10 },
+    fire_escape_post: { mode: "rect", navBlock: true, navInflate: 4 },
     street_clutter: {
       mode: "style_center",
       navBlock: true,
@@ -2141,7 +2142,28 @@
     hasFullLotSidewalk: true,
     hasStreetClutter: true,
     defaultAlarmed: true,
-    allowSameTypeAdjacency: false
+    allowSameTypeAdjacency: false,
+    hasUpperFloor: false,
+    hasFireEscape: false,
+    skylineFillerFloors: 1
+  };
+
+  const MULTI_STORY_CONFIG = {
+    maxTotalStories: 4,
+    fireEscape: {
+      depth: 42,
+      lowLen: 20,
+      flightLen: 64,
+      highLen: 46,
+      doorW: 42,
+      doorH: 78
+    },
+    skylineTierRules: {
+      // [totalStories, weight] probabilities for eligible commercial/civic lots
+      1: [[1, 0.85], [2, 0.15]],
+      2: [[2, 0.50], [3, 0.50]],
+      3: [[2, 0.20], [3, 0.40], [4, 0.40]]
+    }
   };
 
   const NON_COMMERCIAL_BASE_FLAGS = {
@@ -2162,19 +2184,22 @@
     hasFullLotSidewalk: true,
     hasStreetClutter: false,
     defaultAlarmed: false,
-    allowSameTypeAdjacency: false
+    allowSameTypeAdjacency: false,
+    hasUpperFloor: false,
+    hasFireEscape: false,
+    skylineFillerFloors: 0
   };
 
   const BUILDING_ARCHETYPES = {
     corner_store: { ...COMMERCIAL_BASE_FLAGS },
-    electronics: { ...COMMERCIAL_BASE_FLAGS },
+    electronics: { ...COMMERCIAL_BASE_FLAGS, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 2 },
     jewelry: { ...COMMERCIAL_BASE_FLAGS },
     pawn_shop: { ...COMMERCIAL_BASE_FLAGS },
     atm_plaza: { ...COMMERCIAL_BASE_FLAGS },
-    bank: { ...COMMERCIAL_BASE_FLAGS },
-    restaurant: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true },
-    gas_station: { ...COMMERCIAL_BASE_FLAGS, hasAwning: false, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
-    liquor_store: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true },
+    bank: { ...COMMERCIAL_BASE_FLAGS, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 2 },
+    restaurant: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 1 },
+    gas_station: { ...COMMERCIAL_BASE_FLAGS, hasAwning: false, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true, hasUpperFloor: false, hasFireEscape: false, skylineFillerFloors: 0 },
+    liquor_store: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 1 },
     residential_home: {
       ...NON_COMMERCIAL_BASE_FLAGS,
       category: "residential",
@@ -2213,6 +2238,7 @@
   window.TF.config = {
     BUILDING_ARCHETYPES,
     resolveArchetype,
+    MULTI_STORY_CONFIG,
     MAX_KEY_LOADOUT,
     SAFE_SPAWN_CHANCES,
     SEARCHABLE_CONFIG,

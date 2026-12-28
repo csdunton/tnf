@@ -971,6 +971,7 @@
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
+    let msUpperLitWinMat = null;
 
     // Cached soft dark ground contact shadow material for trees/props
     function makeContactShadowTex() {
@@ -3122,6 +3123,17 @@
     }
     window.TF.getGroundHeightAt = getGroundHeightAt;
 
+    function getActorElevationY(bp, entity) {
+      if (entity && typeof entity.elevation === "number" && Number.isFinite(entity.elevation)) {
+        return entity.elevation;
+      }
+      if (window.TF.sim && window.TF.sim.getEntityFloorElevation) {
+        const fe = window.TF.sim.getEntityFloorElevation(bp, entity);
+        if (fe != null && Number.isFinite(fe)) return fe;
+      }
+      return getGroundHeightAt(bp, entity ? entity.x : 0, entity ? entity.y : 0);
+    }
+
     let activeBuildY = 0;
     let curbLevelGroup = worldGroup;
     let curbEntityGroup = null;
@@ -3599,6 +3611,19 @@
       if (lot.type === "residential_home") return 78;
       if (lot.type === "bank" || (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) return 112;
       return 92;
+    }
+
+    function getInteriorWallHeight(lot, w) {
+      const h = getLotWallHeight(lot);
+      if (lot && lot.hasUpperFloor && lot.upperFloorRect && w) {
+        const ur = lot.upperFloorRect;
+        const cx = w.x + (w.w || 0) * 0.5;
+        const cy = w.y + (w.h || 0) * 0.5;
+        // Interior walls strictly inside upperFloorRect stop 0.6u below the 2F structural slab underside (topY - 4.0)
+        const strictlyInside = cx > ur.x + 12 && cx < ur.x + ur.w - 12 && cy > ur.y + 12 && cy < ur.y + ur.h - 12;
+        if (strictlyInside) return Math.max(12, (lot.storyHeight || h) - 4.6);
+      }
+      return h;
     }
 
     function getLotAccent(lot) {
@@ -5117,7 +5142,7 @@
         if (!lot.isIndoor) continue;
         const buildingRects = getLotBuildingRects(lot);
         if (!buildingRects.length) continue;
-        const wallH = getLotWallHeight(lot);
+        const baseWallH = getLotWallHeight(lot);
         const palette = getLotAccent(lot);
         const lotSeed = hashLotSeed(lot);
         const tier = getLotTier(lot);
@@ -5140,6 +5165,9 @@
         else bandVariant = ["B", "D", "C", "D", "A"][lotSeed % 5];
 
         for (const br of buildingRects) {
+          const ur0 = lot.hasUpperFloor && lot.upperFloorRect;
+          const isUpperPart = Boolean(ur0 && Math.abs(br.x - ur0.x) < 1 && Math.abs(br.y - ur0.y) < 1 && Math.abs(br.w - ur0.w) < 1 && Math.abs(br.h - ur0.h) < 1);
+          const wallH = isUpperPart ? (baseWallH + (lot.storyHeight || baseWallH)) : baseWallH;
           // Roof slab / ceiling
           if (lot.type === "hideout_tent") {
             const tentRoofMat = getSimpleMat("tentRoof", 0x6b7f5d, { roughness: 0.95, side: THREE.DoubleSide });
@@ -5531,6 +5559,7 @@
 
         const br = lot.buildingRect || buildingRects[0];
         const doorH = lot.type === "hideout_tent" ? 48 : 72;
+        const wallH = baseWallH;
         const topBound = wallH - 1;
         const availH = topBound - doorH;
 
@@ -6172,7 +6201,7 @@
       for (const ld of bp.lockedDoors || []) {
         if (ld.isExterior) continue;
         const lot = lotsById.get(ld.lotId) || findLotAt(bp.lots || [], ld.x + ld.w / 2, ld.y + ld.h / 2, ld.lotId);
-        const wallH = getLotWallHeight(lot);
+        const wallH = getInteriorWallHeight(lot, ld);
         if (wallH > 72) {
           queueWorldBox(ld.x, 72, ld.y, ld.w, wallH - 72, ld.h, getLotInteriorMat(lot, false), 64, 120);
         }
@@ -6186,8 +6215,11 @@
       const intWallT = bp.world.wallThickness || 16;
       for (const idoor of bp.interiorDoors || []) {
         const lot = findLotAt(bp.lots || [], idoor.x, idoor.y, idoor.lotId);
-        const wallH = getLotWallHeight(lot);
         const dw = idoor.w || 68;
+        const idBox = idoor.orientation === "v"
+          ? { x: idoor.x, y: idoor.y - dw / 2, w: intWallT, h: dw }
+          : { x: idoor.x - dw / 2, y: idoor.y, w: dw, h: intWallT };
+        const wallH = getInteriorWallHeight(lot, idBox);
         const hdrMat = getLotInteriorMat(lot, false);
         const isMetalInt = lot && (lot.type === "bank" || lot.type === "electronics" || lot.type === "atm_plaza");
         const intJambMat = isMetalInt ? doorJambMetalMat : doorJambWoodMat;
@@ -6498,7 +6530,7 @@
           windowPanes.push({ wall: w, mesh: pane });
         } else if (w.kind === "building") {
           const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
-          const wallH = getLotWallHeight(lot);
+          const wallH = getInteriorWallHeight(lot, w);
           const extMat = getLotExteriorMat(lot);
           const intMat = getLotInteriorMat(lot, false);
           const faceMats = makeWallFaceMats(extMat, intMat, lot, w.x, w.y, w.w, w.h);
@@ -6638,7 +6670,7 @@
             (r) => pcx >= r.x && pcx <= r.x + r.w && pcy >= r.y && pcy <= r.y + r.h
           );
           if (insideBuilding) {
-            queueWorldBox(w.x, 0, w.y, w.w, getLotWallHeight(lot), w.h, getLotInteriorMat(lot, false), 64, 120);
+            queueWorldBox(w.x, 0, w.y, w.w, getInteriorWallHeight(lot, w), w.h, getLotInteriorMat(lot, false), 64, 120);
           } else {
             addBox(worldGroup, w.x, 0, w.y, w.w, 28, w.h, pillarMat);
           }
@@ -7058,6 +7090,528 @@
       if (curbH > 0) {
         for (let i = 0; i < animatedLights.length; i++) animatedLights[i].y += curbH;
       }
+
+      // --- Pass A: Multi-Story Upper Floors, Open Metal Fire Escapes, Continuous-Rail Stairs & Host-Matched Skyline Fillers ---
+      if (!bp.isHideout) {
+        const msSlabMat = getSimpleMat("msSlab", 0x334155, { roughness: 0.9, metalness: 0.08 });
+        const msStairLowMat = getSimpleMat("msStairLow", 0x7c5c3e, { roughness: 0.78, metalness: 0.1 });
+        const msStairHighMat = getSimpleMat("msStairHigh", 0x64748b, { roughness: 0.7, metalness: 0.22 });
+        const msStairSkirtMat = getSimpleMat("msStairSkirt", 0x2c3543, { roughness: 0.88, metalness: 0.08 });
+        const msRailMat = getSimpleMat("msRail", 0x1e293b, { roughness: 0.45, metalness: 0.75 });
+        const msFeIronMat = getSimpleMat("msFeIron", 0x1f2733, { roughness: 0.52, metalness: 0.78 });
+        const msFeDeckMat = getSimpleMat("msFeDeck", 0x2b3441, { roughness: 0.68, metalness: 0.65 });
+        const msFeBraceMat = getSimpleMat("msFeBrace", 0x181f29, { roughness: 0.58, metalness: 0.75 });
+        const msFeRustIronMat = getSimpleMat("msFeRustIron", 0x6f2d24, { roughness: 0.66, metalness: 0.54 });
+        const msFeRustDeckMat = getSimpleMat("msFeRustDeck", 0x57241e, { roughness: 0.74, metalness: 0.46 });
+        const msFeRustBraceMat = getSimpleMat("msFeRustBrace", 0x4e211b, { roughness: 0.7, metalness: 0.5 });
+        const msTrimMat = getSimpleMat("msFillerTrim", 0x475569, { roughness: 0.72, metalness: 0.22 });
+        const msHvacMat = getSimpleMat("msHvac", 0x64748b, { roughness: 0.65, metalness: 0.45 });
+        const msHvacDarkMat = getSimpleMat("msHvacDark", 0x1f2937, { roughness: 0.78, metalness: 0.35 });
+        const msDoorTrimMat = getSimpleMat("msDoorTrimDark", 0x111827, { roughness: 0.48, metalness: 0.65 });
+        const msUpperWinFrameMat = getSimpleMat("msUpperWinFrame", 0x1e293b, { roughness: 0.46, metalness: 0.58 });
+        const msUpperWinSillMat = getSimpleMat("msUpperWinSill", 0x64748b, { roughness: 0.82, metalness: 0.12 });
+        const msUpperWinGlassMat = getSimpleMat("msUpperWinGlass", 0x93c5fd, {
+          roughness: 0.1,
+          metalness: 0.3,
+          transparent: true,
+          opacity: 0.30,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const msUpperDarkWinMat = getSimpleMat("msUpperDarkWin", 0x162030, { roughness: 0.22, metalness: 0.35 });
+        if (!msUpperLitWinMat) {
+          msUpperLitWinMat = new THREE.MeshLambertMaterial({
+            color: 0x1c2838,
+            emissive: 0xffcb6b,
+            emissiveIntensity: currentNightEmissive * 1.15
+          });
+        }
+
+        const qBox = (mat, x, y0, z, w, h, d) => {
+          if (w <= 0.08 || h <= 0.08 || d <= 0.08) return;
+          queueStaticInstance("box", mat, x + w * 0.5, y0 + h * 0.5, z + d * 0.5, w, h, d);
+        };
+
+        const addSlopedBeam = (mat, x0, y0, z0, x1, y1, z1, width, height) => {
+          const dx = x1 - x0;
+          const dy = y1 - y0;
+          const dz = z1 - z0;
+          const len = Math.hypot(dx, dy, dz);
+          if (len <= 0.05 || width <= 0.05 || height <= 0.05) return;
+          const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
+          const worldUp = new THREE.Vector3(0, 1, 0);
+          const right = new THREE.Vector3().crossVectors(worldUp, dir);
+          if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+          else right.normalize();
+          const up = new THREE.Vector3().crossVectors(dir, right).normalize();
+          const basis = new THREE.Matrix4().makeBasis(right, up, dir);
+          const q = new THREE.Quaternion().setFromRotationMatrix(basis);
+          const pos = new THREE.Vector3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+          const sc = new THREE.Vector3(width, height, len);
+          const m = new THREE.Matrix4().compose(pos, q, sc);
+          queueStaticMatrix("box", mat, m);
+        };
+
+        const makeUpperFaceMats = (extMat, intMat, ur, x, y, w, h) => {
+          if (!ur) return intMat;
+          const isN = Math.abs(y - ur.y) < 1.5;
+          const isS = Math.abs((y + h) - (ur.y + ur.h)) < 1.5;
+          const isW = Math.abs(x - ur.x) < 1.5;
+          const isE = Math.abs((x + w) - (ur.x + ur.w)) < 1.5;
+          if (!isN && !isS && !isW && !isE) return intMat;
+          return {
+            default: intMat,
+            nz: isN ? extMat : intMat,
+            pz: isS ? extMat : intMat,
+            nx: isW ? extMat : intMat,
+            px: isE ? extMat : intMat,
+            py: extMat,
+            ny: intMat
+          };
+        };
+
+        const stairByLot = new Map();
+        for (const sw of bp.stairwells || []) {
+          if (sw.kind === "interior_stair") stairByLot.set(sw.lotId, sw);
+        }
+        const feByLot = new Map();
+        for (const fe of bp.fireEscapes || []) {
+          feByLot.set(fe.lotId, fe);
+        }
+        const lotMapMs = new Map((bp.lots || []).map((l) => [l.id, l]));
+        const upperRoomByLot = new Map();
+        for (const urObj of bp.upperRooms || []) {
+          upperRoomByLot.set(urObj.lotId, urObj);
+        }
+
+        // 1. Accessible 2F floor slabs + inherited walkable floor theme (framed around interior stairwell cutout)
+        const slabInset = 15.5;
+        const finishInset = 16.0;
+        const slabT = 4.0;
+        const emitCutoutRects = (x0, y0, rw, rh, st, fn) => {
+          if (st) {
+            const leftW = st.x - x0;
+            const rightX = st.x + st.w;
+            const rightW = (x0 + rw) - rightX;
+            const topH = st.y - y0;
+            const botY = st.y + st.h;
+            const botH = (y0 + rh) - botY;
+            if (leftW > 0.5) fn(x0, y0, leftW, rh);
+            if (rightW > 0.5) fn(rightX, y0, rightW, rh);
+            if (topH > 0.5) fn(st.x, y0, st.w, topH);
+            if (botH > 0.5) fn(st.x, botY, st.w, botH);
+          } else {
+            fn(x0, y0, rw, rh);
+          }
+        };
+
+        for (const lot of bp.lots || []) {
+          if (!lot.hasUpperFloor || !lot.upperFloorRect) continue;
+          const ur = lot.upperFloorRect;
+          const topY = curbH + (lot.storyHeight || 92);
+          const st = stairByLot.get(lot.id);
+          const uRoom = upperRoomByLot.get(lot.id);
+          const floorThemeKey = (uRoom && uRoom.floorTheme) || lot.floorTheme || "store";
+          const floorEntry = FLOOR_THEME_MAP[floorThemeKey] || FLOOR_THEME_MAP.store;
+          const floorMat = INT_FLOOR_MATS[floorEntry.key] || INT_FLOOR_MATS.linoleum;
+          const slabMats = { default: msSlabMat, py: null, ny: ceilingMat };
+
+          // Underside structural slab: Y ∈ [topY - 4.0, topY - 0.25], inset 15.5u inside br (zero 1F seam bleed!)
+          emitCutoutRects(ur.x + slabInset, ur.y + slabInset, ur.w - slabInset * 2, ur.h - slabInset * 2, st, (rx, ry, rw, rh) => {
+            queueWorldBox(rx, topY - slabT, ry, rw, slabT - 0.25, rh, slabMats, 64, 64);
+          });
+          // Walkable top floor finish: Y = topY, inset 16.0u flush to 2F inner wall face
+          emitCutoutRects(ur.x + finishInset, ur.y + finishInset, ur.w - finishInset * 2, ur.h - finishInset * 2, st, (rx, ry, rw, rh) => {
+            queueWorldFloor(rx, ry, rw, rh, topY, floorMat, floorEntry.tile);
+          });
+
+          // Cleanly open fire-escape doorway trim + continuous sill bridge flush with topY
+          const fe = feByLot.get(lot.id);
+          if (fe && fe.upperDoor) {
+            const ud = fe.upperDoor;
+            const dH = ud.doorH || 78;
+            const jT = 3.0;
+            qBox(msSlabMat, ud.x, topY - 2.6, ud.y, ud.w, 2.6, ud.h);
+            if (ud.side === "N" || ud.side === "S") {
+              qBox(msDoorTrimMat, ud.x, topY, ud.y - 0.6, jT, dH, ud.h + 1.2);
+              qBox(msDoorTrimMat, ud.x + ud.w - jT, topY, ud.y - 0.6, jT, dH, ud.h + 1.2);
+              qBox(msDoorTrimMat, ud.x, topY + dH - jT, ud.y - 0.6, ud.w, jT, ud.h + 1.2);
+              qBox(msDoorTrimMat, ud.x, topY, ud.y - 0.6, ud.w, 1.0, ud.h + 1.2);
+            } else {
+              qBox(msDoorTrimMat, ud.x - 0.6, topY, ud.y, ud.w + 1.2, dH, jT);
+              qBox(msDoorTrimMat, ud.x - 0.6, topY, ud.y + ud.h - jT, ud.w + 1.2, dH, jT);
+              qBox(msDoorTrimMat, ud.x - 0.6, topY + dH - jT, ud.y, ud.w + 1.2, jT, ud.h);
+              qBox(msDoorTrimMat, ud.x - 0.6, topY, ud.y, ud.w + 1.2, 1.0, ud.h);
+            }
+          }
+        }
+
+        // 2. Upper-floor perimeter walls (host ext outside / host int inside) & interior partitions (host int)
+        for (const uw of bp.upperWalls || []) {
+          const lot = lotMapMs.get(uw.lotId);
+          const extMat = getLotExteriorMat(lot);
+          const intMat = getLotInteriorMat(lot, false);
+          const bY = uw.baseY != null ? uw.baseY : (curbH + 92);
+          const h = uw.height || 92;
+          if (uw.kind === "interior") {
+            queueWorldBox(uw.x, bY, uw.y, uw.w, h, uw.h, intMat, 64, 120);
+          } else {
+            const ur = lot && lot.upperFloorRect;
+            const faceMats = makeUpperFaceMats(extMat, intMat, ur, uw.x, uw.y, uw.w, uw.h);
+            queueWorldBox(uw.x, bY, uw.y, uw.w, h, uw.h, faceMats, 64, 120);
+          }
+        }
+
+        // 2b. Framed 2F exterior windows inside real clearance-checked wall openings
+        for (const win of bp.upperWindows || []) {
+          const bY = (win.baseY != null ? win.baseY : (curbH + 92)) + (win.sillH || 24);
+          const wh = win.winH || 44;
+          const horiz = win.side === "N" || win.side === "S";
+          const proj = 1.8;
+          if (horiz) {
+            const offZ = win.side === "S" ? (win.y + win.h - 0.4) : (win.y - proj + 0.4);
+            // Perimeter frame
+            qBox(msUpperWinFrameMat, win.x, bY, win.y, 2.6, wh, win.h);
+            qBox(msUpperWinFrameMat, win.x + win.w - 2.6, bY, win.y, 2.6, wh, win.h);
+            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
+            qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
+            // Center mullion & horizontal transom
+            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 0.8, bY + 2.4, win.y + win.h * 0.5 - 1.2, 1.6, wh - 4.8, 2.4);
+            qBox(msUpperWinFrameMat, win.x + 2.6, bY + wh * 0.55, win.y + win.h * 0.5 - 1.0, win.w - 5.2, 1.5, 2.0);
+            // Projecting exterior sill & lintel
+            qBox(msUpperWinSillMat, win.x - 1.6, bY - 2.0, offZ, win.w + 3.2, 2.4, proj);
+            qBox(msUpperWinSillMat, win.x - 1.6, bY + wh - 0.4, offZ, win.w + 3.2, 2.4, proj);
+            // Transparent glass pane
+            qBox(msUpperWinGlassMat, win.x + 2.6, bY + 2.4, win.y + win.h * 0.5 - 0.8, win.w - 5.2, wh - 4.8, 1.6);
+          } else {
+            const offX = win.side === "E" ? (win.x + win.w - 0.4) : (win.x - proj + 0.4);
+            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, wh, 2.6);
+            qBox(msUpperWinFrameMat, win.x, bY, win.y + win.h - 2.6, win.w, wh, 2.6);
+            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
+            qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
+            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.2, bY + 2.4, win.y + win.h * 0.5 - 0.8, 2.4, wh - 4.8, 1.6);
+            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.0, bY + wh * 0.55, win.y + 2.6, 2.0, 1.5, win.h - 5.2);
+            qBox(msUpperWinSillMat, offX, bY - 2.0, win.y - 1.6, proj, 2.4, win.h + 3.2);
+            qBox(msUpperWinSillMat, offX, bY + wh - 0.4, win.y - 1.6, proj, 2.4, win.h + 3.2);
+            qBox(msUpperWinGlassMat, win.x + win.w * 0.5 - 0.8, bY + 2.4, win.y + 2.6, 1.6, wh - 4.8, win.h - 5.2);
+          }
+        }
+
+        // 3. Open metal fire escapes (edge-to-edge landings/flight, continuous sloped handrails) & interior stairs
+        const STEPS = 10;
+        const drawSlimRail = (rx, ry, rw, rd, baseY, railH, mat, withBalusters = false) => {
+          const pSz = 2.0;
+          // Top rail & lower rail
+          qBox(mat, rx, baseY + railH - 1.8, ry, rw, 1.8, rd);
+          qBox(mat, rx, baseY + 4.0, ry, rw, 1.4, rd);
+          const horiz = rw >= rd;
+          const span = horiz ? rw : rd;
+          const step = withBalusters ? 6.5 : Math.max(12, span * 0.5);
+          const count = Math.max(2, Math.round(span / step));
+          for (let bi = 0; bi <= count; bi++) {
+            const frac = bi / count;
+            if (horiz) {
+              const bx = rx + frac * (rw - pSz);
+              const bw = (bi === 0 || bi === count) ? pSz : (withBalusters ? 1.0 : pSz);
+              qBox(mat, bx, baseY, ry + (rd - bw) * 0.5, bw, railH, bw);
+            } else {
+              const bz = ry + frac * (rd - pSz);
+              const bd = (bi === 0 || bi === count) ? pSz : (withBalusters ? 1.0 : pSz);
+              qBox(mat, rx + (rw - bd) * 0.5, baseY, bz, bd, railH, bd);
+            }
+          }
+        };
+
+        for (const sw of bp.stairwells || []) {
+          const bY = sw.baseY != null ? sw.baseY : curbH;
+          const tY = sw.topY != null ? sw.topY : (curbH + 92);
+          const rise = tY - bY;
+          const dir = String(sw.dir || "s").toLowerCase();
+          const isHoriz = dir === "e" || dir === "w";
+          const isFe = sw.kind === "fire_escape";
+
+          if (isFe && sw.flight && sw.highLanding && sw.lowLanding) {
+            const lot = lotMapMs.get(sw.lotId);
+            const useRust = Boolean(lot && lot.isBrickExterior && sw.metalVariant === "rust_red");
+            const ironMat = useRust ? msFeRustIronMat : msFeIronMat;
+            const deckMat = useRust ? msFeRustDeckMat : msFeDeckMat;
+            const braceMat = useRust ? msFeRustBraceMat : msFeBraceMat;
+            const hl = sw.highLanding;
+            const ll = sw.lowLanding;
+            const fl = sw.flight;
+
+            // High balcony deck (top surface dead-flush at tY) & low arrival pad (baseY..baseY+1.6)
+            qBox(deckMat, hl.x, tY - 2.6, hl.y, hl.w, 2.6, hl.h);
+            qBox(ironMat, hl.x - 0.3, tY - 3.0, hl.y - 0.3, hl.w + 0.6, 1.2, hl.h + 0.6);
+            qBox(deckMat, ll.x, bY, ll.y, ll.w, 1.6, ll.h);
+
+            // Structural columns ONLY beneath highLanding's 2 outer corners (ZERO floating poles at lowLanding!)
+            const colSz = 2.4;
+            const colH = rise + 26;
+            const railH = 26;
+            if (!isHoriz) {
+              const wallOnEast = sw.side === "W";
+              const outerX = wallOnEast ? hl.x : (hl.x + hl.w - colSz);
+              const wallEdgeX = wallOnEast ? (hl.x + hl.w) : hl.x;
+              const outerMidX = wallOnEast ? (hl.x + colSz * 0.5) : (hl.x + hl.w - colSz * 0.5);
+              // 2 outer vertical columns (low & far ends of highLanding)
+              qBox(ironMat, outerX, bY, hl.y, colSz, colH, colSz);
+              qBox(ironMat, outerX, bY, hl.y + hl.h - colSz, colSz, colH, colSz);
+              // X cross-bracing between the 2 outer columns beneath highLanding
+              addSlopedBeam(braceMat, outerMidX, bY + 8, hl.y + colSz * 0.5, outerMidX, tY - 6, hl.y + hl.h - colSz * 0.5, 1.1, 1.1);
+              addSlopedBeam(braceMat, outerMidX, tY - 6, hl.y + colSz * 0.5, outerMidX, bY + 8, hl.y + hl.h - colSz * 0.5, 1.1, 1.1);
+              // Diagonal steel wall brackets under highLanding
+              addSlopedBeam(braceMat, wallEdgeX, tY - 26, hl.y + 3, outerMidX, tY - 2.6, hl.y + 3, 1.8, 1.8);
+              addSlopedBeam(braceMat, wallEdgeX, tY - 26, hl.y + hl.h - 3, outerMidX, tY - 2.6, hl.y + hl.h - 3, 1.8, 1.8);
+              // Open railings on outer edge + far-end edge ONLY (doorway & flight mouth 100% open!)
+              const outerRailX = wallOnEast ? hl.x : (hl.x + hl.w - 1.8);
+              drawSlimRail(outerRailX, hl.y, 1.8, hl.h, tY, railH, ironMat, true);
+              drawSlimRail(hl.x, hl.y + hl.h - 1.8, hl.w, 1.8, tY, railH, ironMat, true);
+              // Slim arrival & far wall-side end posts (clear of 42u upperDoor!)
+              const wallPostX = wallOnEast ? (hl.x + hl.w - 2.0) : hl.x;
+              qBox(ironMat, wallPostX, tY, hl.y, 2.0, railH, 2.0);
+              qBox(ironMat, wallPostX, tY, hl.y + hl.h - 2.0, 2.0, railH, 2.0);
+
+              // Short flight-foot newel posts at lowLanding -> flight start (NO tall midair poles!)
+              qBox(ironMat, fl.x, bY, fl.y, 2.0, railH, 2.0);
+              qBox(ironMat, fl.x + fl.w - 2.0, bY, fl.y, 2.0, railH, 2.0);
+
+              // 2 angled steel stringer beams strictly along fe.flight
+              const flZ0 = fl.y;
+              const flZ1 = fl.y + fl.h;
+              const leftX = fl.x + 1.0;
+              const rightX = fl.x + fl.w - 1.0;
+              addSlopedBeam(ironMat, leftX, bY + 1.5, flZ0, leftX, tY - 1.5, flZ1, 2.0, 4.8);
+              addSlopedBeam(ironMat, rightX, bY + 1.5, flZ0, rightX, tY - 1.5, flZ1, 2.0, 4.8);
+              // Open slatted horizontal treads (ZERO overlap into highLanding or lowLanding!)
+              const segD = fl.h / STEPS;
+              for (let i = 0; i < STEPS; i++) {
+                const z0 = flZ0 + i * segD;
+                const yTop = bY + rise * ((i + 1) / (STEPS + 1));
+                qBox(deckMat, fl.x + 2.0, yTop - 1.6, z0 + 0.4, fl.w - 4.0, 1.6, segD - 0.8);
+                if (i % 2 === 1) {
+                  qBox(ironMat, fl.x + 0.1, yTop - 1.5, z0 + segD * 0.5 - 0.6, 1.4, 27, 1.2);
+                  qBox(ironMat, fl.x + fl.w - 1.5, yTop - 1.5, z0 + segD * 0.5 - 0.6, 1.4, 27, 1.2);
+                }
+              }
+              // Continuous sloped handrails (+25.5 top, +13.5 mid) along both sides of fe.flight
+              addSlopedBeam(ironMat, leftX, bY + 25.5, flZ0, leftX, tY + 25.5, flZ1, 1.8, 1.8);
+              addSlopedBeam(ironMat, rightX, bY + 25.5, flZ0, rightX, tY + 25.5, flZ1, 1.8, 1.8);
+              addSlopedBeam(ironMat, leftX, bY + 13.5, flZ0, leftX, tY + 13.5, flZ1, 1.3, 1.3);
+              addSlopedBeam(ironMat, rightX, bY + 13.5, flZ0, rightX, tY + 13.5, flZ1, 1.3, 1.3);
+            } else {
+              const wallOnSouth = sw.side === "N";
+              const outerZ = wallOnSouth ? hl.y : (hl.y + hl.h - colSz);
+              const wallEdgeZ = wallOnSouth ? (hl.y + hl.h) : hl.y;
+              const outerMidZ = wallOnSouth ? (hl.y + colSz * 0.5) : (hl.y + hl.h - colSz * 0.5);
+              qBox(ironMat, hl.x, bY, outerZ, colSz, colH, colSz);
+              qBox(ironMat, hl.x + hl.w - colSz, bY, outerZ, colSz, colH, colSz);
+              addSlopedBeam(braceMat, hl.x + colSz * 0.5, bY + 8, outerMidZ, hl.x + hl.w - colSz * 0.5, tY - 6, outerMidZ, 1.1, 1.1);
+              addSlopedBeam(braceMat, hl.x + colSz * 0.5, tY - 6, outerMidZ, hl.x + hl.w - colSz * 0.5, bY + 8, outerMidZ, 1.1, 1.1);
+              addSlopedBeam(braceMat, hl.x + 3, tY - 26, wallEdgeZ, hl.x + 3, tY - 2.6, outerMidZ, 1.8, 1.8);
+              addSlopedBeam(braceMat, hl.x + hl.w - 3, tY - 26, wallEdgeZ, hl.x + hl.w - 3, tY - 2.6, outerMidZ, 1.8, 1.8);
+              const outerRailZ = wallOnSouth ? hl.y : (hl.y + hl.h - 1.8);
+              drawSlimRail(hl.x, outerRailZ, hl.w, 1.8, tY, railH, ironMat, true);
+              drawSlimRail(hl.x + hl.w - 1.8, hl.y, 1.8, hl.h, tY, railH, ironMat, true);
+              const wallPostZ = wallOnSouth ? (hl.y + hl.h - 2.0) : hl.y;
+              qBox(ironMat, hl.x, tY, wallPostZ, 2.0, railH, 2.0);
+              qBox(ironMat, hl.x + hl.w - 2.0, tY, wallPostZ, 2.0, railH, 2.0);
+
+              qBox(ironMat, fl.x, bY, fl.y, 2.0, railH, 2.0);
+              qBox(ironMat, fl.x, bY, fl.y + fl.h - 2.0, 2.0, railH, 2.0);
+
+              const flX0 = fl.x;
+              const flX1 = fl.x + fl.w;
+              const topZ = fl.y + 1.0;
+              const botZ = fl.y + fl.h - 1.0;
+              addSlopedBeam(ironMat, flX0, bY + 1.5, topZ, flX1, tY - 1.5, topZ, 2.0, 4.8);
+              addSlopedBeam(ironMat, flX0, bY + 1.5, botZ, flX1, tY - 1.5, botZ, 2.0, 4.8);
+              const segW = fl.w / STEPS;
+              for (let i = 0; i < STEPS; i++) {
+                const x0 = flX0 + i * segW;
+                const yTop = bY + rise * ((i + 1) / (STEPS + 1));
+                qBox(deckMat, x0 + 0.4, yTop - 1.6, fl.y + 2.0, segW - 0.8, 1.6, fl.h - 4.0);
+                if (i % 2 === 1) {
+                  qBox(ironMat, x0 + segW * 0.5 - 0.6, yTop - 1.5, fl.y + 0.1, 1.2, 27, 1.4);
+                  qBox(ironMat, x0 + segW * 0.5 - 0.6, yTop - 1.5, fl.y + fl.h - 1.5, 1.2, 27, 1.4);
+                }
+              }
+              addSlopedBeam(ironMat, flX0, bY + 25.5, topZ, flX1, tY + 25.5, topZ, 1.8, 1.8);
+              addSlopedBeam(ironMat, flX0, bY + 25.5, botZ, flX1, tY + 25.5, botZ, 1.8, 1.8);
+              addSlopedBeam(ironMat, flX0, bY + 13.5, topZ, flX1, tY + 13.5, topZ, 1.3, 1.3);
+              addSlopedBeam(ironMat, flX0, bY + 13.5, botZ, flX1, tY + 13.5, botZ, 1.3, 1.3);
+            }
+          } else {
+            // Interior stairwell: solid enclosed base skirt + alternating treads + continuous sloped handrails
+            const stepH = rise / STEPS;
+            for (let i = 0; i < STEPS; i++) {
+              const frac = i / STEPS;
+              const yTop = bY + (i + 1) * stepH;
+              const capT = Math.min(2.6, stepH);
+              const treadMat = i < STEPS * 0.5 ? msStairLowMat : msStairHighMat;
+              if (!isHoriz) {
+                const segD = sw.h / STEPS;
+                const z0 = dir === "s" ? (sw.y + frac * sw.h) : (sw.y + sw.h - (frac + 1 / STEPS) * sw.h);
+                if (yTop - capT > bY + 0.2) {
+                  qBox(msStairSkirtMat, sw.x + 1, bY, z0, sw.w - 2, (yTop - capT) - bY, segD + 0.4);
+                }
+                qBox(treadMat, sw.x + 0.5, yTop - capT, z0, sw.w - 1, capT, segD + 0.6);
+              } else {
+                const segW = sw.w / STEPS;
+                const x0 = dir === "e" ? (sw.x + frac * sw.w) : (sw.x + sw.w - (frac + 1 / STEPS) * sw.w);
+                if (yTop - capT > bY + 0.2) {
+                  qBox(msStairSkirtMat, x0, bY, sw.y + 1, segW + 0.4, (yTop - capT) - bY, sw.h - 2);
+                }
+                qBox(treadMat, x0, yTop - capT, sw.y + 0.5, segW + 0.6, capT, sw.h - 1);
+              }
+            }
+            // Continuous sloped handrails (+23 top, +12 mid) + stanchions at start, 1/3, 2/3, end
+            if (!isHoriz) {
+              const zLow = dir === "s" ? sw.y : (sw.y + sw.h);
+              const zHigh = dir === "s" ? (sw.y + sw.h) : sw.y;
+              const lx = sw.x + 1.0;
+              const rx = sw.x + sw.w - 1.0;
+              addSlopedBeam(msRailMat, lx, bY + 23, zLow, lx, tY + 23, zHigh, 2.0, 2.0);
+              addSlopedBeam(msRailMat, rx, bY + 23, zLow, rx, tY + 23, zHigh, 2.0, 2.0);
+              addSlopedBeam(msRailMat, lx, bY + 12, zLow, lx, tY + 12, zHigh, 1.3, 1.3);
+              addSlopedBeam(msRailMat, rx, bY + 12, zLow, rx, tY + 12, zHigh, 1.3, 1.3);
+              for (const f of [0.02, 0.34, 0.67, 0.98]) {
+                const pz = zLow + (zHigh - zLow) * f;
+                const py = bY + rise * f;
+                qBox(msRailMat, sw.x + 0.2, py - 1, pz - 0.8, 1.6, 24, 1.6);
+                qBox(msRailMat, sw.x + sw.w - 1.8, py - 1, pz - 0.8, 1.6, 24, 1.6);
+              }
+            } else {
+              const xLow = dir === "e" ? sw.x : (sw.x + sw.w);
+              const xHigh = dir === "e" ? (sw.x + sw.w) : sw.x;
+              const tz = sw.y + 1.0;
+              const bz = sw.y + sw.h - 1.0;
+              addSlopedBeam(msRailMat, xLow, bY + 23, tz, xHigh, tY + 23, tz, 2.0, 2.0);
+              addSlopedBeam(msRailMat, xLow, bY + 23, bz, xHigh, tY + 23, bz, 2.0, 2.0);
+              addSlopedBeam(msRailMat, xLow, bY + 12, tz, xHigh, tY + 12, tz, 1.3, 1.3);
+              addSlopedBeam(msRailMat, xLow, bY + 12, bz, xHigh, tY + 12, bz, 1.3, 1.3);
+              for (const f of [0.02, 0.34, 0.67, 0.98]) {
+                const px = xLow + (xHigh - xLow) * f;
+                const py = bY + rise * f;
+                qBox(msRailMat, px - 0.8, py - 1, sw.y + 0.2, 1.6, 24, 1.6);
+                qBox(msRailMat, px - 0.8, py - 1, sw.y + sw.h - 1.8, 1.6, 24, 1.6);
+              }
+            }
+
+            // Slim guardrails along the 3 non-exit sides of the 2F floor cutout (leaves highLanding exit mouth open!)
+            const ucList = sw.upperColliders || [];
+            for (const uc of ucList) {
+              drawSlimRail(uc.x, uc.y, uc.w, uc.h, tY, 24, msRailMat, false);
+            }
+          }
+        }
+
+        // 4. Full-height, host-cladded 2–4 story skyline fillers with pilasters, cornices, dusk/night lit windows & rooftop details
+        const emitFillerWin = (side, x, y0, z, ww, wh, seedVal) => {
+          const isLit = ((seedVal >>> 0) % 100) < 30;
+          const paneMat = isLit ? msUpperLitWinMat : msUpperDarkWinMat;
+          if (side === "N" || side === "S") {
+            const zFrame = side === "S" ? z + 0.15 : z - 1.15;
+            const zPane = side === "S" ? z + 0.95 : z - 1.65;
+            const zMul = side === "S" ? z + 1.45 : z - 1.95;
+            // Outer dark frame backing
+            qBox(msUpperWinFrameMat, x, y0, zFrame, ww, wh, 1.0);
+            // Pane sits strictly proud of frame face so lit/dark glass is never occluded!
+            qBox(paneMat, x + 2.0, y0 + 2.0, zPane, ww - 4.0, wh - 4.0, 0.7);
+            // Cross mullions proud of pane
+            qBox(msUpperWinFrameMat, x + ww * 0.5 - 0.6, y0 + 2.0, zMul, 1.2, wh - 4.0, 0.5);
+            qBox(msUpperWinFrameMat, x + 2.0, y0 + wh * 0.55, zMul, ww - 4.0, 1.2, 0.5);
+            // Projecting sill & lintel
+            qBox(msUpperWinSillMat, x - 1.6, y0 - 1.8, side === "S" ? z : z - 2.3, ww + 3.2, 2.2, 2.3);
+            qBox(msUpperWinSillMat, x - 1.6, y0 + wh - 0.4, side === "S" ? z : z - 2.1, ww + 3.2, 2.2, 2.1);
+          } else {
+            const xFrame = side === "E" ? x + 0.15 : x - 1.15;
+            const xPane = side === "E" ? x + 0.95 : x - 1.65;
+            const xMul = side === "E" ? x + 1.45 : x - 1.95;
+            qBox(msUpperWinFrameMat, xFrame, y0, z, 1.0, wh, ww);
+            qBox(paneMat, xPane, y0 + 2.0, z + 2.0, 0.7, wh - 4.0, ww - 4.0);
+            qBox(msUpperWinFrameMat, xMul, y0 + 2.0, z + ww * 0.5 - 0.6, 0.5, wh - 4.0, 1.2);
+            qBox(msUpperWinFrameMat, xMul, y0 + wh * 0.55, z + 2.0, 0.5, 1.2, ww - 4.0);
+            qBox(msUpperWinSillMat, side === "E" ? x : x - 2.3, y0 - 1.8, z - 1.6, 2.3, 2.2, ww + 3.2);
+            qBox(msUpperWinSillMat, side === "E" ? x : x - 2.1, y0 + wh - 0.4, z - 1.6, 2.1, 2.2, ww + 3.2);
+          }
+        };
+
+        for (const sf of bp.skylineFillers || []) {
+          const lot = lotMapMs.get(sf.lotId);
+          const hostMat = getLotExteriorMat(lot);
+          const sfH = sf.height;
+          // Host-cladded exterior volume (world-space UVs matching ground floor)
+          queueWorldBox(sf.x, sf.baseY, sf.y, sf.w, sfH, sf.h, hostMat, 64, 120);
+          // Proud base belt-course (+2.2u proud, 5.0u tall, Y = baseY-1.5..baseY+3.5) cleanly clears underlying roof accent strip
+          qBox(msTrimMat, sf.x - 2.2, sf.baseY - 1.5, sf.y - 2.2, sf.w + 4.4, 5.0, sf.h + 4.4);
+          qBox(msTrimMat, sf.x - 2.2, sf.baseY + sfH - 4.5, sf.y - 2.2, sf.w + 4.4, 4.8, sf.h + 4.4);
+          // Corner pilasters (proud 2.0u, width 6.0u)
+          const pW = 6.0;
+          qBox(msTrimMat, sf.x - 1.2, sf.baseY, sf.y - 1.2, pW, sfH, pW);
+          qBox(msTrimMat, sf.x + sf.w - pW + 1.2, sf.baseY, sf.y - 1.2, pW, sfH, pW);
+          qBox(msTrimMat, sf.x - 1.2, sf.baseY, sf.y + sf.h - pW + 1.2, pW, sfH, pW);
+          qBox(msTrimMat, sf.x + sf.w - pW + 1.2, sf.baseY, sf.y + sf.h - pW + 1.2, pW, sfH, pW);
+          if (sf.w >= 260) {
+            qBox(msTrimMat, sf.x + sf.w * 0.5 - 3.0, sf.baseY, sf.y - 1.4, 6.0, sfH, 2.0);
+            qBox(msTrimMat, sf.x + sf.w * 0.5 - 3.0, sf.baseY, sf.y + sf.h - 0.6, 6.0, sfH, 2.0);
+          }
+          if (sf.h >= 260) {
+            qBox(msTrimMat, sf.x - 1.4, sf.baseY, sf.y + sf.h * 0.5 - 3.0, 2.0, sfH, 6.0);
+            qBox(msTrimMat, sf.x + sf.w - 0.6, sf.baseY, sf.y + sf.h * 0.5 - 3.0, 2.0, sfH, 6.0);
+          }
+
+          // Evenly spaced non-transparent upper-story windows (winW=28, winH=44, ~60u OC)
+          const winW = 28;
+          const winH = Math.min(44, Math.max(24, sfH - 36));
+          const winY = sf.baseY + Math.round((sfH - winH) * 0.48);
+          const baseHash = Math.abs(Math.round(sf.x * 7 + sf.y * 13 + sf.baseY * 3));
+          const placeFaceWindows = (side, startC, span) => {
+            const inner = span - 24;
+            if (inner < winW) return;
+            const nWin = Math.max(1, Math.floor((inner + 24) / 60));
+            const step = inner / nWin;
+            for (let wi = 0; wi < nWin; wi++) {
+              const center = startC + 12 + (wi + 0.5) * step;
+              const sVal = baseHash + wi * 37 + (side.charCodeAt(0) * 19);
+              if (side === "N") emitFillerWin("N", center - winW * 0.5, winY, sf.y, winW, winH, sVal);
+              else if (side === "S") emitFillerWin("S", center - winW * 0.5, winY, sf.y + sf.h, winW, winH, sVal);
+              else if (side === "W") emitFillerWin("W", sf.x, winY, center - winW * 0.5, winW, winH, sVal);
+              else emitFillerWin("E", sf.x + sf.w, winY, center - winW * 0.5, winW, winH, sVal);
+            }
+          };
+          placeFaceWindows("N", sf.x, sf.w);
+          placeFaceWindows("S", sf.x, sf.w);
+          placeFaceWindows("W", sf.y, sf.h);
+          placeFaceWindows("E", sf.y, sf.h);
+
+          // Rooftop parapet coping & small HVAC units on top story
+          if (sf.isTopStory) {
+            const rY = sf.baseY + sfH;
+            const pH = 9.0;
+            const pT = 4.5;
+            qBox(msTrimMat, sf.x, rY, sf.y, sf.w, pH, pT);
+            qBox(msTrimMat, sf.x, rY, sf.y + sf.h - pT, sf.w, pH, pT);
+            qBox(msTrimMat, sf.x, rY, sf.y + pT, pT, pH, sf.h - pT * 2);
+            qBox(msTrimMat, sf.x + sf.w - pT, rY, sf.y + pT, pT, pH, sf.h - pT * 2);
+            qBox(msHvacDarkMat, sf.x + pT, rY, sf.y + pT, sf.w - pT * 2, 1.5, sf.h - pT * 2);
+            const hvacCount = (sf.w * sf.h >= 40000) ? 3 : (sf.w * sf.h >= 20000) ? 2 : 1;
+            const rSeed = sf.roofSeed || 0.3;
+            for (let hi = 0; hi < hvacCount; hi++) {
+              const fracX = 0.25 + ((rSeed * (hi + 1) * 1.7) % 0.5);
+              const fracZ = 0.28 + ((rSeed * (hi + 2) * 2.3) % 0.44);
+              const hw = 18 + (hi % 2) * 8;
+              const hd = 16 + ((hi + 1) % 2) * 6;
+              const hh = 11 + (hi % 2) * 4;
+              const hx = Math.max(sf.x + 10, Math.min(sf.x + sf.w - hw - 10, sf.x + sf.w * fracX - hw * 0.5));
+              const hz = Math.max(sf.y + 10, Math.min(sf.y + sf.h - hd - 10, sf.y + sf.h * fracZ - hd * 0.5));
+              qBox(msHvacMat, hx, rY + 1.5, hz, hw, hh, hd);
+              qBox(msHvacDarkMat, hx + 2, rY + 1.5 + hh, hz + 2, hw - 4, 1.2, hd - 4);
+            }
+          }
+        }
+      }
+
       flushWorldBatches();
       flushStaticBatches();
       const _decalDrawCalls = flushDecalBatches();
@@ -7149,34 +7703,35 @@
       const sh = WORLD_POLISH.lootSurfaceHeight;
       for (const pr of bp.props || []) {
         if (pr.kind !== "display_unit") continue;
-        pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 10, pr.h + 10, 0.34);
+        const localBaseY = pr.baseY != null ? (pr.baseY - activeBuildY) : 0;
+        if (localBaseY === 0) pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 10, pr.h + 10, 0.34);
         const lot = findLotAt(bp.lots || [], pr.x + pr.w / 2, pr.y + pr.h / 2, pr.lotId);
         const lType = lot ? lot.type : "corner_store";
         const isVault = pr.roomKind === "vault";
         if (lType === "bank" || lType === "jewelry" || isVault) {
-          addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, 3, pr.h - 1, marbleStandMat);
-          addBox(worldGroup, pr.x + 2, 3, pr.y + 2, Math.max(4, pr.w - 4), sh - 5.5, Math.max(4, pr.h - 4), marbleStandMat);
-          addBox(worldGroup, pr.x, sh - 2.5, pr.y, pr.w, 2.5, pr.h, lType === "jewelry" ? velvetMat : marbleStandMat);
-          addBox(worldGroup, pr.x - 0.4, sh - 3.6, pr.y - 0.4, pr.w + 0.8, 1.0, pr.h + 0.8, lType === "jewelry" ? getSimpleMat("pinkTrim", 0xf472b6) : goldMat);
+          addBox(worldGroup, pr.x + 0.5, localBaseY, pr.y + 0.5, pr.w - 1, 3, pr.h - 1, marbleStandMat);
+          addBox(worldGroup, pr.x + 2, localBaseY + 3, pr.y + 2, Math.max(4, pr.w - 4), sh - 5.5, Math.max(4, pr.h - 4), marbleStandMat);
+          addBox(worldGroup, pr.x, localBaseY + sh - 2.5, pr.y, pr.w, 2.5, pr.h, lType === "jewelry" ? velvetMat : marbleStandMat);
+          addBox(worldGroup, pr.x - 0.4, localBaseY + sh - 3.6, pr.y - 0.4, pr.w + 0.8, 1.0, pr.h + 0.8, lType === "jewelry" ? getSimpleMat("pinkTrim", 0xf472b6) : goldMat);
         } else if (lType === "electronics") {
-          addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, techStandMat);
-          addBox(worldGroup, pr.x, sh - 2, pr.y, pr.w, 2, pr.h, getSimpleMat("techTrim", 0x334155));
-          addBox(worldGroup, pr.x - 0.3, sh - 3.0, pr.y - 0.3, pr.w + 0.6, 0.9, pr.h + 0.6, cyanGlowMat);
+          addBox(worldGroup, pr.x + 0.5, localBaseY, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, techStandMat);
+          addBox(worldGroup, pr.x, localBaseY + sh - 2, pr.y, pr.w, 2, pr.h, getSimpleMat("techTrim", 0x334155));
+          addBox(worldGroup, pr.x - 0.3, localBaseY + sh - 3.0, pr.y - 0.3, pr.w + 0.6, 0.9, pr.h + 0.6, cyanGlowMat);
         } else if (lType === "pawn_shop") {
-          addBox(worldGroup, pr.x + 1, 0, pr.y + 1, 2.5, sh - 2.5, 2.5, darkWoodMat);
-          addBox(worldGroup, pr.x + pr.w - 3.5, 0, pr.y + 1, 2.5, sh - 2.5, 2.5, darkWoodMat);
-          addBox(worldGroup, pr.x + 1, 0, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
-          addBox(worldGroup, pr.x + pr.w - 3.5, 0, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
-          addBox(worldGroup, pr.x, sh - 2.5, pr.y, pr.w, 2.5, pr.h, woodMat);
+          addBox(worldGroup, pr.x + 1, localBaseY, pr.y + 1, 2.5, sh - 2.5, 2.5, darkWoodMat);
+          addBox(worldGroup, pr.x + pr.w - 3.5, localBaseY, pr.y + 1, 2.5, sh - 2.5, 2.5, darkWoodMat);
+          addBox(worldGroup, pr.x + 1, localBaseY, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
+          addBox(worldGroup, pr.x + pr.w - 3.5, localBaseY, pr.y + pr.h - 3.5, 2.5, sh - 2.5, 2.5, darkWoodMat);
+          addBox(worldGroup, pr.x, localBaseY + sh - 2.5, pr.y, pr.w, 2.5, pr.h, woodMat);
         } else if (lType === "liquor_store") {
-          addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, darkWoodMat);
-          addBox(worldGroup, pr.x, sh - 2, pr.y, pr.w, 2, pr.h, woodMat);
-          addBox(worldGroup, pr.x - 0.3, sh - 3.2, pr.y - 0.3, pr.w + 0.6, 1.0, pr.h + 0.6, goldMat);
-          addBox(worldGroup, pr.x + 0.6, 12, pr.y + 0.6, pr.w - 1.2, 1.6, pr.h - 1.2, woodMat);
+          addBox(worldGroup, pr.x + 0.5, localBaseY, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, darkWoodMat);
+          addBox(worldGroup, pr.x, localBaseY + sh - 2, pr.y, pr.w, 2, pr.h, woodMat);
+          addBox(worldGroup, pr.x - 0.3, localBaseY + sh - 3.2, pr.y - 0.3, pr.w + 0.6, 1.0, pr.h + 0.6, goldMat);
+          addBox(worldGroup, pr.x + 0.6, localBaseY + 12, pr.y + 0.6, pr.w - 1.2, 1.6, pr.h - 1.2, woodMat);
         } else {
-          addBox(worldGroup, pr.x + 0.5, 0, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, retailMat);
-          addBox(worldGroup, pr.x, sh - 2, pr.y, pr.w, 2, pr.h, metalMat);
-          addBox(worldGroup, pr.x + 0.6, 11, pr.y + 0.6, pr.w - 1.2, 1.5, pr.h - 1.2, metalMat);
+          addBox(worldGroup, pr.x + 0.5, localBaseY, pr.y + 0.5, pr.w - 1, sh - 2, pr.h - 1, retailMat);
+          addBox(worldGroup, pr.x, localBaseY + sh - 2, pr.y, pr.w, 2, pr.h, metalMat);
+          addBox(worldGroup, pr.x + 0.6, localBaseY + 11, pr.y + 0.6, pr.w - 1.2, 1.5, pr.h - 1.2, metalMat);
         }
         if (pr.inGlassCase && pr.glassCaseId) {
           glassCaseSpecs.push({
@@ -7260,8 +7815,16 @@
       for (const pr of bp.props || []) {
         if (pr.kind === "desk") {
           const ds = DESK_STYLES[pr.style] || DESK_STYLES.register;
-          pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 6, pr.h + 6, 0.28);
-          addBox(worldGroup, pr.x, 0, pr.y, pr.w, 25, pr.h, getSimpleMat(`dBody_${pr.style}`, ds.body));
+          const localBaseY = pr.baseY != null ? (pr.baseY - activeBuildY) : 0;
+          const topH = pr.surfaceH != null ? pr.surfaceH : 28.5;
+          const bodyH = Math.max(4, topH - 3.5);
+          if (localBaseY === 0) {
+            pushContactShadow(pr.x + pr.w / 2, pr.y + pr.h / 2, pr.w + 6, pr.h + 6, 0.28);
+          } else {
+            // Subtle batched grounded base strip under 2F desks (keeps shadowDrawCalls === 1)
+            addBox(worldGroup, pr.x - 1.0, localBaseY + 0.05, pr.y - 1.0, pr.w + 2.0, 0.4, pr.h + 2.0, cabinetSeamMat);
+          }
+          addBox(worldGroup, pr.x, localBaseY, pr.y, pr.w, bodyH, pr.h, getSimpleMat(`dBody_${pr.style}`, ds.body));
           // For L/U wing segments, omit overhang on joinSide so corners butt flush with zero Z-fighting
           const jSide = pr.counterRole === "wing" ? pr.joinSide : null;
           const ovN = jSide === "N" ? 0 : 1;
@@ -7272,9 +7835,9 @@
           const tS = jSide === "S" ? 0 : 0.5;
           const tW = jSide === "W" ? 0 : 0.5;
           const tE = jSide === "E" ? 0 : 0.5;
-          addBox(worldGroup, pr.x - ovW, 25, pr.y - ovN, pr.w + ovW + ovE, 3.5, pr.h + ovN + ovS, getSimpleMat(`dTop_${pr.style}`, ds.top));
+          addBox(worldGroup, pr.x - ovW, localBaseY + bodyH, pr.y - ovN, pr.w + ovW + ovE, 3.5, pr.h + ovN + ovS, getSimpleMat(`dTop_${pr.style}`, ds.top));
           // Proud trim strip offset 0.5u outside body so it never Z-fights
-          addBox(worldGroup, pr.x - tW, 21.5, pr.y - tN, pr.w + tW + tE, 2.2, pr.h + tN + tS, getSimpleMat(`dTrim_${pr.style}`, ds.trim));
+          addBox(worldGroup, pr.x - tW, localBaseY + bodyH - 3.5, pr.y - tN, pr.w + tW + tE, 2.2, pr.h + tN + tS, getSimpleMat(`dTrim_${pr.style}`, ds.trim));
           if (pr.counterVariant === "bank_teller" && pr.counterRole !== "wing") {
             const bayCount = Math.max(2, pr.tellerBays || 3);
             const horiz = pr.w >= pr.h;
@@ -7476,7 +8039,8 @@
           const fh = pr.h || 18;
           const fcx = pr.x + fw / 2;
           const fcz = pr.y + fh / 2;
-          pushContactShadow(fcx, fcz, fw + 8, fh + 8, 0.34);
+          const localBaseY = pr.baseY != null ? (pr.baseY - activeBuildY) : 0;
+          if (localBaseY === 0) pushContactShadow(fcx, fcz, fw + 8, fh + 8, 0.34);
           const yaw = pr.wallSide === "N" ? 0
             : pr.wallSide === "S" ? Math.PI
             : pr.wallSide === "W" ? Math.PI / 2
@@ -7488,7 +8052,7 @@
             const cabD = isSideWall ? fw : fh;
             const cabH = 42;
             const g = new THREE.Group();
-            g.position.set(fcx, 0, fcz);
+            g.position.set(fcx, localBaseY, fcz);
             g.rotation.y = yaw;
             // Steel cabinet carcass (back -Z sits flush against wall, drawers +Z face into room)
             addBox(g, -cabW / 2, 0, -cabD / 2, cabW, cabH, cabD - 0.6, cabinetMat);
@@ -7515,7 +8079,7 @@
             bakeGroupToStaticBatches(g);
           } else if (pr.style === "lounge_chair") {
             const g = new THREE.Group();
-            g.position.set(fcx, 0, fcz);
+            g.position.set(fcx, localBaseY, fcz);
             g.rotation.y = yaw;
             // 4 dark wood legs
             const lx = 5.4;
@@ -7766,7 +8330,10 @@
           const sh = pr.h || 22;
           const scx = pr.x + sw / 2;
           const scz = pr.y + sh / 2;
-          pushContactShadow(scx, scz, sw + 6, sh + 6, 0.34);
+          // Subtract activeBuildY (curbH) because pr.baseY already includes curbBaseY and bakeGroupToStaticBatches adds activeBuildY
+          const localBaseY = pr.baseY != null ? (pr.baseY - activeBuildY) : 0;
+          if (localBaseY === 0) pushContactShadow(scx, scz, sw + 6, sh + 6, 0.34);
+          else addBox(worldGroup, pr.x - 1.2, localBaseY + 0.05, pr.y - 1.2, sw + 2.4, 0.4, sh + 2.4, cabinetSeamMat);
           const yaw = pr.wallSide === "N" ? 0
             : pr.wallSide === "S" ? Math.PI
             : pr.wallSide === "W" ? Math.PI / 2
@@ -7777,7 +8344,7 @@
           const safeInnerMat = getSimpleMat("safeInner", 0x0b0f17, { roughness: 0.85, metalness: 0.15 });
           const safeGoldMat = getSimpleMat("safeGold", 0xd4a348, { roughness: 0.32, metalness: 0.8 });
           const g = new THREE.Group();
-          g.position.set(scx, 0, scz);
+          g.position.set(scx, localBaseY, scz);
           g.rotation.y = yaw;
           // Base plinth
           addBox(g, -sw / 2 - 0.8, 0, -sh / 2 - 0.8, sw + 1.6, 2.2, sh + 1.6, safeTrimMat);
@@ -10415,7 +10982,7 @@
       for (const cop of state.cops || []) {
         liveCopIds.add(cop.id);
         const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
-        const copTargetGY = getGroundHeightAt(bp, cop.x, cop.y);
+        const copTargetGY = getActorElevationY(bp, cop);
         if (cop._groundY == null) cop._groundY = copTargetGY;
         else cop._groundY += (copTargetGY - cop._groundY) * Math.min(1, (dt || 0.016) * 14);
         _cullSphere.center.set(cop.x, cop._groundY + 26, cop.y);
@@ -10456,7 +11023,7 @@
       for (let i = 0; i < (state.civilians || []).length; i++) {
         const civ = state.civilians[i];
         const distToCam = Math.hypot(civ.x - camera.position.x, civ.y - camera.position.z);
-        const civTargetGY = getGroundHeightAt(bp, civ.x, civ.y);
+        const civTargetGY = getActorElevationY(bp, civ);
         if (civ._groundY == null) civ._groundY = civTargetGY;
         else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
         _cullSphere.center.set(civ.x, civ._groundY + 26, civ.y);
@@ -11154,7 +11721,8 @@
           const rz = hz + Math.sin(openAng) * (doorW / 2);
           const wx = sf.cx + rx * cosY + rz * sinY;
           const wz = sf.cy - rx * sinY + rz * cosY;
-          _safeDummy.position.set(wx, 15.6, wz);
+          const sBaseY = sf.baseY || 0;
+          _safeDummy.position.set(wx, sBaseY + 15.6, wz);
           _safeDummy.rotation.set(0, yaw - openAng, 0);
           _safeDummy.scale.set(doorW, 22.4, 2.0);
           _safeDummy.updateMatrix();
@@ -11165,7 +11733,7 @@
           const lzW = hz + Math.sin(openAng) * (doorW * 0.65) + Math.cos(openAng) * 1.6;
           const wwx = sf.cx + lxW * cosY + lzW * sinY;
           const wwz = sf.cy - lxW * sinY + lzW * cosY;
-          _safeDummy.position.set(wwx, 15.6, wwz);
+          _safeDummy.position.set(wwx, sBaseY + 15.6, wwz);
           _safeEulerTmp.set(0, yaw - openAng, 0);
           _safeEulerQ.setFromEuler(_safeEulerTmp);
           _safeDummy.quaternion.copy(_safeEulerQ).multiply(_safeWheelQ);
@@ -11178,7 +11746,7 @@
           const lzL = sh / 2 - 1.7;
           const lwx = sf.cx + lxL * cosY + lzL * sinY;
           const lwz = sf.cy - lxL * sinY + lzL * cosY;
-          _safeDummy.position.set(lwx, 31.4, lwz);
+          _safeDummy.position.set(lwx, sBaseY + 31.4, lwz);
           _safeDummy.rotation.set(0, yaw, 0);
           _safeDummy.scale.set(1.9, 1.9, 1.9);
           _safeDummy.updateMatrix();
@@ -11190,6 +11758,7 @@
         safeLedIm.instanceMatrix.needsUpdate = true;
         if (safeLedIm.instanceColor) safeLedIm.instanceColor.needsUpdate = true;
         safeLedIm.visible = true;
+        window.TF._lastSafeLedVisible = true;
       }
 
       // Priority 3: Searchable cabinet visual state (1 InstancedMesh ajar drawer + 1 InstancedMesh cyan unsearched trim beacon)
@@ -11226,11 +11795,11 @@
             const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
             const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
             const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
-            const topY = sr.propKind === "nightstand" ? 19.9
+            const topY = (sr.baseY || 0) + (sr.propKind === "nightstand" ? 19.9
               : sr.propKind === "dresser" ? 27.4
               : sr.propKind === "desk" ? 26.8
               : sr.propKind === "locker" ? 46.4
-              : 42.4;
+              : 42.4);
             const fwd = Math.max(0, cabD * 0.5 - 0.9);
             const pulse = 0.9 + 0.1 * Math.sin(state.time * 4.2 + i * 0.9);
             const wx = sr.cx + Math.sin(yaw) * fwd;
@@ -11271,7 +11840,7 @@
             const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
             const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
             const fwd = cabD * 0.5 + 3.2;
-            const dy = sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0;
+            const dy = (sr.baseY || 0) + (sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0);
             const wx = sr.cx + Math.sin(yaw) * fwd;
             const wz = sr.cy + Math.cos(yaw) * fwd;
             _safeDummy.position.set(wx, dy, wz);
@@ -11349,7 +11918,7 @@
           applyHumanoidVariant(playerThirdPerson, pVariant, "player");
         }
         playerThirdPerson.root.visible = true;
-        const pTargetGY = getGroundHeightAt(bp, p.x, p.y);
+        const pTargetGY = getActorElevationY(bp, p);
         if (p._groundY == null) p._groundY = pTargetGY;
         else p._groundY += (pTargetGY - p._groundY) * Math.min(1, (dt || 0.016) * 14);
         animateHuman(playerThirdPerson, p, "player", state.time, p._groundY);
@@ -12954,6 +13523,26 @@
           }
         }
 
+        // Stairwell & fire-escape markers + 2F floor badge on minimap
+        if (!bp.isHideout && bp.stairwells && bp.stairwells.length) {
+          for (const sw of bp.stairwells) {
+            hctx.fillStyle = sw.kind === "fire_escape" ? "rgba(245, 158, 11, 0.85)" : "rgba(56, 189, 248, 0.85)";
+            hctx.fillRect(sw.x * scale - 1, sw.y * scale - 1, Math.max(3, sw.w * scale), Math.max(3, sw.h * scale));
+          }
+        }
+        if (!bp.isHideout && (p.floor || 0) >= 1) {
+          hctx.save();
+          hctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+          hctx.fillRect(4, 4, 24, 14);
+          hctx.strokeStyle = "#38bdf8";
+          hctx.lineWidth = 1;
+          hctx.strokeRect(4, 4, 24, 14);
+          hctx.fillStyle = "#38bdf8";
+          hctx.font = "bold 9px monospace";
+          hctx.fillText("2F", 10, 14);
+          hctx.restore();
+        }
+
         // Live calling/witness roaming civilian pulsing markers
         for (const rc of state.roamingCivs || []) {
           if (rc.dead || rc.knockoutTimer > 0 || rc.aiState !== "calling") continue;
@@ -13282,6 +13871,9 @@
       }
       streetGlowPoolMat.opacity = NIGHT_THEME.streetGlowOpacity * (0.12 + 0.88 * currentNightEmissive);
       bulbHaloMat.opacity = NIGHT_THEME.haloBulbOpacity * (0.15 + 0.85 * currentNightEmissive);
+      if (msUpperLitWinMat) {
+        msUpperLitWinMat.emissiveIntensity = currentNightEmissive * 1.15;
+      }
 
       // Weather-driven road surface state (dry / wet / snowy)
       const curW = atmo && atmo.weather ? atmo.weather.current : "sunny";
@@ -13341,7 +13933,7 @@
         camera.position.set(cx + Math.cos(ang) * rad, 360, cz + Math.sin(ang) * rad);
         camera.lookAt(cx, 20, cz);
       } else {
-        const groundH = getGroundHeightAt(bp, p.x, p.y);
+        const groundH = getActorElevationY(bp, p);
         const targetEye = groundH + (p.sneaking ? 28 : 46);
         if (eyeHeightCurrent < 0) {
           eyeHeightCurrent = targetEye;

@@ -201,7 +201,7 @@
       nodes.rainGain.gain.setTargetAtTime(rainTarget, now, tc);
       nodes.windGain.gain.setTargetAtTime(windTarget, now, tc);
     },
-    updateCruisers(cruisers, listenerPos, dt, active = true, isIndoors = false) {
+    updateCruisers(cruisers, listenerPos, dt, active = true, isIndoors = false, floor = 0) {
       if (!ctx || ctx.state !== "running") return;
       const nodes = ensureCruiserNodes();
       if (!nodes) return;
@@ -236,7 +236,8 @@
       let sirVol = minSirenD < sirRange ? Math.pow(1 - minSirenD / sirRange, 1.35) * 0.062 : 0;
 
       if (isIndoors) {
-        engVol *= 0.32;
+        const floorAtten = floor >= 1 ? 0.85 : 1.0;
+        engVol *= 0.32 * floorAtten;
         sirVol *= 0.38;
         nodes.engineFilter.frequency.setTargetAtTime(125, now, 0.14);
         nodes.sirenFilter.frequency.setTargetAtTime(580, now, 0.14);
