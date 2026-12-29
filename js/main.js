@@ -1792,6 +1792,30 @@
     const heroParks = (cityBp.lots || []).filter((l) => l.isHeroPark === true);
     const heroParkCount = heroParks.length;
     const smallHeroParkCount = (cityBp.world && cityBp.world.citySize === "small") ? heroParkCount : 0;
+    let freeformEmptyBorderViolations = 0;
+    if (cityBp.world && cityBp.world.cityShape === "freeform" && !cityBp.isDebug) {
+      let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
+      for (const lot of cityBp.lots || []) {
+        if (Array.isArray(lot.cells) && lot.cells.length) {
+          for (const c of lot.cells) {
+            if (c.gx < minC) minC = c.gx;
+            if (c.gx > maxC) maxC = c.gx;
+            if (c.gy < minR) minR = c.gy;
+            if (c.gy > maxR) maxR = c.gy;
+          }
+        } else if (lot.gx != null && lot.gy != null) {
+          const x0 = lot.gx, x1 = lot.gx + (lot.spanW || 1) - 1;
+          const y0 = lot.gy, y1 = lot.gy + (lot.spanH || 1) - 1;
+          if (x0 < minC) minC = x0;
+          if (x1 > maxC) maxC = x1;
+          if (y0 < minR) minR = y0;
+          if (y1 > maxR) maxR = y1;
+        }
+      }
+      if (minC !== 0 || maxC !== cityBp.world.gridCols - 1 || minR !== 0 || maxR !== cityBp.world.gridRows - 1) {
+        freeformEmptyBorderViolations++;
+      }
+    }
     let parkRoadStubViolations = 0;
     let parkClerkCount = 0;
     let parkInteractableClearanceViolations = 0;
@@ -2417,6 +2441,7 @@
       trackedTargetSpawned,
       heroParkCount,
       smallHeroParkCount,
+      freeformEmptyBorderViolations,
       parkRoadStubViolations,
       parkClerkCount,
       parkInteractableClearanceViolations,

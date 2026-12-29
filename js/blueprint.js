@@ -274,8 +274,9 @@
       options && options.cornerStyleMode != null ? options.cornerStyleMode : TUNING.cornerStyleMode
     );
 
-    const cols = isDebug ? 6 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
-    const rows = isDebug ? 49 : (cityShape === "freeform" ? preset.freeformGridSize : preset.gridSize);
+    const freeformWorkspace = preset.gridSize + Math.floor(preset.gridSize / 2);
+    let cols = isDebug ? 6 : (cityShape === "freeform" ? freeformWorkspace : preset.gridSize);
+    let rows = isDebug ? 49 : (cityShape === "freeform" ? freeformWorkspace : preset.gridSize);
     const targetTiles = isDebug ? cols * rows : preset.tileCount;
     const roadScale = TUNING.roadScale || 1;
     const sidewalkScale = TUNING.sidewalkScale || 1;
@@ -297,11 +298,6 @@
     const dwSingle = TUNING.singleDoorWidth || 38;
     const dwDouble = TUNING.doubleDoorWidth || TUNING.doorWidth || 68;
 
-    const roadGridW = (cols + 1) * roadW + cols * lotSize;
-    const roadGridH = (rows + 1) * roadW + rows * lotSize;
-    const worldW = borderOffset * 2 + roadGridW;
-    const worldH = borderOffset * 2 + roadGridH;
-
     const roadX0 = (ix) => borderOffset + ix * (lotSize + roadW);
     const roadX1 = (ix) => roadX0(ix) + roadW;
     const roadY0 = (iy) => borderOffset + iy * (lotSize + roadW);
@@ -309,8 +305,8 @@
     const cellX = (gx) => roadX1(gx);
     const cellY = (gy) => roadY1(gy);
 
-    // Build active tile mask (all true for grid/debug, connected N^2 cluster inside (N+1)x(N+1) for freeform)
-    const active = Array.from({ length: rows }, () => Array(cols).fill(cityShape !== "freeform" || isDebug));
+    // Build active tile mask (all true for grid/debug, connected N^2 cluster inside wider workspace trimmed to tight bbox for freeform)
+    let active = Array.from({ length: rows }, () => Array(cols).fill(cityShape !== "freeform" || isDebug));
     const inBounds = (gx, gy) => gx >= 0 && gx < cols && gy >= 0 && gy < rows;
     const isActive = (gx, gy) => inBounds(gx, gy) && active[gy][gx];
 
@@ -361,6 +357,24 @@
       return c;
     }
 
+    function hasEnough2x2(mask, minCount) {
+      const used = Array.from({ length: rows }, () => Array(cols).fill(false));
+      let found = 0;
+      for (let gy = 0; gy + 1 < rows; gy++) {
+        for (let gx = 0; gx + 1 < cols; gx++) {
+          if (
+            mask[gy][gx] && mask[gy][gx + 1] && mask[gy + 1][gx] && mask[gy + 1][gx + 1] &&
+            !used[gy][gx] && !used[gy][gx + 1] && !used[gy + 1][gx] && !used[gy + 1][gx + 1]
+          ) {
+            used[gy][gx] = used[gy][gx + 1] = used[gy + 1][gx] = used[gy + 1][gx + 1] = true;
+            found++;
+            if (found >= minCount) return true;
+          }
+        }
+      }
+      return false;
+    }
+
     function isMaskValidFreeform(mask, requireConcave) {
       const stats = countActiveComponents(mask);
       if (stats.count !== targetTiles || stats.components !== 1) return false;
@@ -383,8 +397,9 @@
       const freeformRng = createRng(`${seed}_freeform_${citySize}`);
       const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       let chosenMask = null;
+      const wantTwo2x2 = citySize === "large" || citySize === "xl";
 
-      for (let attempt = 0; attempt < 10 && !chosenMask; attempt++) {
+      for (let attempt = 0; attempt < 16 && !chosenMask; attempt++) {
         const mask = Array.from({ length: rows }, () => Array(cols).fill(false));
         const innerCoords = [];
         for (let gy = 0; gy < rows; gy++) {
@@ -418,8 +433,8 @@
                 }
                 const expandsX = nx < minX || nx > maxX;
                 const expandsY = ny < minY || ny > maxY;
-                let weight = adj === 2 ? 3.0 : adj === 1 ? 2.2 : adj === 3 ? 1.4 : 0.45;
-                if (expandsX || expandsY) weight += 1.6;
+                let weight = adj === 2 ? 3.2 : adj === 3 ? 2.0 : adj === 1 ? 1.7 : 0.45;
+                if (expandsX || expandsY) weight += 1.1;
                 // Slightly bias against filling straight into a plain (N x N) corner block
                 const nextSpanX = Math.max(maxX, nx) - Math.min(minX, nx) + 1;
                 const nextSpanY = Math.max(maxY, ny) - Math.min(minY, ny) + 1;
@@ -449,14 +464,16 @@
         }
 
         if (isMaskValidFreeform(mask, true)) {
-          chosenMask = mask;
+          if (!wantTwo2x2 || hasEnough2x2(mask, 2) || attempt >= 12) {
+            chosenMask = mask;
+          }
         }
       }
 
       if (!chosenMask) {
         // Clean deterministic L-stepped fallback verified by BFS
         const fb = Array.from({ length: rows }, () => Array(cols).fill(false));
-        const nBase = Math.max(1, cols - 1);
+        const nBase = Math.max(1, preset.gridSize);
         let placed = 0;
         for (let gy = 0; gy < nBase && placed < targetTiles; gy++) {
           for (let gx = 0; gx < nBase && placed < targetTiles; gx++) {
@@ -485,10 +502,36 @@
         chosenMask = fb;
       }
 
+      // Trim completely empty outer rows & columns so worldW/worldH tightly wrap the occupied freeform footprint
+      let minC = cols, maxC = -1, minR = rows, maxR = -1;
       for (let gy = 0; gy < rows; gy++) {
-        for (let gx = 0; gx < cols; gx++) active[gy][gx] = chosenMask[gy][gx];
+        for (let gx = 0; gx < cols; gx++) {
+          if (!chosenMask[gy][gx]) continue;
+          if (gx < minC) minC = gx;
+          if (gx > maxC) maxC = gx;
+          if (gy < minR) minR = gy;
+          if (gy > maxR) maxR = gy;
+        }
+      }
+      if (maxC >= minC && maxR >= minR) {
+        const trimCols = maxC - minC + 1;
+        const trimRows = maxR - minR + 1;
+        const trimmed = Array.from({ length: trimRows }, () => Array(trimCols).fill(false));
+        for (let gy = minR; gy <= maxR; gy++) {
+          for (let gx = minC; gx <= maxC; gx++) {
+            trimmed[gy - minR][gx - minC] = Boolean(chosenMask[gy][gx]);
+          }
+        }
+        cols = trimCols;
+        rows = trimRows;
+        active = trimmed;
       }
     }
+
+    const roadGridW = (cols + 1) * roadW + cols * lotSize;
+    const roadGridH = (rows + 1) * roadW + rows * lotSize;
+    const worldW = borderOffset * 2 + roadGridW;
+    const worldH = borderOffset * 2 + roadGridH;
 
     const zones = [];
     const walls = [];
