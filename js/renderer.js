@@ -14046,7 +14046,7 @@
           hctx.strokeRect(4, 4, 24, 14);
           hctx.fillStyle = "#38bdf8";
           hctx.font = "bold 9px monospace";
-          hctx.fillText("2F", 10, 14);
+          hctx.fillText(`${(p.floor || 0) + 1}F`, 10, 14);
           hctx.restore();
         }
 

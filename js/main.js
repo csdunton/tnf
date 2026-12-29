@@ -2131,6 +2131,92 @@
         stairwellSlabOverlapCount++;
       }
     }
+    let stairwellInvisibleFloorCount = 0;
+    let roofIndoorSnapViolations = 0;
+    let roofSlabMissingCount = 0;
+    let ceilingLosLeakCount = 0;
+    let roofVisibilityFloorViolations = 0;
+    if (sim && sim.getSupportElevationAt) {
+      const curbHInv = (tuning && tuning.sidewalkCurbHeight) || 4;
+      const nearAnySw = (px, py, pad) => (cityBp.stairwells || []).some((s) =>
+        px >= s.x - pad && px <= s.x + s.w + pad && py >= s.y - pad && py <= s.y + s.h + pad
+      );
+      if (sim.getRoofSlabs && sim.getRoofFloorIndex) {
+        for (const rs of sim.getRoofSlabs(cityBp)) {
+          const rf = sim.getRoofFloorIndex({ y: rs.topY, kind: rs.kind, storyHeight: rs.storyHeight }, cityBp);
+          if (rs.kind === "roof_1f" && rf !== 1) roofVisibilityFloorViolations++;
+          if (rs.kind === "roof_2f" && rf !== 2) roofVisibilityFloorViolations++;
+          if (rs.kind === "roof_filler" && rf < 2) roofVisibilityFloorViolations++;
+          if (rs.kind === "roof_1f" && sim.hasFloorAwareLOS) {
+            const rcx = rs.x + rs.w * 0.5;
+            const rcy = rs.y + rs.h * 0.5;
+            if (!nearAnySw(rcx, rcy, 40) && sim.hasFloorAwareLOS(cityBp, rcx, rcy, 0, rcx, rcy, 1, cityBp.walls, [], [])) {
+              ceilingLosLeakCount++;
+            }
+          }
+        }
+      }
+      if (sim.hasFloorAwareLOS) {
+        for (const lot of cityBp.lots || []) {
+          const ur = lot && lot.hasUpperFloor && lot.upperFloorRect;
+          if (!ur) continue;
+          let tx = ur.x + ur.w * 0.5;
+          let ty = ur.y + ur.h * 0.5;
+          if (nearAnySw(tx, ty, 40)) {
+            tx = ur.x + 28;
+            ty = ur.y + 28;
+          }
+          if (!nearAnySw(tx, ty, 40)) {
+            if (sim.hasFloorAwareLOS(cityBp, tx, ty, 0, tx, ty, 1, cityBp.walls, [], [])) ceilingLosLeakCount++;
+            if (sim.hasFloorAwareLOS(cityBp, tx, ty, 1, tx, ty, 2, cityBp.walls, [], [])) ceilingLosLeakCount++;
+          }
+        }
+      }
+      for (const sw of cityBp.stairwells || []) {
+        if (sw.kind !== "interior_stair") continue;
+        const sup = sim.getSupportElevationAt(cityBp, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5, sw.topY, 12, sw, 1);
+        if (sup.y >= sw.topY - 10) stairwellInvisibleFloorCount++;
+      }
+      for (const lot of cityBp.lots || []) {
+        if (!lot || !lot.isIndoor || lot.type === "hideout_tent") continue;
+        const parts = Array.isArray(lot.buildingParts) && lot.buildingParts.length
+          ? lot.buildingParts
+          : [lot.buildingRect, lot.extraRect].filter(Boolean);
+        const storyHInv = lot.storyHeight || (lot.type === "residential_home" ? 78 : (lot.type === "bank" || (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) ? 112 : 92);
+        const ur0 = lot.hasUpperFloor && lot.upperFloorRect;
+        for (const br of parts) {
+          if (!br) continue;
+          const isUpperPart = Boolean(ur0 && Math.abs(br.x - ur0.x) < 1 && Math.abs(br.y - ur0.y) < 1 && Math.abs(br.w - ur0.w) < 1 && Math.abs(br.h - ur0.h) < 1);
+          const cx = br.x + br.w * 0.5;
+          const cy = br.y + br.h * 0.5;
+          // 1F indoor max jump apex must never snap onto a roof
+          const sup1f = sim.getSupportElevationAt(cityBp, cx, cy, curbHInv + 49.97, 12, null, 0);
+          if (sup1f.y >= curbHInv + 60) roofIndoorSnapViolations++;
+          if (isUpperPart) {
+            // 2F indoor max jump apex outside interior stairwell must stay on 2F slab
+            let testX = cx;
+            let testY = cy;
+            const swLot = (cityBp.stairwells || []).find((s) => s.lotId === lot.id && s.kind === "interior_stair");
+            if (swLot && testX >= swLot.x - 16 && testX <= swLot.x + swLot.w + 16 && testY >= swLot.y - 16 && testY <= swLot.y + swLot.h + 16) {
+              testX = (br.x + 24 < swLot.x - 16) ? (br.x + 24) : (br.x + br.w - 24);
+              testY = br.y + 24;
+            }
+            const sup2f = sim.getSupportElevationAt(cityBp, testX, testY, curbHInv + storyHInv + 49.97, 12, null, 1);
+            if (Math.abs(sup2f.y - (curbHInv + storyHInv)) > 1.0) roofIndoorSnapViolations++;
+          } else if (lot.type !== "residential_home") {
+            // 1F-only building part must have walkable roof slab matching rendered height (curbH + storyH + 8)
+            const expectedRoofY = curbHInv + storyHInv + 8;
+            const hasFillerOver = (cityBp.skylineFillers || []).some((sf) =>
+              cx >= sf.x && cx <= sf.x + sf.w && cy >= sf.y && cy <= sf.y + sf.h
+            );
+            if (!hasFillerOver) {
+              const supRoof = sim.getSupportElevationAt(cityBp, cx, cy, expectedRoofY + 2, 12, null, 0);
+              if (Math.abs(supRoof.y - expectedRoofY) > 1.0) roofSlabMissingCount++;
+            }
+          }
+        }
+      }
+    }
     let malformedUpperWindowCount = 0;
     let crossFloorLosLeakCount = 0;
     const uWinArr = cityBp.upperWindows || [];
@@ -2194,6 +2280,11 @@
       counterBackAisleViolations,
       clerkCounterAlignmentViolations,
       stairwellSlabOverlapCount,
+      stairwellInvisibleFloorCount,
+      roofIndoorSnapViolations,
+      roofSlabMissingCount,
+      ceilingLosLeakCount,
+      roofVisibilityFloorViolations,
       fireEscapeCount,
       skylineFillerCount,
       fireEscapeRoadOverlaps,

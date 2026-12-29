@@ -322,7 +322,7 @@
     return best;
   }
 
-  function hasLineOfSight(ax, ay, bx, by, walls, smokeClouds, lockedDoors) {
+  function hasLineOfSight(ax, ay, bx, by, walls, smokeClouds, lockedDoors, upperWinById = null) {
     const d = dist(ax, ay, bx, by);
     if (d < 1) return true;
     const dx = (bx - ax) / d;
@@ -333,6 +333,11 @@
     for (let k = 0; k < cand.length; k++) {
       const w = walls[cand[k]];
       if (w.kind === "counter" || w.kind === "window" || w.kind === "water" || w.kind === "yard_fence" || w.kind === "prop_collider" || w.blocksVision === false) continue;
+      if (w.isLintel) continue;
+      if (w.isWindowSill && w.upperWindowId && upperWinById) {
+        const uw = upperWinById.get(w.upperWindowId);
+        if (uw && uw.broken) continue;
+      }
       if (rayRectIntersect(ax, ay, dx, dy, d, w) !== null) return false;
     }
 
@@ -535,6 +540,112 @@
     return { heightZ: 96, standable: false };
   }
 
+  function getSimLotBuildingRects(lot) {
+    if (!lot) return [];
+    if (Array.isArray(lot.buildingParts) && lot.buildingParts.length) {
+      return lot.buildingParts;
+    }
+    const out = [];
+    if (lot.buildingRect) out.push(lot.buildingRect);
+    if (lot.extraRect) out.push(lot.extraRect);
+    return out;
+  }
+
+  function getSimLotWallHeight(lot) {
+    if (!lot) return 92;
+    if (lot.type === "hideout_tent") return 58;
+    if (lot.type === "hideout_rv") return lot.variant === "luxury_rv" ? 84 : 74;
+    if (lot.type === "hideout_shed") return 84;
+    if (lot.type === "residential_home") return 78;
+    if (lot.storyHeight != null) return lot.storyHeight;
+    if (lot.type === "bank" || (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1) return 112;
+    return 92;
+  }
+
+  function getRoofSlabs(bp) {
+    if (!bp) return [];
+    if (bp._simRoofSlabs) return bp._simRoofSlabs;
+    const out = [];
+    const curbH = getSimCurbHeight(bp);
+    for (const lot of bp.lots || []) {
+      if (!lot || !lot.isIndoor || lot.type === "hideout_tent") continue;
+      const baseWallH = getSimLotWallHeight(lot);
+      const storyH = lot.storyHeight || baseWallH;
+      const ur0 = lot.hasUpperFloor && lot.upperFloorRect;
+      for (const br of getSimLotBuildingRects(lot)) {
+        if (!br) continue;
+        const isUpperPart = Boolean(
+          ur0 &&
+          Math.abs(br.x - ur0.x) < 1 &&
+          Math.abs(br.y - ur0.y) < 1 &&
+          Math.abs(br.w - ur0.w) < 1 &&
+          Math.abs(br.h - ur0.h) < 1
+        );
+        if (lot.type === "residential_home") {
+          out.push({
+            x: br.x - 10,
+            y: br.y - 10,
+            w: br.w + 20,
+            h: br.h + 20,
+            eaveY: curbH + baseWallH - 1,
+            ridgeH: 44,
+            pitched: true,
+            topY: curbH + baseWallH - 1,
+            kind: "roof_1f",
+            storyHeight: storyH,
+            lotId: lot.id
+          });
+        } else {
+          const wallH = isUpperPart ? (baseWallH + storyH) : baseWallH;
+          out.push({
+            x: br.x - 1,
+            y: br.y - 1,
+            w: br.w + 2,
+            h: br.h + 2,
+            topY: curbH + wallH + 8,
+            pitched: false,
+            kind: isUpperPart ? "roof_2f" : "roof_1f",
+            storyHeight: storyH,
+            lotId: lot.id
+          });
+        }
+      }
+    }
+    for (const sf of bp.skylineFillers || []) {
+      if (sf && sf.isTopStory) {
+        out.push({
+          x: sf.x,
+          y: sf.y,
+          w: sf.w,
+          h: sf.h,
+          topY: sf.baseY + sf.height + 1.5,
+          pitched: false,
+          kind: "roof_filler",
+          storyHeight: sf.baseFloorHeight || sf.height || 92,
+          lotId: sf.lotId
+        });
+      }
+    }
+    bp._simRoofSlabs = out;
+    return out;
+  }
+
+  function getSimLotWallTopMap(bp) {
+    if (!bp) return new Map();
+    if (bp._simLotWallTop) return bp._simLotWallTop;
+    const mp = new Map();
+    const curbH = getSimCurbHeight(bp);
+    for (const lot of bp.lots || []) {
+      if (!lot) continue;
+      const top = lot.type === "residential_home"
+        ? (curbH + getSimLotWallHeight(lot) - 1)
+        : (curbH + getSimLotWallHeight(lot) + 8);
+      mp.set(lot.id, top);
+    }
+    bp._simLotWallTop = mp;
+    return mp;
+  }
+
   function getSupportElevationAt(bp, x, y, currentZ, radius, activeSw, entityFloor) {
     const curbH = getSimCurbHeight(bp);
     const groundY = getSimGroundHeightAt(bp, x, y);
@@ -542,6 +653,23 @@
     let bestKind = groundY > 0.5 ? "curb" : "ground";
     let storyH = 92;
     const pad = Math.max(0, (radius || 0) * 0.45);
+    const footGrace = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.jumpFootGrace != null)
+      ? window.TF.config.TUNING.jumpFootGrace
+      : 6;
+
+    // Punch out interior stairwell openings so 2F upperFloorRect never creates an invisible floor
+    let inInteriorStairCutout = false;
+    if (bp && bp.stairwells && bp.stairwells.length) {
+      for (let i = 0; i < bp.stairwells.length; i++) {
+        const sw = bp.stairwells[i];
+        if (sw.kind !== "interior_stair") continue;
+        const fp = sw.fullFootprint || sw;
+        if (x >= fp.x && x <= fp.x + fp.w && y >= fp.y && y <= fp.y + fp.h) {
+          inInteriorStairCutout = true;
+          break;
+        }
+      }
+    }
 
     if (activeSw) {
       const t = getStairwellProgress(activeSw, x, y);
@@ -554,6 +682,18 @@
     } else if (bp && bp.stairwells && bp.stairwells.length) {
       for (let i = 0; i < bp.stairwells.length; i++) {
         const sw = bp.stairwells[i];
+        if (sw.kind === "interior_stair") {
+          const fp = sw.fullFootprint || sw;
+          if (x >= fp.x && x <= fp.x + fp.w && y >= fp.y && y <= fp.y + fp.h) {
+            const t = getStairwellProgress(sw, x, y);
+            const swY = sw.baseY + (sw.topY - sw.baseY) * t;
+            if (currentZ >= swY - 16 && swY > bestY) {
+              bestY = swY;
+              bestKind = "stair";
+              storyH = Math.max(60, (sw.topY - sw.baseY) || 92);
+            }
+          }
+        }
         if (sw.highLanding && x >= sw.highLanding.x - pad && x <= sw.highLanding.x + sw.highLanding.w + pad && y >= sw.highLanding.y - pad && y <= sw.highLanding.y + sw.highLanding.h + pad) {
           if (currentZ >= sw.topY - 16 && sw.topY > bestY) {
             bestY = sw.topY;
@@ -571,18 +711,38 @@
       }
     }
 
-    // 2F slabs (accessible upperFloorRect)
-    if (bp && bp.lots && bp.lots.length) {
+    // 2F slabs (accessible upperFloorRect, excluding interior stairwell cutouts)
+    if (!inInteriorStairCutout && bp && bp.lots && bp.lots.length) {
       for (let i = 0; i < bp.lots.length; i++) {
         const lot = bp.lots[i];
         const ur = lot.hasUpperFloor && lot.upperFloorRect;
         if (!ur) continue;
-        if (x >= ur.x - 2 && x <= ur.x + ur.w + 2 && y >= ur.y - 2 && y <= ur.y + ur.h + 2) {
+        if (x >= ur.x && x <= ur.x + ur.w && y >= ur.y && y <= ur.y + ur.h) {
           storyH = lot.storyHeight || 92;
           const topY = curbH + storyH;
-          if (((entityFloor || 0) >= 1 || currentZ >= topY - 16) && topY > bestY) {
+          if (currentZ >= topY - 16 && topY > bestY) {
             bestY = topY;
             bestKind = "upper_floor";
+          }
+        }
+      }
+    }
+
+    // Walkable roof slabs (1F roofs, 2F roofs, and skyline-filler roof caps) with indoor snap guard
+    const roofSlabs = getRoofSlabs(bp);
+    if (roofSlabs.length) {
+      const inUpperNow = (entityFloor || 0) >= 1 && Boolean(findContainingUpperLot(bp, x, y, 0));
+      for (let i = 0; i < roofSlabs.length; i++) {
+        const rs = roofSlabs[i];
+        if (rs.kind === "roof_1f" && inUpperNow) continue;
+        if (x >= rs.x - pad && x <= rs.x + rs.w + pad && y >= rs.y - pad && y <= rs.y + rs.h + pad) {
+          const rTopY = rs.pitched
+            ? (rs.eaveY + rs.ridgeH * clamp(1 - Math.abs(y - (rs.y + rs.h * 0.5)) / Math.max(1, rs.h * 0.5), 0, 1))
+            : rs.topY;
+          if (currentZ + footGrace >= rTopY && rTopY > bestY) {
+            bestY = rTopY;
+            bestKind = rs.kind;
+            storyH = rs.storyHeight || 92;
           }
         }
       }
@@ -656,19 +816,84 @@
     return { y: bestY, kind: bestKind, storyHeight: storyH };
   }
 
+  function getRoofFloorIndex(support, bp) {
+    if (!support) return null;
+    if (support.kind === "roof_1f") return 1;
+    if (support.kind === "roof_2f") return 2;
+    if (support.kind === "roof_filler") {
+      const curbH = getSimCurbHeight(bp);
+      const sh = Math.max(60, support.storyHeight || 92);
+      return Math.max(2, Math.round((support.y - curbH) / sh));
+    }
+    return null;
+  }
+
+  function getUpperWinById(bp) {
+    if (!bp) return null;
+    return bp._upperWinById || (bp._upperWinById = (() => {
+      const mp = new Map();
+      for (const uwi of bp.upperWindows || []) mp.set(uwi.id, uwi);
+      return mp;
+    })());
+  }
+
   function hasFloorAwareLOS(bp, obsX, obsY, obsFloor, tgtX, tgtY, tgtFloor, walls, smokeClouds, lockedDoors) {
     const fA = obsFloor || 0;
     const fB = tgtFloor || 0;
     if (fA === fB) {
-      const wList = fA >= 1 ? (bp && bp.upperWalls ? bp.upperWalls : []) : walls;
       const dList = (lockedDoors || []).filter((d) => (d.floor || 0) === fA);
-      return hasLineOfSight(obsX, obsY, tgtX, tgtY, wList, smokeClouds, dList);
-    }
-    if (
-      (isNearFloorTransition(bp, obsX, obsY, 72) || isNearFloorTransition(bp, tgtX, tgtY, 72)) &&
-      Math.hypot(obsX - tgtX, obsY - tgtY) <= 165
-    ) {
+      if (fA === 0) {
+        return hasLineOfSight(obsX, obsY, tgtX, tgtY, walls, smokeClouds, dList);
+      }
+      const d = dist(obsX, obsY, tgtX, tgtY);
+      const dx = d >= 1 ? (tgtX - obsX) / d : 0;
+      const dy = d >= 1 ? (tgtY - obsY) / d : 0;
+      const curbH = getSimCurbHeight(bp);
+      if (fA === 1) {
+        const wList = (bp && bp.upperWalls) ? bp.upperWalls : [];
+        if (!hasLineOfSight(obsX, obsY, tgtX, tgtY, wList, smokeClouds, dList, getUpperWinById(bp))) return false;
+        if (d >= 1 && bp && bp.skylineFillers && bp.skylineFillers.length) {
+          const checkY = curbH + 108;
+          for (let i = 0; i < bp.skylineFillers.length; i++) {
+            const sf = bp.skylineFillers[i];
+            if (sf.baseY <= checkY + 20 && sf.baseY + sf.height > checkY) {
+              if (rayRectIntersect(obsX, obsY, dx, dy, d, sf) !== null) return false;
+            }
+          }
+        }
+        return true;
+      }
+      // fA >= 2 (roof_2f / roof_filler): check smoke and tall skyline fillers intersecting this story
+      if (smokeClouds && smokeClouds.length && d >= 1) {
+        for (let i = 0; i < smokeClouds.length; i++) {
+          const s = smokeClouds[i];
+          if (rayCircleIntersect(obsX, obsY, dx, dy, d, s.x, s.y, s.r * 0.9) !== null) return false;
+        }
+      }
+      if (d >= 1 && bp && bp.skylineFillers && bp.skylineFillers.length) {
+        const checkY = curbH + fA * 92;
+        for (let i = 0; i < bp.skylineFillers.length; i++) {
+          const sf = bp.skylineFillers[i];
+          if (sf.baseY <= checkY + 20 && sf.baseY + sf.height > checkY) {
+            if (rayRectIntersect(obsX, obsY, dx, dy, d, sf) !== null) return false;
+          }
+        }
+      }
       return true;
+    }
+    // Cross-floor LOS: NEVER bridge roofs (f >= 2); only bridge 0 <-> 1 through the SAME open stairwell/FE threshold
+    if (Math.abs(fA - fB) === 1 && Math.min(fA, fB) === 0 && dist(obsX, obsY, tgtX, tgtY) <= 150 && bp && bp.stairwells && bp.stairwells.length) {
+      for (let i = 0; i < bp.stairwells.length; i++) {
+        const sw = bp.stairwells[i];
+        const aIn = obsX >= sw.x - 8 && obsX <= sw.x + sw.w + 8 && obsY >= sw.y - 8 && obsY <= sw.y + sw.h + 8;
+        const bIn = tgtX >= sw.x - 8 && tgtX <= sw.x + sw.w + 8 && tgtY >= sw.y - 8 && tgtY <= sw.y + sw.h + 8;
+        const aNear = obsX >= sw.x - 36 && obsX <= sw.x + sw.w + 36 && obsY >= sw.y - 36 && obsY <= sw.y + sw.h + 36;
+        const bNear = tgtX >= sw.x - 36 && tgtX <= sw.x + sw.w + 36 && tgtY >= sw.y - 36 && tgtY <= sw.y + sw.h + 36;
+        if ((aIn && bNear) || (bIn && aNear)) {
+          const dList0 = (lockedDoors || []).filter((d) => (d.floor || 0) === 0);
+          return hasLineOfSight(obsX, obsY, tgtX, tgtY, walls, smokeClouds, dList0);
+        }
+      }
     }
     return false;
   }
@@ -691,6 +916,8 @@
     hasFloorAwareLOS,
     breakUpperWindow,
     getSupportElevationAt,
+    getRoofSlabs,
+    getRoofFloorIndex,
     getLotAwnings
   };
 
@@ -1541,28 +1768,30 @@
     if (!state.reconDiscovered) state.reconDiscovered = new Set();
     const reconR = (window.TF.config.TUNING && window.TF.config.TUNING.reconRange) || 420;
     let added = 0;
-    const tryDiscover = (key, tx, ty) => {
+    const tryDiscover = (key, tx, ty, tFloor = 0) => {
       if (state.reconDiscovered.has(key)) return;
       if (dist(p.x, p.y, tx, ty) > reconR) return;
-      // Player recon allows peering through transparent 1F/2F windows while AI hasFloorAwareLOS remains strictly floor-gated
-      if (hasLineOfSight(p.x, p.y, tx, ty, bp.walls, state.smokeClouds, state.lockedDoors)) {
+      // Floor-gated recon LOS (prevents seeing through solid ceilings onto/from roofs)
+      if (hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, tx, ty, tFloor, bp.walls, state.smokeClouds, state.lockedDoors)) {
         state.reconDiscovered.add(key);
         added++;
       }
     };
     for (const cam of state.cameras || []) {
       if (cam.disabled) continue;
-      tryDiscover(`cam_${cam.id}`, cam.x, cam.y);
+      tryDiscover(`cam_${cam.id}`, cam.x, cam.y, cam.floor || 0);
     }
     for (const sp of bp.securityPanels || []) {
-      tryDiscover(`panel_${sp.id}`, sp.x, sp.y);
+      tryDiscover(`panel_${sp.id}`, sp.x, sp.y, sp.floor || 0);
     }
     for (const sw of bp.stairwells || []) {
-      tryDiscover(`stair_${sw.id}`, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5);
+      const scx = sw.x + sw.w * 0.5;
+      const scy = sw.y + sw.h * 0.5;
+      tryDiscover(`stair_${sw.id}`, scx, scy, (p.floor || 0) === 1 ? 1 : 0);
     }
     for (const sf of state.safes || []) {
       if (sf.unlocked) continue;
-      tryDiscover(`safe_${sf.id}`, sf.cx, sf.cy);
+      tryDiscover(`safe_${sf.id}`, sf.cx, sf.cy, sf.floor || 0);
     }
     if (added > 0) {
       state.events.push({ type: "recon_ping" });
@@ -3164,7 +3393,11 @@
     const footGrace = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.jumpFootGrace != null)
       ? window.TF.config.TUNING.jumpFootGrace
       : 6;
-    if (floor >= 1 && blueprint.upperWalls && blueprint.upperWalls.length) {
+    const wasIn2fInterior =
+      floor === 1 &&
+      !entity.onRoof &&
+      (Boolean(activeSw) || Boolean(findContainingUpperLot(blueprint, prevX, prevY, 2)) || Boolean(findContainingStairwell(blueprint, prevX, prevY, 4)));
+    if (wasIn2fInterior && blueprint.upperWalls && blueprint.upperWalls.length) {
       // Constrain Floor 1 entities to union of upperFloorRect, connected stairwells/fire escapes,
       // and broken 2F window apertures (for jumping/vaulting out or in).
       const inUpper = Boolean(findContainingUpperLot(blueprint, entity.x, entity.y, 2));
@@ -3269,6 +3502,7 @@
       }
     } else {
       const walls = blueprint.walls;
+      const lotWallTopMap = getSimLotWallTopMap(blueprint);
       const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
       for (let k = 0; k < wc.length; k++) {
         const w = walls[wc[k]];
@@ -3277,10 +3511,13 @@
           const obs = getObstacleHeightSpec(w);
           if (obs && obs.heightZ <= 54 && (entity.z || 0) + footGrace >= groundYHere + obs.heightZ) continue;
         }
-        if ((entity.z || 0) >= 84 && w.kind !== "perimeter") continue;
+        if (w.kind !== "perimeter") {
+          const wTop = (w.lotId != null && lotWallTopMap.get(w.lotId)) || 84;
+          if ((entity.z || 0) + footGrace >= wTop) continue;
+        }
         resolveCircleRect(entity, w);
       }
-      if (lockedDoors && lockedDoors.length) {
+      if (lockedDoors && lockedDoors.length && (entity.z || 0) < 84) {
         const dc = queryRectCells(getRectGrid(lockedDoors), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
         for (let k = 0; k < dc.length; k++) {
           const d = lockedDoors[dc[k]];
@@ -3290,7 +3527,9 @@
       if (!activeSw) {
         // Solid flank & back/underside base colliders block wrong-side entry on Floor 0
         for (let si = 0; si < swList.length; si++) {
-          const gc = swList[si].groundColliders;
+          const sw = swList[si];
+          if ((entity.z || 0) >= (sw.topY || 96) + 4) continue;
+          const gc = sw.groundColliders;
           if (!gc) continue;
           for (let ci = 0; ci < gc.length; ci++) resolveCircleRect(entity, gc[ci]);
         }
@@ -3300,6 +3539,41 @@
           for (let ci = 0; ci < gc.length; ci++) {
             if (gc[ci].role === "flank_l" || gc[ci].role === "flank_r") resolveCircleRect(entity, gc[ci]);
           }
+        }
+      }
+      // Airborne 2F exterior facade blocking when jumping out of a 2F window near an adjacent 2F building
+      if ((entity.z || 0) >= 70 && blueprint.upperWalls && blueprint.upperWalls.length) {
+        const uw = blueprint.upperWalls;
+        const uwc = queryRectCells(getRectGrid(uw), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+        const upperWinById = blueprint._upperWinById || (blueprint._upperWinById = (() => {
+          const mp = new Map();
+          for (const uwi of blueprint.upperWindows || []) mp.set(uwi.id, uwi);
+          return mp;
+        })());
+        for (let k = 0; k < uwc.length; k++) {
+          const w = uw[uwc[k]];
+          if (w.isLintel || w.blocksMovement === false) continue;
+          if (w.isWindowSill && w.upperWindowId) {
+            const winRef = upperWinById.get(w.upperWindowId);
+            if (winRef && winRef.broken && (entity.z || 0) >= (winRef.baseY || 96) + 8) continue;
+          }
+          const wBase = w.baseY != null ? w.baseY : 96;
+          const wTop = wBase + (w.height || 92) + 8;
+          if ((entity.z || 0) + 48 > wBase && (entity.z || 0) + footGrace < wTop) {
+            resolveCircleRect(entity, w);
+          }
+        }
+      }
+    }
+
+    // Airborne skyline-filler solid-volume blocking (both Floor 0 & Floor 1+)
+    if ((entity.z || 0) >= 70 && blueprint.skylineFillers && blueprint.skylineFillers.length) {
+      const ez = entity.z || 0;
+      const fillers = blueprint.skylineFillers;
+      for (let fi = 0; fi < fillers.length; fi++) {
+        const sf = fillers[fi];
+        if (ez + 48 > sf.baseY && ez + footGrace < sf.baseY + sf.height) {
+          resolveCircleRect(entity, sf);
         }
       }
     }
@@ -3343,13 +3617,15 @@
           }
           // Otherwise reject wrong-side entry: keep current floor & elevation unchanged
         } else if ((entity.floor || 0) >= 1) {
-          const lot = findContainingUpperLot(blueprint, entity.x, entity.y, 4);
-          if (lot) {
-            const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
-            entity.elevation = curbH + (lot.storyHeight || 92);
-          } else {
-            entity.floor = 0;
-            entity.elevation = null;
+          if (!entity.onRoof && entity.grounded !== false && (entity.floor || 0) === 1) {
+            const lot = findContainingUpperLot(blueprint, entity.x, entity.y, 4);
+            if (lot) {
+              const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+              entity.elevation = curbH + (lot.storyHeight || 92);
+            } else {
+              entity.floor = 0;
+              entity.elevation = null;
+            }
           }
         } else {
           entity.elevation = null;
@@ -3377,7 +3653,7 @@
       const d = dist(cam.x, cam.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
       if (d <= cam.range && Math.abs(angleDiff(cam.angle, angToP)) <= (cam.halfAngle || 0.34)) {
-        if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+        if (hasFloorAwareLOS(bp, cam.x, cam.y, cam.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) {
           return { kind: "camera", entity: cam };
         }
       }
@@ -3406,7 +3682,7 @@
       const d = dist(cam.x, cam.y, p.x, p.y);
       const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
       if (d <= cam.range && Math.abs(angleDiff(cam.angle, angToP)) <= (cam.halfAngle || 0.34)) {
-        if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+        if (hasFloorAwareLOS(bp, cam.x, cam.y, cam.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) {
           return { kind: "camera", entity: cam };
         }
       }
@@ -3416,7 +3692,7 @@
       if (civ === excludeCiv || civ.dead || civ.knockoutTimer > 0) continue;
       if (
         dist(civ.x, civ.y, p.x, p.y) <= TUNING.civDetectRange &&
-        hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
+        hasFloorAwareLOS(bp, civ.x, civ.y, civ.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)
       ) {
         return { kind: "civilian", entity: civ };
       }
@@ -3442,7 +3718,7 @@
       if (d > range) continue;
       const angToCiv = Math.atan2(civ.y - p.y, civ.x - p.x);
       if (Math.abs(angleDiff(p.angle, angToCiv)) > halfAngle) continue;
-      if (!hasLineOfSight(p.x, p.y, civ.x, civ.y, bp.walls, state.smokeClouds, state.lockedDoors)) continue;
+      if (!hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, civ.x, civ.y, civ.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) continue;
 
       const wasCalm = civ.scaredTimer <= 0;
       const wasCalling = civ.calling;
@@ -3466,15 +3742,16 @@
     }
   }
 
-  function alertCiviliansOnTheft(state, lotId, thiefX, thiefY) {
+  function alertCiviliansOnTheft(state, lotId, thiefX, thiefY, thiefFloor) {
+    const tFloor = thiefFloor != null ? thiefFloor : ((state.players && state.players[0] && state.players[0].floor) || 0);
     for (const civ of state.civilians) {
       if (civ.dead || civ.knockoutTimer > 0) continue;
       if (civ.scaredTimer > 0) continue; // Intimidated -> stays quiet for 10s cooldown
       if (civ.callCooldown > 0 || civ.calling) continue;
       const d = dist(civ.x, civ.y, thiefX, thiefY);
       if (d > 340) continue;
-      // Must have unobstructed line of sight (blocked by walls, smoke, and locked doors)
-      if (!hasLineOfSight(civ.x, civ.y, thiefX, thiefY, state.blueprint.walls, state.smokeClouds, state.lockedDoors)) continue;
+      // Must have unobstructed floor-aware line of sight (blocked by ceilings, walls, smoke, and locked doors)
+      if (!hasFloorAwareLOS(state.blueprint, civ.x, civ.y, civ.floor || 0, thiefX, thiefY, tFloor, state.blueprint.walls, state.smokeClouds, state.lockedDoors)) continue;
       if (civ.lotId !== lotId && d > 220) continue;
       civ.calling = true;
       state.committedCrime = true;
@@ -3727,13 +4004,26 @@
       }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
-      if (!state.lockedDoors[i].locked) continue;
-      const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, state.lockedDoors[i]);
+      const ld = state.lockedDoors[i];
+      if (!ld.locked || (ld.floor || 0) !== pFloor) continue;
+      const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, ld);
       if (t !== null && t < endDist) {
         endDist = t;
         hitWindow = null;
+        hitUpperWindow = null;
       }
     }
+
+    const sameOrStairFloor = (ent) => {
+      const ef = ent.floor || 0;
+      if (ef === pFloor) return true;
+      if (Math.abs(ef - pFloor) === 1 && Math.min(ef, pFloor) === 0) {
+        const swA = findContainingStairwell(bp, p.x, p.y, 4);
+        const swB = findContainingStairwell(bp, ent.x, ent.y, 4);
+        return Boolean(swA && swB && swA.id === swB.id);
+      }
+      return false;
+    };
 
     // Check active cameras, alive civilians, alive cops, and hideout shooting targets along ray
     let hitCam = null;
@@ -3754,7 +4044,7 @@
       }
     } else {
       for (const cam of state.cameras) {
-        if (cam.disabled) continue;
+        if (cam.disabled || !sameOrStairFloor(cam)) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cam.x, cam.y, TUNING.cameraHitRadius);
         if (t !== null && t < bestHitT) {
           bestHitT = t;
@@ -3764,7 +4054,7 @@
         }
       }
       for (const civ of state.civilians) {
-        if (civ.dead || civ.knockoutTimer > 0) continue;
+        if (civ.dead || civ.knockoutTimer > 0 || !sameOrStairFloor(civ)) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, civ.x, civ.y, TUNING.civHitRadius);
         if (t !== null && t < bestHitT) {
           bestHitT = t;
@@ -3774,7 +4064,7 @@
         }
       }
       for (const rc of state.roamingCivs || []) {
-        if (rc.dead || rc.knockoutTimer > 0) continue;
+        if (rc.dead || rc.knockoutTimer > 0 || !sameOrStairFloor(rc)) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, rc.x, rc.y, TUNING.civHitRadius);
         if (t !== null && t < bestHitT) {
           bestHitT = t;
@@ -3784,7 +4074,7 @@
         }
       }
       for (const cop of state.cops) {
-        if (cop.dead || cop.knockoutTimer > 0) continue;
+        if (cop.dead || cop.knockoutTimer > 0 || !sameOrStairFloor(cop)) continue;
         const t = rayCircleIntersect(p.x, p.y, dx, dy, bestHitT, cop.x, cop.y, TUNING.copHitRadius);
         if (t !== null && t < bestHitT) {
           bestHitT = t;
@@ -4108,14 +4398,29 @@
     }
     const baseGroundY = getSimGroundHeightAt(bp, p.x, p.y);
     const support = getSupportElevationAt(bp, p.x, p.y, p.z, p.radius, activeSwAfter, p.floor || 0);
+    const syncPlayerFloorFromSupport = (sup) => {
+      const roofF = getRoofFloorIndex(sup, bp);
+      if (roofF !== null) {
+        p.floor = roofF;
+        p.onRoof = true;
+      } else if (sup.kind === "upper_floor" || sup.kind === "stair_high" || sup.kind === "fire_escape_high") {
+        p.floor = 1;
+        p.onRoof = false;
+      } else if (sup.kind === "ground" || sup.kind === "curb" || sup.kind === "stair_low" || sup.kind === "fire_escape_low") {
+        p.floor = 0;
+        p.onRoof = false;
+      }
+    };
     if (p.grounded) {
       if (activeSwAfter) {
         p.z = support.y;
         p.fallStartY = support.y;
         p.vz = 0;
+        p.onRoof = false;
       } else if (support.y < p.z - 6) {
         // Walked off a ledge: start falling cleanly from current elevation
         p.grounded = false;
+        p.onRoof = false;
         p.fallStartY = p.z;
         p.fallStoryHeight = Math.max(p.fallStoryHeight || 92, support.storyHeight || 92);
       } else {
@@ -4123,6 +4428,7 @@
         p.fallStartY = support.y;
         p.fallStoryHeight = support.storyHeight || 92;
         p.vz = 0;
+        syncPlayerFloorFromSupport(support);
       }
     }
     if (!p.grounded) {
@@ -4139,6 +4445,17 @@
         p.grounded = true;
         p.fallStartY = support.y;
         p.fallStoryHeight = support.storyHeight || 92;
+        if (!activeSwAfter && support.kind === "stair") {
+          const landSw = findContainingStairwell(bp, p.x, p.y, 0);
+          if (landSw && landSw.kind === "interior_stair") {
+            p.activeStairId = landSw.id;
+            p.stairProgress = getStairwellProgress(landSw, p.x, p.y);
+            p.floor = p.stairProgress >= 0.5 ? 1 : 0;
+            p.onRoof = false;
+          }
+        } else {
+          syncPlayerFloorFromSupport(support);
+        }
         if (!bp.isHideout && dropDelta > fatalMin) {
           p.hp = 0;
           p.elevation = support.y > baseGroundY + 0.5 || (p.floor || 0) >= 1 ? support.y : null;
@@ -4381,7 +4698,7 @@
     for (const civ of state.civilians) {
       if (civ.dead || civ.knockoutTimer > 0) continue;
       const d = dist(p.x, p.y, civ.x, civ.y);
-      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, civ.x, civ.y, bp.walls, [], state.lockedDoors)) {
+      if (d <= bestKnockoutD && hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, civ.x, civ.y, civ.floor || 0, bp.walls, [], state.lockedDoors)) {
         bestKnockoutD = d;
         bestKnockoutCiv = civ;
         bestKnockoutIsCop = false;
@@ -4390,7 +4707,7 @@
     for (const rc of state.roamingCivs || []) {
       if (rc.dead || rc.knockoutTimer > 0) continue;
       const d = dist(p.x, p.y, rc.x, rc.y);
-      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, rc.x, rc.y, bp.walls, [], state.lockedDoors)) {
+      if (d <= bestKnockoutD && hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, rc.x, rc.y, rc.floor || 0, bp.walls, [], state.lockedDoors)) {
         bestKnockoutD = d;
         bestKnockoutCiv = rc;
         bestKnockoutIsCop = false;
@@ -4399,7 +4716,7 @@
     for (const cop of state.cops || []) {
       if (cop.dead || cop.knockoutTimer > 0) continue;
       const d = dist(p.x, p.y, cop.x, cop.y);
-      if (d <= bestKnockoutD && hasLineOfSight(p.x, p.y, cop.x, cop.y, bp.walls, [], state.lockedDoors)) {
+      if (d <= bestKnockoutD && hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, cop.x, cop.y, cop.floor || 0, bp.walls, [], state.lockedDoors)) {
         bestKnockoutD = d;
         bestKnockoutCiv = cop;
         bestKnockoutIsCop = true;
@@ -5154,7 +5471,7 @@
         const angToP = Math.atan2(p.y - cam.y, p.x - cam.x);
         const halfAng = cam.halfAngle || 0.34;
         if (Math.abs(angleDiff(cam.angle, angToP)) <= halfAng) {
-          if (hasLineOfSight(cam.x, cam.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+          if (hasFloorAwareLOS(bp, cam.x, cam.y, cam.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors)) {
             const activeCrime =
               state.committedCrime ||
               p.aiming ||
@@ -5240,7 +5557,7 @@
       if (!civ.calling && civ.callCooldown <= 0) {
         const seesP =
           dist(civ.x, civ.y, p.x, p.y) <= TUNING.civDetectRange &&
-          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+          hasFloorAwareLOS(bp, civ.x, civ.y, civ.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors);
         if (seesP) {
           if (hardAlert) {
             // Exposed loot (even in Public), active crime, drawn weapon, or High-Security trespass skips soft bounce!
@@ -5309,7 +5626,7 @@
     const angToP = Math.atan2(p.y - civ.y, p.x - civ.x);
     const inCone = Math.abs(angleDiff(civ.angle, angToP)) <= (vCfg.halfAngle || 0.96) || d <= (vCfg.peripheralRange || 44);
     if (!inCone) return false;
-    return hasLineOfSight(civ.x, civ.y, p.x, p.y, state.blueprint.walls, state.smokeClouds, state.lockedDoors);
+    return hasFloorAwareLOS(state.blueprint, civ.x, civ.y, civ.floor || 0, p.x, p.y, p.floor || 0, state.blueprint.walls, state.smokeClouds, state.lockedDoors);
   }
 
   function isPlayerCommittingCrimeForWitness(state, p, distToP, effRange) {
@@ -5951,26 +6268,63 @@
     let endDist = TUNING.copGunRange;
 
     let hitWindow = null;
-    for (let i = 0; i < bp.walls.length; i++) {
-      const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
-      const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
-      if (t !== null && t < endDist) {
-        endDist = t;
-        hitWindow = w.kind === "window" ? w : null;
+    let hitUpperWindow = null;
+    const copFloor = cop.floor || 0;
+    const pFloor = p.floor || 0;
+    if (copFloor >= 1 && bp.upperWindows && bp.upperWindows.length) {
+      for (let i = 0; i < (bp.upperWalls || []).length; i++) {
+        const w = bp.upperWalls[i];
+        if (w.isLintel || w.isWindowSill || w.blocksBullets === false) continue;
+        const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitWindow = null;
+          hitUpperWindow = null;
+        }
+      }
+      for (let i = 0; i < bp.upperWindows.length; i++) {
+        const uw = bp.upperWindows[i];
+        if (uw.broken) continue;
+        const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, uw);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitUpperWindow = uw;
+          hitWindow = null;
+        }
+      }
+    } else {
+      for (let i = 0; i < bp.walls.length; i++) {
+        const w = bp.walls[i];
+        if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
+        const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitWindow = w.kind === "window" ? w : null;
+        }
       }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
-      if (!state.lockedDoors[i].locked) continue;
-      const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, state.lockedDoors[i]);
+      const ld = state.lockedDoors[i];
+      if (!ld.locked || (ld.floor || 0) !== copFloor) continue;
+      const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, ld);
       if (t !== null && t < endDist) {
         endDist = t;
         hitWindow = null;
+        hitUpperWindow = null;
       }
     }
 
+    const canHitPlayerFloor =
+      copFloor === pFloor ||
+      (Math.abs(copFloor - pFloor) === 1 &&
+        Math.min(copFloor, pFloor) === 0 &&
+        (() => {
+          const swA = findContainingStairwell(bp, cop.x, cop.y, 4);
+          const swB = findContainingStairwell(bp, p.x, p.y, 4);
+          return Boolean(swA && swB && swA.id === swB.id);
+        })());
     let hitPlayer = false;
-    const hitT = rayCircleIntersect(cop.x, cop.y, sdx, sdy, endDist, p.x, p.y, p.radius + 2);
+    const hitT = canHitPlayerFloor ? rayCircleIntersect(cop.x, cop.y, sdx, sdy, endDist, p.x, p.y, p.radius + 2) : null;
     if (hitT !== null && hitT < endDist) {
       endDist = hitT;
       hitPlayer = true;
@@ -5984,6 +6338,8 @@
         addPopup(state, p.x, p.y - 24, `-${TUNING.copBulletDamage} HP`, "#ef4444");
         state.events.push({ type: "player_hit" });
       }
+    } else if (hitUpperWindow) {
+      breakUpperWindow(state, hitUpperWindow, cop.x + sdx * endDist, cop.y + sdy * endDist, sdx, sdy);
     } else if (hitWindow) {
       breakWindow(state, hitWindow, cop.x + sdx * endDist, cop.y + sdy * endDist, sdx, sdy);
     }
@@ -5993,8 +6349,8 @@
       y1: cop.y + sdy * (cop.radius + 8),
       x2: cop.x + sdx * endDist,
       y2: cop.y + sdy * endDist,
-      hit: hitPlayer || !!hitWindow,
-      hitKind: hitPlayer ? "player" : hitWindow ? "window" : "cop_shot",
+      hit: hitPlayer || !!hitWindow || !!hitUpperWindow,
+      hitKind: hitPlayer ? "player" : (hitWindow || hitUpperWindow) ? "window" : "cop_shot",
       life: 0.16,
       maxLife: 0.16
     });
@@ -6326,6 +6682,7 @@
       if (
         (cop.state === "chase" || cop.state === "investigate") &&
         bp.stairwells && bp.stairwells.length &&
+        copDesiredFloor <= 1 &&
         (cop.floor || 0) !== copDesiredFloor
       ) {
         let bestSw = null;
@@ -6458,6 +6815,7 @@
         dToP <= TUNING.copGunRange &&
         !cop.breachDoorId;
       if (canShootPlayer) {
+        if ((cop.floor || 0) >= 1) speed = 0;
         cop.hasNightstickDrawn = false;
         cop.nightstickState = "idle";
         cop.nightstickTimer = 0;
@@ -7608,6 +7966,8 @@
     hasFloorAwareLOS,
     breakUpperWindow,
     getSupportElevationAt,
+    getRoofSlabs,
+    getRoofFloorIndex,
     getLotAwnings,
     getZoneTierAt,
     getStolenPhysicalCount,
