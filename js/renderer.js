@@ -226,19 +226,22 @@
       side: THREE.DoubleSide
     });
     const cloudPlaneGeo = new THREE.PlaneGeometry(1800, 760);
-    const skyClouds = new THREE.Group();
+    const skyClouds = new THREE.InstancedMesh(cloudPlaneGeo, cloudMat, 16);
+    const _cloudDummy = new THREE.Object3D();
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2 + sRand() * 0.3;
       const dist = 3600 + sRand() * 1600;
       const h = 900 + sRand() * 1300;
-      const cm = new THREE.Mesh(cloudPlaneGeo, cloudMat);
-      cm.position.set(Math.cos(ang) * dist, h, Math.sin(ang) * dist);
-      cm.lookAt(0, h * 0.3, 0);
+      _cloudDummy.position.set(Math.cos(ang) * dist, h, Math.sin(ang) * dist);
+      _cloudDummy.lookAt(0, h * 0.3, 0);
       const sc = 0.75 + sRand() * 0.85;
-      cm.scale.set(sc, sc * 0.75, 1);
-      cm.renderOrder = -9;
-      skyClouds.add(cm);
+      _cloudDummy.scale.set(sc, sc * 0.75, 1);
+      _cloudDummy.updateMatrix();
+      skyClouds.setMatrixAt(i, _cloudDummy.matrix);
     }
+    skyClouds.instanceMatrix.needsUpdate = true;
+    skyClouds.renderOrder = -9;
+    skyClouds.frustumCulled = false;
     skyGroup.add(skyClouds);
 
     // 5. Sun disc with warm atmospheric glow (for dawn, day, dusk)
@@ -507,8 +510,8 @@
     let fpsBobPhase = 0;
     let fpsBobAmp = 0;
     let fpsBobSpeed = 9.5;
-    let currentWidth = 1280;
-    let currentHeight = 720;
+    let currentWidth = 0;
+    let currentHeight = 0;
     let viewmodelRecoil = 0;
     let lastMuzzleCount = 0;
     let lastGunCooldown = 0;
@@ -552,6 +555,7 @@
       cloned.wrapS = THREE.RepeatWrapping;
       cloned.wrapT = THREE.RepeatWrapping;
       cloned.repeat.set(Math.max(1, w / tileWorldSize), Math.max(1, h / tileWorldSize));
+      trackDisposable(cloned);
       return new THREE.MeshLambertMaterial({
         map: cloned,
         emissive: extra.emissive != null ? extra.emissive : 0x000000,
@@ -3069,13 +3073,22 @@
     // Track disposable objects created per blueprint rebuild
     let cachedBlueprint = null;
     let blueprintDisposables = [];
-    let windowPanes = []; // { wall, mesh }
+    let windowPanes = []; // { wall, instId, px, pz, vis }
+    let windowPanesBm = null;
     let upperWindowGlassIm = null;
     let upperWindowGlassEntries = []; // { win, idx, hidden }
     let curbStaticCullList = []; // unbatched static curb meshes culled beyond 2400u
     let animatedLights = []; // { x, y, z, color, intensity, distance, kind, phase }
     let vanBeacons = []; // { mesh, phase }
     let signalHeads = []; // { pr, mat }
+    let crosswalkWalkIm = null;
+    let crosswalkWaitIm = null;
+    let crosswalkDualEntries = []; // { pr, idx, lastWalkLit, lastWaitLit }
+    let fountainDropIm = null;
+    const _sigWalkLitCol = new THREE.Color(0x67e8f9);
+    const _sigWalkDimCol = new THREE.Color(0x162630);
+    const _sigWaitLitCol = new THREE.Color(0xfb923c);
+    const _sigWaitDimCol = new THREE.Color(0x2b1810);
     let flickeringStreetlights = []; // { bulbMat, glowMat, baseGlowOpacity, lightEntry, baseIntensity, seed }
     let flickeringSigns = []; // { mat, haloMat, baseHaloOpacity, seed }
     let fountainAnims = []; // { x, y, r, waterDisc, ripples, droplets, streams }
@@ -3097,16 +3110,27 @@
 
     const taperedTrunkGeo = new THREE.CylinderGeometry(0.76, 1.08, 1, 10);
 
-    // Static InstancedMesh batcher (dramatically lowers draw calls in City & Debug City)
+    // Ensure every geometry in batchGeos is indexed for THREE.BatchedMesh compatibility (r188)
+    function ensureIndexedGeo(geo) {
+      if (!geo || geo.index) return geo;
+      const count = geo.attributes && geo.attributes.position ? geo.attributes.position.count : 0;
+      if (count <= 0) return geo;
+      const idx = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+      for (let i = 0; i < count; i++) idx[i] = i;
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      return geo;
+    }
+
+    // Static BatchedMesh batcher (merges shared unit geometries per material with per-object frustum culling)
     const batchGeos = {
-      box: unitBoxGeo,
-      plane: unitPlaneGeo,
-      cyl: unitCylGeo,
-      trunk: taperedTrunkGeo,
-      sphere: lowPolySphereGeo,
-      cone: lowPolyConeGeo,
-      dome: domeCapGeo,
-      oct: unitOctGeo
+      box: ensureIndexedGeo(unitBoxGeo),
+      plane: ensureIndexedGeo(unitPlaneGeo),
+      cyl: ensureIndexedGeo(unitCylGeo),
+      trunk: ensureIndexedGeo(taperedTrunkGeo),
+      sphere: ensureIndexedGeo(lowPolySphereGeo),
+      cone: ensureIndexedGeo(lowPolyConeGeo),
+      dome: ensureIndexedGeo(domeCapGeo),
+      oct: ensureIndexedGeo(unitOctGeo)
     };
     const geoKeyByUuid = new Map();
     for (const [k, g] of Object.entries(batchGeos)) {
@@ -3188,15 +3212,16 @@
     }
 
     function queueStaticMatrix(geoKey, mat, matrix, renderOrder = 0) {
-      const key = `${geoKey}_${mat.uuid}_${renderOrder}`;
+      const key = `${mat.uuid}_${renderOrder}`;
       let b = staticBatches.get(key);
       if (!b) {
-        b = { geo: batchGeos[geoKey], mat, renderOrder, matrices: [] };
+        b = { mat, renderOrder, entries: [], geoKeys: new Set() };
         staticBatches.set(key, b);
       }
       const mc = matrix.clone();
       if (activeBuildY !== 0) mc.elements[13] += activeBuildY;
-      b.matrices.push(mc);
+      b.entries.push({ geoKey, matrix: mc });
+      b.geoKeys.add(geoKey);
     }
 
     function bakeGroupToStaticBatches(group) {
@@ -3221,10 +3246,10 @@
     }
 
     function queueStaticInstance(geoKey, mat, px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0, renderOrder = 0) {
-      const key = `${geoKey}_${mat.uuid}_${renderOrder}`;
+      const key = `${mat.uuid}_${renderOrder}`;
       let b = staticBatches.get(key);
       if (!b) {
-        b = { geo: batchGeos[geoKey], mat, renderOrder, matrices: [] };
+        b = { mat, renderOrder, entries: [], geoKeys: new Set() };
         staticBatches.set(key, b);
       }
       const m = new THREE.Matrix4();
@@ -3233,23 +3258,65 @@
       batchQuat.setFromEuler(batchEuler);
       batchScale.set(sx, sy, sz);
       m.compose(batchPos, batchQuat, batchScale);
-      b.matrices.push(m);
+      b.entries.push({ geoKey, matrix: m });
+      b.geoKeys.add(geoKey);
     }
 
     function flushStaticBatches() {
+      let bmCount = 0;
+      let imFallbackCount = 0;
       for (const b of staticBatches.values()) {
-        const count = b.matrices.length;
+        const count = b.entries.length;
         if (!count) continue;
-        const im = new THREE.InstancedMesh(b.geo, b.mat, count);
-        for (let i = 0; i < count; i++) {
-          im.setMatrixAt(i, b.matrices[i]);
+        // Keep tiny single-geometry buckets on InstancedMesh to avoid BatchedMesh internal texture/geometry overhead
+        if (b.geoKeys.size === 1 && count <= 4) {
+          const onlyGeoKey = b.geoKeys.values().next().value;
+          const im = new THREE.InstancedMesh(batchGeos[onlyGeoKey], b.mat, count);
+          for (let i = 0; i < count; i++) {
+            im.setMatrixAt(i, b.entries[i].matrix);
+          }
+          im.instanceMatrix.needsUpdate = true;
+          im.computeBoundingBox();
+          im.computeBoundingSphere();
+          im.frustumCulled = true;
+          im.matrixAutoUpdate = false;
+          im.updateMatrix();
+          if (b.renderOrder) im.renderOrder = b.renderOrder;
+          worldGroup.add(im);
+          trackDisposable(im);
+          imFallbackCount++;
+          continue;
         }
-        im.instanceMatrix.needsUpdate = true;
-        im.frustumCulled = false;
-        if (b.renderOrder) im.renderOrder = b.renderOrder;
-        worldGroup.add(im);
-        trackDisposable(im);
+        let maxVertexCount = 0;
+        let maxIndexCount = 0;
+        for (const gk of b.geoKeys) {
+          const g = batchGeos[gk];
+          maxVertexCount += g.attributes.position.count;
+          maxIndexCount += g.index.count;
+        }
+        const bm = new THREE.BatchedMesh(count, maxVertexCount, maxIndexCount, b.mat);
+        const geoIdByKey = new Map();
+        for (const gk of b.geoKeys) {
+          geoIdByKey.set(gk, bm.addGeometry(batchGeos[gk]));
+        }
+        for (let i = 0; i < count; i++) {
+          const e = b.entries[i];
+          const instId = bm.addInstance(geoIdByKey.get(e.geoKey));
+          bm.setMatrixAt(instId, e.matrix);
+        }
+        bm.perObjectFrustumCulled = true;
+        bm.sortObjects = Boolean(b.mat && b.mat.transparent);
+        bm.computeBoundingBox();
+        bm.computeBoundingSphere();
+        bm.frustumCulled = true;
+        bm.matrixAutoUpdate = false;
+        bm.updateMatrix();
+        if (b.renderOrder) bm.renderOrder = b.renderOrder;
+        worldGroup.add(bm);
+        trackDisposable(bm);
+        bmCount++;
       }
+      window.TF._lastStaticBatchSplit = { batchedMesh: bmCount, instancedSmall: imFallbackCount };
       staticBatches.clear();
     }
 
@@ -3550,12 +3617,17 @@
       }
       blueprintDisposables = [];
       windowPanes = [];
+      windowPanesBm = null;
       upperWindowGlassIm = null;
       upperWindowGlassEntries = [];
       curbStaticCullList = [];
       animatedLights = [];
       vanBeacons = [];
       signalHeads = [];
+      crosswalkWalkIm = null;
+      crosswalkWaitIm = null;
+      crosswalkDualEntries = [];
+      fountainDropIm = null;
       flickeringStreetlights = [];
       flickeringSigns = [];
       emissiveSigns = [];
@@ -5231,7 +5303,7 @@
           // Roof slab / ceiling
           if (lot.type === "hideout_tent") {
             const tentRoofMat = getSimpleMat("tentRoof", 0x6b7f5d, { roughness: 0.95, side: THREE.DoubleSide });
-            const ridge = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), tentRoofMat);
+            const ridge = new THREE.Mesh(trackDisposable(new THREE.ConeGeometry(1, 1, 4)), tentRoofMat);
             ridge.position.set(br.x + br.w / 2, wallH + 18, br.y + br.h / 2);
             ridge.rotation.y = Math.PI / 4;
             ridge.scale.set(br.w * 0.75, 36, br.h * 0.75);
@@ -5414,10 +5486,10 @@
               }
               return false;
             };
-            const ovN = hasNeighborSide("N") ? 0 : 2;
-            const ovS = hasNeighborSide("S") ? 0 : 2;
-            const ovW = hasNeighborSide("W") ? 0 : 2;
-            const ovE = hasNeighborSide("E") ? 0 : 2;
+            const ovN = hasNeighborSide("N") ? 0 : 1;
+            const ovS = hasNeighborSide("S") ? 0 : 1;
+            const ovW = hasNeighborSide("W") ? 0 : 1;
+            const ovE = hasNeighborSide("E") ? 0 : 1;
             addBox(worldGroup, br.x - ovW, wallH, br.y - ovN, br.w + ovW + ovE, 8, br.h + ovN + ovS, roofMat);
             const hasTroffers = !arch || arch.hasCeilingTroffers;
             if (hasTroffers) {
@@ -5465,13 +5537,13 @@
             }
             // Roof cornice overhang beneath parapet (split cleanly around interior seam edges on multi-part buildings)
             const cSegsN = subtractSpan(br.x - 4, br.x + br.w + 4, "N");
-            for (const [s0, s1] of cSegsN) addBox(worldGroup, s0, wallH - 3.5, br.y - 4, s1 - s0, 2.5, 4.5, corniceMat);
+            for (const [s0, s1] of cSegsN) addBox(worldGroup, s0, wallH - 3.6, br.y - 4, s1 - s0, 2.4, 4.5, corniceMat);
             const cSegsS = subtractSpan(br.x - 4, br.x + br.w + 4, "S");
-            for (const [s0, s1] of cSegsS) addBox(worldGroup, s0, wallH - 3.5, br.y + br.h - 0.5, s1 - s0, 2.5, 4.5, corniceMat);
+            for (const [s0, s1] of cSegsS) addBox(worldGroup, s0, wallH - 3.6, br.y + br.h - 0.5, s1 - s0, 2.4, 4.5, corniceMat);
             const cSegsW = subtractSpan(br.y + 0.5, br.y + br.h - 0.5, "W");
-            for (const [s0, s1] of cSegsW) addBox(worldGroup, br.x - 4, wallH - 3.5, s0, 4.5, 2.5, Math.max(0, s1 - s0), corniceMat);
+            for (const [s0, s1] of cSegsW) addBox(worldGroup, br.x - 4, wallH - 3.6, s0, 4.5, 2.4, Math.max(0, s1 - s0), corniceMat);
             const cSegsE = subtractSpan(br.y + 0.5, br.y + br.h - 0.5, "E");
-            for (const [s0, s1] of cSegsE) addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.5, s0, 4.5, 2.5, Math.max(0, s1 - s0), corniceMat);
+            for (const [s0, s1] of cSegsE) addBox(worldGroup, br.x + br.w - 0.5, wallH - 3.6, s0, 4.5, 2.4, Math.max(0, s1 - s0), corniceMat);
 
             // Helper to draw all 4 parapet sides with clean butt joints and zero interior seam overlap
             const addParapetRing = (y0, h, proud, thick, matN, matS, matW, matE, preferWE = false) => {
@@ -5486,8 +5558,8 @@
             };
 
             if (bandVariant === "A") {
-              // Variant A: Full accent band (muted emissive on Tier 1/2)
-              addParapetRing(wallH - 1, 3.5, 3, 4, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+              // Variant A: Full accent band (cleanly proud of br - 1.0 roof slab)
+              addParapetRing(wallH - 1.0, 3.6, 3.6, 2.2, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
             } else if (bandVariant === "B") {
               // Variant B: Segmented / front-only accent band on door-facing facades
               const matchDoorSides = (doorsList) => {
@@ -5509,7 +5581,7 @@
               }
               const preferWE = (frontSides.W || frontSides.E) && !frontSides.N && !frontSides.S;
               addParapetRing(
-                wallH - 1, 3.5, 3, 4,
+                wallH - 1.0, 3.6, 3.6, 2.2,
                 frontSides.N ? accentRoofMat : copingMat,
                 frontSides.S ? accentRoofMat : copingMat,
                 frontSides.W ? accentRoofMat : copingMat,
@@ -5517,16 +5589,16 @@
                 preferWE
               );
             } else if (bandVariant === "C") {
-              // Variant C: Double / stepped fascia trim with recessed accent beneath tall dark coping parapet
-              addParapetRing(wallH - 1.0, 1.8, 2.6, 3.2, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
-              addParapetRing(wallH + 0.8, 4.4, 3.6, 4.4, copingMat, copingMat, copingMat, copingMat);
+              // Variant C: Double / stepped fascia trim with clean vertical/outward clearance (no coplanar shimmer)
+              addParapetRing(wallH - 1.0, 2.0, 3.4, 2.0, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+              addParapetRing(wallH + 1.15, 4.0, 4.0, 2.4, copingMat, copingMat, copingMat, copingMat);
               if (tier === 3 || (lotSeed & 1) === 1) {
-                addParapetRing(wallH + 5.2, 1.2, 3.0, 3.6, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
+                addParapetRing(wallH + 5.3, 2.0, 3.6, 2.2, accentRoofMat, accentRoofMat, accentRoofMat, accentRoofMat);
               }
             } else {
-              // Variant D: Plain / unlit weathered dark coping parapet + slim upper lip
-              addParapetRing(wallH - 1.0, 4.6, 3.4, 4.2, copingMat, copingMat, copingMat, copingMat);
-              addParapetRing(wallH + 3.6, 1.4, 4.0, 4.6, mutedTrimMat, mutedTrimMat, mutedTrimMat, mutedTrimMat);
+              // Variant D: Plain / unlit weathered dark coping parapet + upper lip
+              addParapetRing(wallH - 1.0, 4.4, 3.8, 2.2, copingMat, copingMat, copingMat, copingMat);
+              addParapetRing(wallH + 3.55, 1.8, 4.2, 2.4, mutedTrimMat, mutedTrimMat, mutedTrimMat, mutedTrimMat);
             }
 
             // Rooftop mechanical cluster: louvered HVAC units with fan grills, ducts, vents, hatch & downspout
@@ -6423,6 +6495,7 @@
         return false;
       }
 
+      const windowPaneSpecs = [];
       for (let i = 0; i < (bp.walls || []).length; i++) {
         const w = bp.walls[i];
         if (w.kind === "water") continue;
@@ -6478,19 +6551,15 @@
                 addBox(worldGroup, shOff, 24, w.y + w.h + 1.0, 1.6, 36, 8.2, resShutterMat);
               }
             }
-            const pane = new THREE.Mesh(unitBoxGeo, glassMat);
-            if (horiz) {
-              pane.position.set(w.x + w.w / 2, 42, w.y + w.h / 2);
-              pane.scale.set(Math.max(1, w.w - 4), 34, 2.2);
-            } else {
-              pane.position.set(w.x + w.w / 2, 42, w.y + w.h / 2);
-              pane.scale.set(2.2, 34, Math.max(1, w.h - 4));
-            }
-            pane.renderOrder = 2;
-            pane.userData.dynamicVis = true;
-            pane.visible = !w.broken;
-            curbLevelGroup.add(pane);
-            windowPanes.push({ wall: w, mesh: pane });
+            windowPaneSpecs.push({
+              wall: w,
+              px: w.x + w.w / 2,
+              py: 42,
+              pz: w.y + w.h / 2,
+              sx: horiz ? Math.max(1, w.w - 4) : 2.2,
+              sy: 34,
+              sz: horiz ? 2.2 : Math.max(1, w.h - 4)
+            });
             continue;
           }
 
@@ -6587,19 +6656,15 @@
           }
 
           // See-through transparent glass pane (hidden immediately when w.broken === true)
-          const pane = new THREE.Mesh(unitBoxGeo, glassMat);
-          if (horiz) {
-            pane.position.set(w.x + w.w / 2, 40, w.y + w.h / 2);
-            pane.scale.set(Math.max(1, w.w - 4), 60, 2.5);
-          } else {
-            pane.position.set(w.x + w.w / 2, 40, w.y + w.h / 2);
-            pane.scale.set(2.5, 60, Math.max(1, w.h - 4));
-          }
-          pane.renderOrder = 2;
-          pane.userData.dynamicVis = true;
-          pane.visible = !w.broken;
-          curbLevelGroup.add(pane);
-          windowPanes.push({ wall: w, mesh: pane });
+          windowPaneSpecs.push({
+            wall: w,
+            px: w.x + w.w / 2,
+            py: 40,
+            pz: w.y + w.h / 2,
+            sx: horiz ? Math.max(1, w.w - 4) : 2.5,
+            sy: 60,
+            sz: horiz ? 2.5 : Math.max(1, w.h - 4)
+          });
         } else if (w.kind === "building") {
           const lot = findLotAt(bp.lots || [], w.x + w.w / 2, w.y + w.h / 2, w.lotId);
           const wallH = getInteriorWallHeight(lot, w);
@@ -7118,6 +7183,40 @@
             }
           }
         }
+      }
+
+      // Consolidated 1F breakable window panes (single BatchedMesh with per-object frustum culling)
+      if (windowPaneSpecs.length > 0) {
+        const bmPanes = new THREE.BatchedMesh(
+          windowPaneSpecs.length,
+          unitBoxGeo.attributes.position.count,
+          unitBoxGeo.index.count,
+          glassMat
+        );
+        const paneGeoId = bmPanes.addGeometry(unitBoxGeo);
+        const _paneMat4 = new THREE.Matrix4();
+        const _paneQuat = new THREE.Quaternion();
+        for (let pi = 0; pi < windowPaneSpecs.length; pi++) {
+          const sp = windowPaneSpecs[pi];
+          const instId = bmPanes.addInstance(paneGeoId);
+          batchPos.set(sp.px, sp.py, sp.pz);
+          batchScale.set(sp.sx, sp.sy, sp.sz);
+          _paneMat4.compose(batchPos, _paneQuat, batchScale);
+          bmPanes.setMatrixAt(instId, _paneMat4);
+          const vis = !sp.wall.broken;
+          bmPanes.setVisibleAt(instId, vis);
+          windowPanes.push({ wall: sp.wall, instId, px: sp.px, pz: sp.pz, vis });
+        }
+        bmPanes.perObjectFrustumCulled = true;
+        bmPanes.sortObjects = true;
+        bmPanes.computeBoundingBox();
+        bmPanes.computeBoundingSphere();
+        bmPanes.frustumCulled = true;
+        bmPanes.renderOrder = 2;
+        bmPanes.userData.dynamicVis = true;
+        curbLevelGroup.add(bmPanes);
+        trackDisposable(bmPanes);
+        windowPanesBm = bmPanes;
       }
 
       // --- Distant 3-Ring Stepped Metropolis Skyline (batched in worldBatches, zero collision, zero pop-in) ---
@@ -7800,6 +7899,8 @@
     }
 
     function buildStaticProps(bp) {
+      const fountainDropSpecs = [];
+      const dualSigSpecs = [];
       const trunkMat = getSimpleMat("trunk_tex", 0x543e33, { map: barkTex });
       const leafMat = getSimpleMat("leaf_tex", 0x21422a, { map: foliageTex });
       const autumnLeafMat = getSimpleMat("autumnLeaf_tex", 0x7a3d14, { map: foliageTex });
@@ -8173,17 +8274,15 @@
             streams.push({ mesh: sm, phase: si * 1.57 });
           }
 
-          // Recycled water droplet particle pool arcing from top spout & mid rim
+          // Recycled water droplet particle pool specs (consolidated into 1 InstancedMesh at end of buildStaticProps)
           const droplets = [];
           const pCount = WORLD_POLISH.fountainParticleCount;
           for (let pi = 0; pi < pCount; pi++) {
-            const dm = new THREE.Mesh(lowPolySphereGeo, fountainDropMat);
-            dm.scale.set(1.25, 1.45, 1.25);
-            dm.renderOrder = 3;
-            curbLevelGroup.add(dm);
             const upper = pi < Math.floor(pCount / 2);
+            const idx = fountainDropSpecs.length;
+            fountainDropSpecs.push(idx);
             droplets.push({
-              mesh: dm,
+              idx,
               upper,
               angle: (pi / (pCount / 2)) * Math.PI * 2 + (upper ? 0 : 0.4),
               phase: (pi * 0.37) % 1
@@ -8705,10 +8804,6 @@
           }
         } else if (pr.kind === "crosswalk_signal") {
           const sigHousingMat = getSimpleMat("sigHousing", 0x0f172a);
-          const sigWalkLitMat = getBasicMat("sigWalkLit", 0x67e8f9);
-          const sigWalkDimMat = getBasicMat("sigWalkDim", 0x162630);
-          const sigWaitLitMat = getBasicMat("sigWaitLit", 0xfb923c);
-          const sigWaitDimMat = getBasicMat("sigWaitDim", 0x2b1810);
           const ang = pr.signalAngle || 0;
           const ry = -ang;
           const fx = Math.cos(ang);
@@ -8716,30 +8811,9 @@
           // Slim non-blocking curb pole & vertical dual-lens housing (shared instanced geometry/materials)
           queueStaticInstance("cyl", metalMat, pr.x, 34, pr.y, 1.8, 68, 1.8);
           queueStaticInstance("box", sigHousingMat, pr.x + fx * 3.0, 58, pr.y + fz * 3.0, 6, 18, 9, 0, ry, 0);
-          // Both physical lenses always visible (swap lit/unlit shared materials per frame)
+          // Consolidated walk/wait lenses (2 InstancedMeshes total built at end of buildStaticProps)
           const lensOff = 6.2;
-          const waitLens = new THREE.Mesh(unitPlaneGeo, sigWaitLitMat);
-          waitLens.position.set(pr.x + fx * lensOff, 62.5, pr.y + fz * lensOff);
-          waitLens.rotation.y = ry + Math.PI / 2;
-          waitLens.scale.set(5.2, 5.2, 1);
-          waitLens.visible = true;
-          curbLevelGroup.add(waitLens);
-          const walkLens = new THREE.Mesh(unitPlaneGeo, sigWalkDimMat);
-          walkLens.position.set(pr.x + fx * lensOff, 53.5, pr.y + fz * lensOff);
-          walkLens.rotation.y = ry + Math.PI / 2;
-          walkLens.scale.set(5.2, 5.2, 1);
-          walkLens.visible = true;
-          curbLevelGroup.add(walkLens);
-          signalHeads.push({
-            pr,
-            isDual: true,
-            walkLens,
-            waitLens,
-            walkLitMat: sigWalkLitMat,
-            walkDimMat: sigWalkDimMat,
-            waitLitMat: sigWaitLitMat,
-            waitDimMat: sigWaitDimMat
-          });
+          dualSigSpecs.push({ pr, x: pr.x + fx * lensOff, z: pr.y + fz * lensOff, ry });
         } else if (pr.kind === "crosswalk_pole") {
           queueStaticInstance("cyl", metalMat, pr.x, 40, pr.y, 2.5, 80, 2.5);
           if (pr.signalAngle != null) {
@@ -8818,6 +8892,56 @@
           addBox(worldGroup, pr.x, 0, pr.y, pr.w, 16, pr.h, getSimpleMat("couch", 0x6d28d9, { roughness: 0.9 }));
           addBox(worldGroup, pr.x, 16, pr.y + pr.h - 7, pr.w, 18, 7, getSimpleMat("couchBack", 0x5b21b6, { roughness: 0.9 }));
         }
+      }
+
+      // Finalize consolidated fountain water droplets (1 draw call total)
+      if (fountainDropSpecs.length > 0) {
+        fountainDropIm = new THREE.InstancedMesh(lowPolySphereGeo, fountainDropMat, fountainDropSpecs.length);
+        fountainDropIm.renderOrder = 3;
+        fountainDropIm.frustumCulled = false;
+        fountainDropIm.userData.dynamicVis = true;
+        curbLevelGroup.add(fountainDropIm);
+        trackDisposable(fountainDropIm);
+      }
+
+      // Finalize consolidated dual crosswalk signal lenses (2 draw calls total)
+      if (dualSigSpecs.length > 0) {
+        const walkMat = trackDisposable(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        const waitMat = trackDisposable(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        crosswalkWalkIm = new THREE.InstancedMesh(unitPlaneGeo, walkMat, dualSigSpecs.length);
+        crosswalkWaitIm = new THREE.InstancedMesh(unitPlaneGeo, waitMat, dualSigSpecs.length);
+        const _sigM = new THREE.Matrix4();
+        for (let si = 0; si < dualSigSpecs.length; si++) {
+          const sp = dualSigSpecs[si];
+          batchEuler.set(0, sp.ry + Math.PI / 2, 0);
+          batchQuat.setFromEuler(batchEuler);
+          batchScale.set(5.2, 5.2, 1);
+          batchPos.set(sp.x, 53.5, sp.z);
+          _sigM.compose(batchPos, batchQuat, batchScale);
+          crosswalkWalkIm.setMatrixAt(si, _sigM);
+          crosswalkWalkIm.setColorAt(si, _sigWalkDimCol);
+          batchPos.set(sp.x, 62.5, sp.z);
+          _sigM.compose(batchPos, batchQuat, batchScale);
+          crosswalkWaitIm.setMatrixAt(si, _sigM);
+          crosswalkWaitIm.setColorAt(si, _sigWaitLitCol);
+          crosswalkDualEntries.push({ pr: sp.pr, idx: si, lastWalkLit: false, lastWaitLit: true });
+        }
+        crosswalkWalkIm.instanceMatrix.needsUpdate = true;
+        crosswalkWaitIm.instanceMatrix.needsUpdate = true;
+        if (crosswalkWalkIm.instanceColor) crosswalkWalkIm.instanceColor.needsUpdate = true;
+        if (crosswalkWaitIm.instanceColor) crosswalkWaitIm.instanceColor.needsUpdate = true;
+        crosswalkWalkIm.computeBoundingBox();
+        crosswalkWalkIm.computeBoundingSphere();
+        crosswalkWaitIm.computeBoundingBox();
+        crosswalkWaitIm.computeBoundingSphere();
+        crosswalkWalkIm.frustumCulled = true;
+        crosswalkWaitIm.frustumCulled = true;
+        crosswalkWalkIm.userData.dynamicVis = true;
+        crosswalkWaitIm.userData.dynamicVis = true;
+        curbLevelGroup.add(crosswalkWalkIm);
+        curbLevelGroup.add(crosswalkWaitIm);
+        trackDisposable(crosswalkWalkIm);
+        trackDisposable(crosswalkWaitIm);
       }
     }
 
@@ -10019,25 +10143,41 @@
         box(0, 0, -3.9, 1.6, 9.2, 0.7, 0x475569)
       ]);
 
-      const headlightGeo = mergeColoredParts([
+      const hlParts = [
         box(70.5, 21.2, -21.0, 1.8, 4.6, 8.8, 0xfff3cc),
         box(70.5, 21.2, 21.0, 1.8, 4.6, 8.8, 0xfff3cc),
         box(70.4, 21.2, -27.2, 1.8, 4.4, 3.2, 0xf59e0b),
         box(70.4, 21.2, 27.2, 1.8, 4.4, 3.2, 0xf59e0b)
-      ]);
-
-      const taillightGeo = mergeColoredParts([
-        box(-70.5, 21.4, -22.2, 1.8, 5.2, 10.5, 0xffffff),
-        box(-70.5, 21.4, 22.2, 1.8, 5.2, 10.5, 0xffffff),
-        box(-31.8, 46.2, 0, 1.4, 1.8, 12, 0xffffff)
-      ]);
-
-      const redBarGeo = mergeColoredParts([
-        box(-2, 52.0, -14.0, 9.6, 4.2, 18.0, 0xffffff)
-      ]);
-      const blueBarGeo = mergeColoredParts([
-        box(-2, 52.0, 14.0, 9.6, 4.2, 18.0, 0xffffff)
-      ]);
+      ];
+      const tlParts = [
+        box(-70.5, 21.4, -22.2, 1.8, 5.2, 10.5, 0x881414),
+        box(-70.5, 21.4, 22.2, 1.8, 5.2, 10.5, 0x881414),
+        box(-31.8, 46.2, 0, 1.4, 1.8, 12, 0x881414)
+      ];
+      const redParts = [box(-2, 52.0, -14.0, 9.6, 4.2, 18.0, 0x5c141c)];
+      const blueParts = [box(-2, 52.0, 14.0, 9.6, 4.2, 18.0, 0x163266)];
+      const countVerts = (parts) => {
+        let n = 0;
+        for (let i = 0; i < parts.length; i++) {
+          const g = parts[i].geo || unitBoxGeo;
+          n += g.index ? g.index.count : g.attributes.position.count;
+        }
+        return n;
+      };
+      const hlCount = countVerts(hlParts);
+      const tlCount = countVerts(tlParts);
+      const redCount = countVerts(redParts);
+      const blueCount = countVerts(blueParts);
+      const lightsGeoTemplate = mergeColoredParts([...hlParts, ...tlParts, ...redParts, ...blueParts]);
+      const lightsRanges = {
+        hlEnd: hlCount,
+        tlStart: hlCount,
+        tlEnd: hlCount + tlCount,
+        redStart: hlCount + tlCount,
+        redEnd: hlCount + tlCount + redCount,
+        blueStart: hlCount + tlCount + redCount,
+        blueEnd: hlCount + tlCount + redCount + blueCount
+      };
 
       const coneGeo = new THREE.PlaneGeometry(175, 84);
       coneGeo.rotateX(-Math.PI / 2);
@@ -10050,15 +10190,29 @@
         glassMat: new THREE.MeshLambertMaterial({ color: 0x26384f, emissive: 0x16263b, emissiveIntensity: 0.42 }),
         wheelGeo,
         wheelMat: new THREE.MeshLambertMaterial({ vertexColors: true }),
-        headlightGeo,
-        headlightMat: new THREE.MeshBasicMaterial({ vertexColors: true }),
-        taillightGeo,
-        redBarGeo,
-        blueBarGeo,
+        lightsGeoTemplate,
+        lightsRanges,
+        lightsMat: new THREE.MeshBasicMaterial({ vertexColors: true }),
         coneGeo,
         coneMat: new THREE.MeshBasicMaterial({ color: 0xffe8b0, transparent: true, opacity: 0.12, depthWrite: false })
       };
       return cruiserSharedAssets;
+    }
+
+    const _cruiserTmpCol = new THREE.Color();
+
+    function fillCruiserColorRange(colorAttr, startVert, endVert, hex) {
+      _cruiserTmpCol.setHex(hex);
+      const arr = colorAttr.array;
+      const r = _cruiserTmpCol.r;
+      const g = _cruiserTmpCol.g;
+      const b = _cruiserTmpCol.b;
+      for (let vi = startVert; vi < endVert; vi++) {
+        const off = vi * 3;
+        arr[off] = r;
+        arr[off + 1] = g;
+        arr[off + 2] = b;
+      }
     }
 
     function createPoliceCruiserRig() {
@@ -10068,30 +10222,29 @@
       const glassMesh = new THREE.Mesh(a.glassGeo, a.glassMat);
       const wheelIm = new THREE.InstancedMesh(a.wheelGeo, a.wheelMat, 4);
       wheelIm.frustumCulled = false;
-      const headlightMesh = new THREE.Mesh(a.headlightGeo, a.headlightMat);
 
-      const tailMat = new THREE.MeshBasicMaterial({ color: 0x881414 });
-      const redMat = new THREE.MeshBasicMaterial({ color: 0x5c141c });
-      const blueMat = new THREE.MeshBasicMaterial({ color: 0x163266 });
-      const taillightMesh = new THREE.Mesh(a.taillightGeo, tailMat);
-      const redBarMesh = new THREE.Mesh(a.redBarGeo, redMat);
-      const blueBarMesh = new THREE.Mesh(a.blueBarGeo, blueMat);
+      // Single merged lightsMesh (headlights + taillights + red/blue lightbar) with cloned per-rig geometry
+      const lightsGeo = a.lightsGeoTemplate.clone();
+      const lightsColorAttr = lightsGeo.attributes.color;
+      const lightsMesh = new THREE.Mesh(lightsGeo, a.lightsMat);
+
       const headlightConeMesh = new THREE.Mesh(a.coneGeo, a.coneMat);
       headlightConeMesh.visible = false;
 
-      root.add(bodyMesh, glassMesh, wheelIm, headlightMesh, taillightMesh, redBarMesh, blueBarMesh, headlightConeMesh);
+      root.add(bodyMesh, glassMesh, wheelIm, lightsMesh, headlightConeMesh);
       const rig = {
         root,
         wheelIm,
-        tailMat,
-        redMat,
-        blueMat,
+        lightsGeo,
+        lightsColorAttr,
+        lightsRanges: a.lightsRanges,
+        lastBraking: null,
+        lastRedHex: -1,
+        lastBlueHex: -1,
         headlightConeMesh,
-        drawCallCount: 8,
+        drawCallCount: 5,
         dispose() {
-          tailMat.dispose();
-          redMat.dispose();
-          blueMat.dispose();
+          lightsGeo.dispose();
           wheelIm.dispose();
         }
       };
@@ -10118,16 +10271,35 @@
         rig.wheelIm.setMatrixAt(wi, _wheelMat4);
       }
       rig.wheelIm.instanceMatrix.needsUpdate = true;
-      rig.tailMat.color.setHex(c.braking ? 0xff2a2a : 0x881414);
+
+      const braking = Boolean(c.braking);
+      let redHex = 0x5c141c;
+      let blueHex = 0x163266;
       if (c.lightbarActive) {
         const ph = Math.sin(c.lightbarPhase || 0);
         const redOn = ph > 0;
-        rig.redMat.color.setHex(redOn ? 0xff2a3c : 0x5c141c);
-        rig.blueMat.color.setHex(!redOn ? 0x2a94ff : 0x163266);
-      } else {
-        rig.redMat.color.setHex(0x5c141c);
-        rig.blueMat.color.setHex(0x163266);
+        redHex = redOn ? 0xff2a3c : 0x5c141c;
+        blueHex = !redOn ? 0x2a94ff : 0x163266;
       }
+      const lr = rig.lightsRanges;
+      let colDirty = false;
+      if (braking !== rig.lastBraking) {
+        fillCruiserColorRange(rig.lightsColorAttr, lr.tlStart, lr.tlEnd, braking ? 0xff2a2a : 0x881414);
+        rig.lastBraking = braking;
+        colDirty = true;
+      }
+      if (redHex !== rig.lastRedHex) {
+        fillCruiserColorRange(rig.lightsColorAttr, lr.redStart, lr.redEnd, redHex);
+        rig.lastRedHex = redHex;
+        colDirty = true;
+      }
+      if (blueHex !== rig.lastBlueHex) {
+        fillCruiserColorRange(rig.lightsColorAttr, lr.blueStart, lr.blueEnd, blueHex);
+        rig.lastBlueHex = blueHex;
+        colDirty = true;
+      }
+      if (colDirty) rig.lightsColorAttr.needsUpdate = true;
+
       rig.headlightConeMesh.visible = nightFactor > 0.25;
     }
     const lootMeshes = new Map();
@@ -10191,6 +10363,9 @@
             slots.push({ im, idx: i, origMatrix: e.matrix });
           }
           im.instanceMatrix.needsUpdate = true;
+          im.computeBoundingBox();
+          im.computeBoundingSphere();
+          im.frustumCulled = true;
           parentGroup.add(im);
           instMeshes.push(im);
         }
@@ -10230,6 +10405,11 @@
     let glassCaseBatch = null;
     let doorBatch = null;
     let panelBatch = null;
+    let doorLedIm = null;
+    let doorLedEntries = []; // { id, idx, origMatrix, lastVis, lastOn, lastNightQ }
+    const _doorLedOnCol = new THREE.Color(0xff3838);
+    const _doorLedOffCol = new THREE.Color(0x2a0f14);
+    const _lootRingMat4 = new THREE.Matrix4();
     let safeDoorIm = null;
     let safeWheelIm = null;
     let safeLedIm = null;
@@ -10281,11 +10461,19 @@
       if (lootRingBatches) {
         for (let i = 0; i < lootRingBatches.length; i++) {
           const rb = lootRingBatches[i];
-          entityGroup.remove(rb.im);
+          if (rb.im.parent) rb.im.parent.remove(rb.im);
+          else entityGroup.remove(rb.im);
           if (typeof rb.im.dispose === "function") rb.im.dispose();
         }
         lootRingBatches = null;
       }
+      if (doorLedIm) {
+        if (doorLedIm.parent) doorLedIm.parent.remove(doorLedIm);
+        if (doorLedIm.material && typeof doorLedIm.material.dispose === "function") doorLedIm.material.dispose();
+        if (typeof doorLedIm.dispose === "function") doorLedIm.dispose();
+        doorLedIm = null;
+      }
+      doorLedEntries = [];
       if (glassCaseBatch) {
         glassCaseBatch.dispose();
         glassCaseBatch = null;
@@ -10326,6 +10514,7 @@
       hideoutItemMeshes.clear();
       for (const entry of coneMeshes.values()) {
         if (entry.geo) entry.geo.dispose();
+        if (entry.mat) entry.mat.dispose();
       }
       coneMeshes.clear();
       playerThirdPerson = null;
@@ -11006,14 +11195,19 @@
       const cullFarSq = 2400 * 2400;
       const camX = camera.position.x;
       const camZ = camera.position.z;
-      for (let i = 0; i < windowPanes.length; i++) {
-        const wp = windowPanes[i];
-        if (wp.wall.broken) {
-          wp.mesh.visible = false;
-        } else {
-          const dx = wp.mesh.position.x - camX;
-          const dz = wp.mesh.position.z - camZ;
-          wp.mesh.visible = (dx * dx + dz * dz) <= cullFarSq;
+      if (windowPanesBm) {
+        for (let i = 0; i < windowPanes.length; i++) {
+          const wp = windowPanes[i];
+          let wantVis = false;
+          if (!wp.wall.broken) {
+            const dx = wp.px - camX;
+            const dz = wp.pz - camZ;
+            wantVis = (dx * dx + dz * dz) <= cullFarSq;
+          }
+          if (wantVis !== wp.vis) {
+            windowPanesBm.setVisibleAt(wp.instId, wantVis);
+            wp.vis = wantVis;
+          }
         }
       }
       if (upperWindowGlassIm && upperWindowGlassEntries.length) {
@@ -11076,6 +11270,35 @@
         }
       }
 
+      if (crosswalkDualEntries.length && crosswalkWalkIm && crosswalkWaitIm) {
+        let walkDirty = false;
+        let waitDirty = false;
+        for (let i = 0; i < crosswalkDualEntries.length; i++) {
+          const ce = crosswalkDualEntries[i];
+          const pr = ce.pr;
+          const cycle = pr.signalCycle || 20;
+          const half = cycle / 2;
+          const phase = pr.signalPhase || 0;
+          const localT = (sigTime + phase + (pr.signalAxis === "v" ? half : 0)) % cycle;
+          const isWalk = localT < half - 2.2;
+          const isFlash = !isWalk && localT < half;
+          const flashOn = isFlash && Math.floor(sigTime * 4) % 2 === 0;
+          const wantWait = !isWalk && (!isFlash || flashOn);
+          if (isWalk !== ce.lastWalkLit) {
+            crosswalkWalkIm.setColorAt(ce.idx, isWalk ? _sigWalkLitCol : _sigWalkDimCol);
+            ce.lastWalkLit = isWalk;
+            walkDirty = true;
+          }
+          if (wantWait !== ce.lastWaitLit) {
+            crosswalkWaitIm.setColorAt(ce.idx, wantWait ? _sigWaitLitCol : _sigWaitDimCol);
+            ce.lastWaitLit = wantWait;
+            waitDirty = true;
+          }
+        }
+        if (walkDirty && crosswalkWalkIm.instanceColor) crosswalkWalkIm.instanceColor.needsUpdate = true;
+        if (waitDirty && crosswalkWaitIm.instanceColor) crosswalkWaitIm.instanceColor.needsUpdate = true;
+      }
+
       // Occasional flicker on damaged streetlights
       const streetLightFactor = 0.15 + 0.85 * currentNightEmissive;
       for (let i = 0; i < flickeringStreetlights.length; i++) {
@@ -11136,19 +11359,28 @@
           const wPulse = 5.0 + Math.sin(sigTime * 6.5 + st.phase) * 0.8;
           st.mesh.scale.set(wPulse, 13.5, 1);
         }
-        for (let pi = 0; pi < fa.droplets.length; pi++) {
-          const dr = fa.droplets[pi];
-          const t = (sigTime * 1.15 + dr.phase) % 1;
-          if (dr.upper) {
-            const rad = t * (fa.r * 0.42);
-            const y = 46.5 + 8.5 * t - 27.5 * t * t;
-            dr.mesh.position.set(fa.x + Math.cos(dr.angle) * rad, y, fa.y + Math.sin(dr.angle) * rad);
-          } else {
-            const rad = fa.r * (0.48 + t * 0.34);
-            const y = 27.8 + 3.0 * t - 16.5 * t * t;
-            dr.mesh.position.set(fa.x + Math.cos(dr.angle) * rad, y, fa.y + Math.sin(dr.angle) * rad);
+        if (fountainDropIm) {
+          for (let pi = 0; pi < fa.droplets.length; pi++) {
+            const dr = fa.droplets[pi];
+            const t = (sigTime * 1.15 + dr.phase) % 1;
+            if (dr.upper) {
+              const rad = t * (fa.r * 0.42);
+              const y = 46.5 + 8.5 * t - 27.5 * t * t;
+              _fxDummy.position.set(fa.x + Math.cos(dr.angle) * rad, y, fa.y + Math.sin(dr.angle) * rad);
+            } else {
+              const rad = fa.r * (0.48 + t * 0.34);
+              const y = 27.8 + 3.0 * t - 16.5 * t * t;
+              _fxDummy.position.set(fa.x + Math.cos(dr.angle) * rad, y, fa.y + Math.sin(dr.angle) * rad);
+            }
+            _fxDummy.rotation.set(0, 0, 0);
+            _fxDummy.scale.set(1.25, 1.45, 1.25);
+            _fxDummy.updateMatrix();
+            fountainDropIm.setMatrixAt(dr.idx, _fxDummy.matrix);
           }
         }
+      }
+      if (fountainDropIm && fountainAnims.length) {
+        fountainDropIm.instanceMatrix.needsUpdate = true;
       }
 
       // Collect visible vision cones and round-robin raycast at most 3 per frame for flat CPU time
@@ -11334,7 +11566,7 @@
           cruiserCullStats.total = crList.length;
           cruiserCullStats.visible = 0;
           cruiserCullStats.culled = 0;
-          cruiserCullStats.drawCallsPerCruiser = crNight > 0.25 ? 8 : 7;
+          cruiserCullStats.drawCallsPerCruiser = crNight > 0.25 ? 5 : 4;
           window.TF.LAST_CRUISER_DRAW_CALLS = cruiserCullStats.drawCallsPerCruiser;
           const liveCruiserIds = new Set();
 
@@ -11391,7 +11623,7 @@
           }
           roamingShadowIm.instanceMatrix.needsUpdate = true;
         } else {
-          window.TF.LAST_CRUISER_DRAW_CALLS = 7;
+          window.TF.LAST_CRUISER_DRAW_CALLS = 4;
         }
         for (const [id, fig] of roamingCivMeshes) {
           if (!liveRoamingIds.has(id)) {
@@ -11408,40 +11640,45 @@
       const lootList = state.loot || [];
       if (!lootBatch && lootList.length) {
         lootBatch = createDynamicInstanceBatch(cEnt);
-        const ringBuckets = new Map();
+        const ringEntries = [];
         for (let i = 0; i < lootList.length; i++) {
           const item = lootList[i];
           const entry = buildLootMesh(item, curbH);
           lootBatch.addGroup(item.id, entry.group, new Set([entry.ring]));
-          const rMat = entry.ring.material;
-          let rb = ringBuckets.get(rMat.uuid);
-          if (!rb) {
-            rb = { mat: rMat, entries: [] };
-            ringBuckets.set(rMat.uuid, rb);
-          }
-          rb.entries.push({ item, baseY: entry.ring.position.y, wasVisible: true });
+          ringEntries.push({
+            item,
+            baseY: entry.ring.position.y,
+            color: entry.ring.material.color,
+            wasVisible: true
+          });
           entry.outlineGroup = null;
           lootMeshes.set(item.id, entry);
         }
         lootBatch.finalize();
         lootRingBatches = [];
-        for (const rb of ringBuckets.values()) {
-          const count = rb.entries.length;
-          if (!count) continue;
-          const im = new THREE.InstancedMesh(unitRingGeo, rb.mat, count);
+        if (ringEntries.length) {
+          const sharedLootRingMat = getBasicMat("lring_shared", 0xffffff, {
+            transparent: true,
+            opacity: 0.65,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          const im = new THREE.InstancedMesh(unitRingGeo, sharedLootRingMat, ringEntries.length);
           im.frustumCulled = false;
-          for (let i = 0; i < count; i++) {
-            const re = rb.entries[i];
+          batchEuler.set(-Math.PI / 2, 0, 0);
+          batchQuat.setFromEuler(batchEuler);
+          batchScale.set(13, 13, 1);
+          for (let i = 0; i < ringEntries.length; i++) {
+            const re = ringEntries[i];
             batchPos.set(re.item.x, re.baseY, re.item.y);
-            batchEuler.set(-Math.PI / 2, 0, 0);
-            batchQuat.setFromEuler(batchEuler);
-            batchScale.set(13, 13, 1);
-            const m = new THREE.Matrix4().compose(batchPos, batchQuat, batchScale);
-            im.setMatrixAt(i, m);
+            _lootRingMat4.compose(batchPos, batchQuat, batchScale);
+            im.setMatrixAt(i, _lootRingMat4);
+            im.setColorAt(i, re.color);
           }
           im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
           cEnt.add(im);
-          lootRingBatches.push({ im, entries: rb.entries });
+          lootRingBatches.push({ im, entries: ringEntries });
         }
       }
       const tmpRingMat = tmpTarget;
@@ -11473,7 +11710,6 @@
       if (lootRingBatches) {
         batchEuler.set(-Math.PI / 2, 0, 0);
         batchQuat.setFromEuler(batchEuler);
-        const mTmp = new THREE.Matrix4();
         for (let bi = 0; bi < lootRingBatches.length; bi++) {
           const rb = lootRingBatches[bi];
           let dirty = false;
@@ -11491,8 +11727,8 @@
               const s = 13 * pulse;
               batchPos.set(re.item.x, re.baseY, re.item.y);
               batchScale.set(s, s, 1);
-              mTmp.compose(batchPos, batchQuat, batchScale);
-              rb.im.setMatrixAt(i, mTmp);
+              _lootRingMat4.compose(batchPos, batchQuat, batchScale);
+              rb.im.setMatrixAt(i, _lootRingMat4);
               dirty = true;
             }
           }
@@ -11654,6 +11890,7 @@
       const doorList = state.lockedDoors || [];
       if (!doorBatch && doorList.length) {
         doorBatch = createDynamicInstanceBatch(cEnt);
+        const extDoorLedSpecs = [];
         for (const d of doorList) {
           const g = new THREE.Group();
           const isVault = d.variant === "vault" || d.label === "VAULT";
@@ -11754,40 +11991,81 @@
             }
           }
 
-          let led = null;
-          let ledGroup = null;
+          let ledEntry = null;
           if (d.isExterior) {
             // Permanent dark metallic bezel housing around always-visible lens
             const bzW = horiz ? 7.2 : thick * 0.60;
             const bzD = horiz ? thick * 0.60 : 7.2;
             addBox(g, cx - bzW / 2, 55.2, cz - bzD / 2, bzW, 5.6, bzD, ledBezelMat);
-            ledGroup = new THREE.Group();
-            led = new THREE.Mesh(lowPolySphereGeo, ledOffMat);
-            led.position.set(cx, 58, cz);
-            led.scale.set(Math.min(2.6, thick * 0.30), 2.4, Math.min(2.6, thick * 0.30));
-            if (horiz) led.scale.z = thick * 0.44;
-            else led.scale.x = thick * 0.44;
-            ledGroup.add(led);
-            cEnt.add(ledGroup);
+            const sx = horiz ? Math.min(2.6, thick * 0.30) : thick * 0.44;
+            const sz = horiz ? thick * 0.44 : Math.min(2.6, thick * 0.30);
+            const origMatrix = new THREE.Matrix4().compose(
+              batchPos.set(cx, 58, cz),
+              batchQuat.identity(),
+              batchScale.set(sx, 2.4, sz)
+            );
+            ledEntry = { id: d.id, idx: extDoorLedSpecs.length, origMatrix, lastVis: true, lastOn: false, lastNightQ: -1 };
+            extDoorLedSpecs.push(ledEntry);
           }
-          doorBatch.addGroup(d.id, g, led ? new Set([led]) : null);
-          doorMeshes.set(d.id, { g: ledGroup, led });
+          doorBatch.addGroup(d.id, g);
+          doorMeshes.set(d.id, { ledEntry });
         }
         doorBatch.finalize();
+        if (extDoorLedSpecs.length > 0) {
+          doorLedIm = new THREE.InstancedMesh(
+            lowPolySphereGeo,
+            new THREE.MeshBasicMaterial({ color: 0xffffff }),
+            extDoorLedSpecs.length
+          );
+          doorLedIm.frustumCulled = false;
+          for (let li = 0; li < extDoorLedSpecs.length; li++) {
+            const le = extDoorLedSpecs[li];
+            doorLedIm.setMatrixAt(li, le.origMatrix);
+            doorLedIm.setColorAt(li, _doorLedOffCol);
+          }
+          doorLedIm.instanceMatrix.needsUpdate = true;
+          if (doorLedIm.instanceColor) doorLedIm.instanceColor.needsUpdate = true;
+          cEnt.add(doorLedIm);
+          doorLedEntries = extDoorLedSpecs;
+        }
       }
       if (doorBatch) {
+        let ledMatDirty = false;
+        let ledColDirty = false;
+        const nightQ = Math.round(currentNightEmissive * 20);
+        if (doorLedIm) {
+          _doorLedOnCol.setRGB(
+            0.93 + 0.07 * currentNightEmissive,
+            0.22 + 0.05 * currentNightEmissive,
+            0.22 + 0.05 * currentNightEmissive,
+            THREE.SRGBColorSpace
+          );
+        }
         for (const d of doorList) {
           const entry = doorMeshes.get(d.id);
           const locked = Boolean(d.locked);
           doorBatch.setVisible(d.id, locked);
-          if (entry && entry.g) entry.g.visible = locked;
-          if (entry && entry.led && locked) {
-            const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
-            const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
-            entry.led.visible = true;
-            entry.led.material = doorLedOn ? ledOnMat : ledOffMat;
+          const le = entry && entry.ledEntry;
+          if (le && doorLedIm) {
+            if (locked !== le.lastVis) {
+              doorLedIm.setMatrixAt(le.idx, locked ? le.origMatrix : ZERO_MATRIX);
+              le.lastVis = locked;
+              ledMatDirty = true;
+            }
+            if (locked) {
+              const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
+              const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
+              if (doorLedOn !== le.lastOn || (doorLedOn && nightQ !== le.lastNightQ)) {
+                doorLedIm.setColorAt(le.idx, doorLedOn ? _doorLedOnCol : _doorLedOffCol);
+                le.lastOn = doorLedOn;
+                le.lastNightQ = nightQ;
+                ledColDirty = true;
+              }
+            }
           }
         }
+        if (doorLedIm && ledMatDirty) doorLedIm.instanceMatrix.needsUpdate = true;
+        if (doorLedIm && ledColDirty && doorLedIm.instanceColor) doorLedIm.instanceColor.needsUpdate = true;
       }
 
       // Security panels — static housing/bezel/faceplate batched via InstancedMesh; screen & LED stay live
@@ -14289,7 +14567,7 @@
         },
         roamingCivs: { ...roamingCivCullStats },
         cruisers: { ...cruiserCullStats },
-        cruiserDrawCalls: cruiserCullStats.drawCallsPerCruiser || window.TF.LAST_CRUISER_DRAW_CALLS || 7
+        cruiserDrawCalls: cruiserCullStats.drawCallsPerCruiser || window.TF.LAST_CRUISER_DRAW_CALLS || 4
       };
     }
 
@@ -14361,7 +14639,7 @@
       const avScene = new THREE.Scene();
       avScene.background = new THREE.Color(0x141b26);
 
-      const avCamera = new THREE.PerspectiveCamera(44, currentWidth / Math.max(1, currentHeight), 1, 2000);
+      const avCamera = new THREE.PerspectiveCamera(44, (currentWidth || 1280) / Math.max(1, currentHeight || 720), 1, 2000);
       avScene.add(new THREE.AmbientLight(0xcbd5e1, 1.6));
       avScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.4));
 

@@ -10178,9 +10178,21 @@
           const udW = feCfg.doorW || 42;
           const sidesOrder = ["W", "E", "N", "S"];
           const rot = Math.floor(msRng.next() * 4) % 4;
-          const orderedSides = sidesOrder.slice(rot).concat(sidesOrder.slice(0, rot));
+          const lot1fWins = walls.filter((w) => w.kind === "window" && w.lotId === lot.id);
+          const sideHasWin = (s) => {
+            for (let wi = 0; wi < lot1fWins.length; wi++) {
+              const w = lot1fWins[wi];
+              if (w.side === s) return true;
+            }
+            return false;
+          };
+          const baseOrdered = sidesOrder.slice(rot).concat(sidesOrder.slice(0, rot));
+          const orderedSides = [
+            ...baseOrdered.filter((s) => !sideHasWin(s)),
+            ...baseOrdered.filter((s) => sideHasWin(s))
+          ];
           for (const side of orderedSides) {
-            const offsets = [0.5, 0.25, 0.75];
+            const offsets = [0.5, 0.25, 0.75, 0.1, 0.9, 0.0, 1.0];
             let placedFe = false;
             for (const frac of offsets) {
               let feX;
@@ -10200,6 +10212,19 @@
               const feRect = { x: feX, y: feY, w: feW, h: feH };
               if (!rectInside(feRect, lot.rect, 8)) continue;
               let blocked = false;
+              // Never cross or obstruct 1F display/storefront windows on the host wall (12u inward test)
+              const wx0 = feX - (side === "E" ? 12 : 0);
+              const wx1 = feX + feW + (side === "W" ? 12 : 0);
+              const wy0 = feY - (side === "S" ? 12 : 0);
+              const wy1 = feY + feH + (side === "N" ? 12 : 0);
+              for (let wi = 0; wi < lot1fWins.length; wi++) {
+                const w = lot1fWins[wi];
+                if (wx0 < w.x + w.w && wx1 > w.x && wy0 < w.y + w.h && wy1 > w.y) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (blocked) continue;
               for (const ob of otherLotBuildingRects) {
                 if (ob.lotId === lot.id && ob.x === br.x && ob.y === br.y && ob.w === br.w && ob.h === br.h) continue;
                 if (rectsOverlap(feRect, ob, 2)) { blocked = true; break; }

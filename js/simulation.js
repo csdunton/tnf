@@ -758,30 +758,6 @@
     return ["CLEAN", "SUSPICIOUS", "WANTED", "LOCKDOWN", "MANHUNT"][level] || "CLEAN";
   }
 
-  function createAdjacency(bp) {
-    const adj = bp.patrolNodes.map(() => []);
-    for (const [a, b] of bp.patrolEdges) {
-      adj[a].push(b);
-      adj[b].push(a);
-    }
-    return adj;
-  }
-
-  function nearestPatrolNode(bp, x, y) {
-    let best = 0;
-    let bestD = Infinity;
-    for (let i = 0; i < bp.patrolNodes.length; i++) {
-      const n = bp.patrolNodes[i];
-      if (n.kind !== "road") continue;
-      const d = dist(x, y, n.x, n.y);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
-      }
-    }
-    return best;
-  }
-
   function createSidewalkAdjacency(bp) {
     const nodes = bp.sidewalkNodes && bp.sidewalkNodes.length ? bp.sidewalkNodes : bp.patrolNodes;
     const edges = bp.sidewalkEdges && bp.sidewalkEdges.length ? bp.sidewalkEdges : bp.patrolEdges;
@@ -2011,7 +1987,6 @@
     const state = {
       mode: "playing", // "playing" | "extracted" | "busted"
       blueprint,
-      adj: createAdjacency(blueprint),
       sidewalkAdj: createSidewalkAdjacency(blueprint),
       nav: blueprint.isHideout ? null : buildNavGrid(blueprint),
       alarmedVaultRooms: new Set(),

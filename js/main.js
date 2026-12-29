@@ -1994,6 +1994,8 @@
       }
     }
     let fireEscapeLandingOverlapCount = 0;
+    let fireEscapeDisplayWindowViolations = 0;
+    const inv1fWindows = (cityBp.walls || []).filter((w) => w.kind === "window");
     for (const fe of fireEscapeList) {
       const ll = fe.lowLanding;
       const fl = fe.flight;
@@ -2001,6 +2003,16 @@
       if (ll && fl && ovMs(ll, fl, 0)) fireEscapeLandingOverlapCount++;
       if (fl && hl && ovMs(fl, hl, 0)) fireEscapeLandingOverlapCount++;
       if (ll && hl && ovMs(ll, hl, 0)) fireEscapeLandingOverlapCount++;
+      const wx0 = fe.x - (fe.side === "E" ? 12 : 0);
+      const wx1 = fe.x + fe.w + (fe.side === "W" ? 12 : 0);
+      const wy0 = fe.y - (fe.side === "S" ? 12 : 0);
+      const wy1 = fe.y + fe.h + (fe.side === "N" ? 12 : 0);
+      for (const w of inv1fWindows) {
+        if (w.lotId && fe.lotId && w.lotId !== fe.lotId) continue;
+        if (wx0 < w.x + w.w && wx1 > w.x && wy0 < w.y + w.h && wy1 > w.y) {
+          fireEscapeDisplayWindowViolations++;
+        }
+      }
     }
     let fillerHeightViolations = 0;
     for (const sf of cityBp.skylineFillers || []) {
@@ -2194,6 +2206,7 @@
       missingDoorLintelCount,
       concaveExteriorWallMatMismatches,
       fireEscapeLandingOverlapCount,
+      fireEscapeDisplayWindowViolations,
       fillerHeightViolations,
       hiddenUpperContainerCount,
       maxStories,
