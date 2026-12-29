@@ -421,6 +421,241 @@
     return null;
   }
 
+  const SIM_RAISED_ZONE_KINDS = new Set([
+    "sidewalk", "perimeter_sidewalk", "walkway", "alley", "parking_pad",
+    "service_yard", "park", "pond", "water", "wood_bridge", "dead_grass",
+    "blank_concrete", "extract", "fence", "floor", "extra_room", "vault"
+  ]);
+
+  function simPointInPoly2D(px, py, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1];
+      const xj = poly[j][0], yj = poly[j][1];
+      const intersect = ((yi > py) !== (yj > py)) &&
+        (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-9) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  function getSimCurbHeight(bp) {
+    if (!bp || bp.isHideout) return 0;
+    return (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 0;
+  }
+
+  function getSimGroundHeightAt(bp, x, y) {
+    const curbH = getSimCurbHeight(bp);
+    if (curbH <= 0) return 0;
+    let raised = bp._raisedZones;
+    if (!raised) {
+      raised = [];
+      const zones = bp.zones || [];
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
+        if (z && SIM_RAISED_ZONE_KINDS.has(z.kind)) raised.push(z);
+      }
+      bp._raisedZones = raised;
+    }
+    for (let i = 0; i < raised.length; i++) {
+      const z = raised[i];
+      if (Array.isArray(z.polygon) && z.polygon.length >= 3) {
+        if (simPointInPoly2D(x, y, z.polygon)) return curbH;
+      } else if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) {
+        return curbH;
+      }
+    }
+    return 0;
+  }
+
+  function getLotAwnings(bp) {
+    if (!bp) return [];
+    if (bp._simAwnings) return bp._simAwnings;
+    const out = [];
+    const curbH = getSimCurbHeight(bp);
+    const awningDepth = 22;
+    const awningTopY = curbH + 71;
+    const eligible = new Set(["corner_store", "jewelry", "pawn_shop", "electronics", "atm_plaza", "bank", "restaurant", "liquor_store"]);
+    for (const lot of bp.lots || []) {
+      if (!lot || !lot.label || !lot.doors || !lot.doors.length) continue;
+      if (!eligible.has(lot.type)) continue;
+      const r = lot.buildingRect;
+      if (!r) continue;
+      for (const d of lot.doors) {
+        if (d.locked) continue;
+        const dw = d.w || 38;
+        const faceSpan = (d.side === "N" || d.side === "S") ? r.w : r.h;
+        const awW = Math.min(faceSpan - 12, dw + 26);
+        if (awW < 18) continue;
+        const halfAw = awW / 2 + 6;
+        const acx = (d.side === "N" || d.side === "S")
+          ? Math.max(r.x + halfAw, Math.min(r.x + r.w - halfAw, d.x))
+          : d.x;
+        const acz = (d.side === "W" || d.side === "E")
+          ? Math.max(r.y + halfAw, Math.min(r.y + r.h - halfAw, d.y))
+          : d.y;
+        const depth = lot.type === "bank" ? 24 : (lot.type === "electronics" || lot.type === "atm_plaza") ? 20 : awningDepth;
+        if (d.side === "N") out.push({ x: acx - awW / 2, y: d.y - depth, w: awW, h: depth, topY: awningTopY, kind: "awning" });
+        else if (d.side === "S") out.push({ x: acx - awW / 2, y: d.y, w: awW, h: depth, topY: awningTopY, kind: "awning" });
+        else if (d.side === "W") out.push({ x: d.x - depth, y: acz - awW / 2, w: depth, h: awW, topY: awningTopY, kind: "awning" });
+        else out.push({ x: d.x, y: acz - awW / 2, w: depth, h: awW, topY: awningTopY, kind: "awning" });
+      }
+    }
+    bp._simAwnings = out;
+    return out;
+  }
+
+  function getObstacleHeightSpec(w) {
+    if (!w) return null;
+    if (w.kind === "counter") return { heightZ: 28.5, standable: true };
+    if (w.kind === "hedge") return { heightZ: 44, standable: false };
+    if (w.kind === "yard_fence") {
+      return {
+        heightZ: w.style === "wood_privacy" ? 46 : (w.style === "industrial" ? 44 : 38),
+        standable: false
+      };
+    }
+    if (w.kind === "prop_collider") {
+      return {
+        heightZ: w.heightZ != null ? w.heightZ : 96,
+        standable: Boolean(w.standable)
+      };
+    }
+    return null;
+  }
+
+  function getUpperPropHeightSpec(pr) {
+    if (!pr || !pr.kind) return null;
+    if (pr.kind === "desk") return { heightZ: pr.surfaceH != null ? pr.surfaceH : 28.5, standable: true };
+    const getCol = window.TF.config && window.TF.config.getPropColliderRect;
+    if (getCol) {
+      const col = getCol(pr);
+      if (col) return { heightZ: col.heightZ != null ? col.heightZ : 96, standable: Boolean(col.standable) };
+    }
+    return { heightZ: 96, standable: false };
+  }
+
+  function getSupportElevationAt(bp, x, y, currentZ, radius, activeSw, entityFloor) {
+    const curbH = getSimCurbHeight(bp);
+    const groundY = getSimGroundHeightAt(bp, x, y);
+    let bestY = groundY;
+    let bestKind = groundY > 0.5 ? "curb" : "ground";
+    let storyH = 92;
+    const pad = Math.max(0, (radius || 0) * 0.45);
+
+    if (activeSw) {
+      const t = getStairwellProgress(activeSw, x, y);
+      const swY = activeSw.baseY + (activeSw.topY - activeSw.baseY) * t;
+      if (swY > bestY) {
+        bestY = swY;
+        bestKind = activeSw.kind === "fire_escape" ? "fire_escape" : "stair";
+        storyH = Math.max(60, (activeSw.topY - activeSw.baseY) || 92);
+      }
+    } else if (bp && bp.stairwells && bp.stairwells.length) {
+      for (let i = 0; i < bp.stairwells.length; i++) {
+        const sw = bp.stairwells[i];
+        if (sw.highLanding && x >= sw.highLanding.x - pad && x <= sw.highLanding.x + sw.highLanding.w + pad && y >= sw.highLanding.y - pad && y <= sw.highLanding.y + sw.highLanding.h + pad) {
+          if (currentZ >= sw.topY - 16 && sw.topY > bestY) {
+            bestY = sw.topY;
+            bestKind = sw.kind === "fire_escape" ? "fire_escape_high" : "stair_high";
+            storyH = Math.max(60, (sw.topY - sw.baseY) || 92);
+          }
+        }
+        if (sw.lowLanding && x >= sw.lowLanding.x - pad && x <= sw.lowLanding.x + sw.lowLanding.w + pad && y >= sw.lowLanding.y - pad && y <= sw.lowLanding.y + sw.lowLanding.h + pad) {
+          if (currentZ >= sw.baseY - 12 && sw.baseY >= bestY) {
+            bestY = sw.baseY;
+            bestKind = sw.kind === "fire_escape" ? "fire_escape_low" : "stair_low";
+            storyH = Math.max(60, (sw.topY - sw.baseY) || 92);
+          }
+        }
+      }
+    }
+
+    // 2F slabs (accessible upperFloorRect)
+    if (bp && bp.lots && bp.lots.length) {
+      for (let i = 0; i < bp.lots.length; i++) {
+        const lot = bp.lots[i];
+        const ur = lot.hasUpperFloor && lot.upperFloorRect;
+        if (!ur) continue;
+        if (x >= ur.x - 2 && x <= ur.x + ur.w + 2 && y >= ur.y - 2 && y <= ur.y + ur.h + 2) {
+          storyH = lot.storyHeight || 92;
+          const topY = curbH + storyH;
+          if (((entityFloor || 0) >= 1 || currentZ >= topY - 16) && topY > bestY) {
+            bestY = topY;
+            bestKind = "upper_floor";
+          }
+        }
+      }
+    }
+
+    // Gas station canopies (roof top = 76 + 16 = 92)
+    if (bp && bp.fuelCanopies && bp.fuelCanopies.length) {
+      for (let i = 0; i < bp.fuelCanopies.length; i++) {
+        const c = bp.fuelCanopies[i];
+        if (x >= c.x - pad && x <= c.x + c.w + pad && y >= c.y - pad && y <= c.y + c.h + pad) {
+          const topY = curbH + 92;
+          if (currentZ >= topY - 16 && topY > bestY) {
+            bestY = topY;
+            bestKind = "canopy";
+          }
+        }
+      }
+    }
+
+    // Storefront awnings
+    const awnings = getLotAwnings(bp);
+    for (let i = 0; i < awnings.length; i++) {
+      const a = awnings[i];
+      if (x >= a.x - pad && x <= a.x + a.w + pad && y >= a.y - pad && y <= a.y + a.h + pad) {
+        if (currentZ >= a.topY - 16 && a.topY > bestY) {
+          bestY = a.topY;
+          bestKind = "awning";
+        }
+      }
+    }
+
+    // Low yard fences, counters & solid low props (per-obstacle visual heights)
+    const propPad = Math.max(pad, (radius || 0) * 0.6);
+    if (bp && bp.walls && (entityFloor || 0) === 0 && currentZ >= groundY + 8) {
+      const wg = getRectGrid(bp.walls);
+      const wc = queryRectCells(wg, x - propPad, y - propPad, x + propPad, y + propPad);
+      for (let i = 0; i < wc.length; i++) {
+        const w = bp.walls[wc[i]];
+        const obs = getObstacleHeightSpec(w);
+        if (!obs || !obs.standable) continue;
+        const propTop = groundY + obs.heightZ;
+        if (currentZ >= propTop - 10 && propTop > bestY) {
+          if (x >= w.x - propPad && x <= w.x + w.w + propPad && y >= w.y - propPad && y <= w.y + w.h + propPad) {
+            bestY = propTop;
+            bestKind = "prop_top";
+          }
+        }
+      }
+    }
+
+    // Standable Floor 1 (2F) props (desks, display units, filler furniture)
+    if (bp && bp.props && (entityFloor || 0) >= 1) {
+      const allProps = bp.props;
+      for (let i = 0; i < allProps.length; i++) {
+        const pr = allProps[i];
+        if (pr.floor !== 1 || pr.blocksMovement === false) continue;
+        if (pr.w == null || pr.h == null) continue;
+        const obs = getUpperPropHeightSpec(pr);
+        if (!obs || !obs.standable) continue;
+        const prBaseY = pr.baseY != null ? pr.baseY : (curbH + storyH);
+        const propTop = prBaseY + obs.heightZ;
+        if (currentZ >= propTop - 10 && propTop > bestY) {
+          if (x >= pr.x - propPad && x <= pr.x + pr.w + propPad && y >= pr.y - propPad && y <= pr.y + pr.h + propPad) {
+            bestY = propTop;
+            bestKind = "prop_top";
+          }
+        }
+      }
+    }
+
+    return { y: bestY, kind: bestKind, storyHeight: storyH };
+  }
+
   function hasFloorAwareLOS(bp, obsX, obsY, obsFloor, tgtX, tgtY, tgtFloor, walls, smokeClouds, lockedDoors) {
     const fA = obsFloor || 0;
     const fB = tgtFloor || 0;
@@ -453,16 +688,21 @@
     findContainingStairwell,
     isNearFloorTransition,
     getEntityFloorElevation,
-    hasFloorAwareLOS
+    hasFloorAwareLOS,
+    breakUpperWindow,
+    getSupportElevationAt,
+    getLotAwnings
   };
 
   // --- Simulation ---
   function computePlayerStats(upgrades) {
-    const { TUNING, maxToolBeltSlots, safeGridSize, maxSafeSlots } = window.TF.config;
+    const { TUNING, maxToolBeltSlots, safeGridSize, maxSafeSlots, baseConcealLimit, maxGearSlots } = window.TF.config;
     const u = upgrades || {};
     return {
       bagSlots: TUNING.baseBagSlots + (u.bag || 0) * 2,
       toolBeltSlots: maxToolBeltSlots(u),
+      gearSlots: maxGearSlots ? maxGearSlots(u) : 1,
+      baseConcealLimit: baseConcealLimit ? baseConcealLimit(u) : 2,
       safeGridSize: safeGridSize(u),
       safeSlots: maxSafeSlots(u),
       lootSpeedMult: 1 + (u.lockpick || 0) * 0.16,
@@ -1232,6 +1472,189 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
+  function getStolenPhysicalCount(p) {
+    if (!p || !Array.isArray(p.bag)) return 0;
+    let count = 0;
+    for (let i = 0; i < p.bag.length; i++) {
+      const it = p.bag[i];
+      if (it && it.kind !== "cash" && it.kind !== "tool") count++;
+    }
+    return count;
+  }
+
+  function getEffectiveConcealLimitForPlayer(p) {
+    const cfg = window.TF.config;
+    if (!p) return 2;
+    const base = (p.stats && p.stats.baseConcealLimit) || 2;
+    const gear = Array.isArray(p.runGear) ? p.runGear : [];
+    return cfg.getEffectiveConcealLimit
+      ? cfg.getEffectiveConcealLimit({ concealment: Math.max(0, base - 2) }, gear)
+      : base;
+  }
+
+  function isPlayerLootExposed(p) {
+    return getStolenPhysicalCount(p) > getEffectiveConcealLimitForPlayer(p);
+  }
+
+  function getZoneTierAt(bp, x, y, floor = 0) {
+    if (!bp || bp.isHideout) return "public";
+    if ((floor || 0) >= 1) return "restricted";
+    if (findVaultRoomAt(bp, x, y)) return "high_security";
+    const lots = bp.lots || [];
+    for (let i = 0; i < lots.length; i++) {
+      const lot = lots[i];
+      if (lot.type === "residential_home") {
+        const rr = lot.rect || lot.buildingRect;
+        if (rr && pointInRect(x, y, rr)) return "high_security";
+        const parts = lot.buildingParts || [];
+        for (let j = 0; j < parts.length; j++) {
+          if (parts[j] && pointInRect(x, y, parts[j])) return "high_security";
+        }
+      }
+    }
+    const sw = findContainingStairwell(bp, x, y, 2);
+    if (sw && sw.kind === "fire_escape") return "restricted";
+    const rooms = bp.rooms || [];
+    for (let i = 0; i < rooms.length; i++) {
+      const r = rooms[i];
+      if (!r || !pointInRect(x, y, r)) continue;
+      if (r.kind === "vault") return "high_security";
+      if (r.kind === "extra_room" || r.kind === "backroom" || r.kind === "office" || r.kind === "storage" || r.kind === "staff") {
+        return "restricted";
+      }
+    }
+    // Staff side behind commercial 1F counters/desks
+    const clerkRoles = bp._clerkRolesSet || (bp._clerkRolesSet = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]));
+    const props = bp.props || [];
+    const civs = bp.civilians || [];
+    for (let i = 0; i < props.length; i++) {
+      const pr = props[i];
+      if (pr.kind !== "desk" || pr.floor === 1 || pr.counterRole === "wing") continue;
+      const dcx = pr.x + pr.w * 0.5;
+      const dcy = pr.y + pr.h * 0.5;
+      const isH = pr.w >= pr.h;
+      let staffSide = 0;
+      for (let ci = 0; ci < civs.length; ci++) {
+        const c = civs[ci];
+        if (c.lotId !== pr.lotId || !clerkRoles.has(c.role)) continue;
+        const dCiv = Math.hypot(c.x - dcx, c.y - dcy);
+        if (dCiv <= Math.max(pr.w, pr.h) * 0.65 + 48) {
+          staffSide = isH ? (c.y <= dcy ? -1 : 1) : (c.x <= dcx ? -1 : 1);
+          break;
+        }
+      }
+      if (!staffSide) continue;
+      if (isH) {
+        if (x >= pr.x - 4 && x <= pr.x + pr.w + 4) {
+          if (staffSide < 0 && y < pr.y && y >= pr.y - 44) return "restricted";
+          if (staffSide > 0 && y > pr.y + pr.h && y <= pr.y + pr.h + 44) return "restricted";
+        }
+      } else {
+        if (y >= pr.y - 4 && y <= pr.y + pr.h + 4) {
+          if (staffSide < 0 && x < pr.x && x >= pr.x - 44) return "restricted";
+          if (staffSide > 0 && x > pr.x + pr.w && x <= pr.x + pr.w + 44) return "restricted";
+        }
+      }
+    }
+    return "public";
+  }
+
+  function updateMinimapRecon(state, p) {
+    const bp = state.blueprint;
+    if (!bp || bp.isHideout || !p) return 0;
+    if (!state.reconDiscovered) state.reconDiscovered = new Set();
+    const reconR = (window.TF.config.TUNING && window.TF.config.TUNING.reconRange) || 420;
+    let added = 0;
+    const tryDiscover = (key, tx, ty) => {
+      if (state.reconDiscovered.has(key)) return;
+      if (dist(p.x, p.y, tx, ty) > reconR) return;
+      // Player recon allows peering through transparent 1F/2F windows while AI hasFloorAwareLOS remains strictly floor-gated
+      if (hasLineOfSight(p.x, p.y, tx, ty, bp.walls, state.smokeClouds, state.lockedDoors)) {
+        state.reconDiscovered.add(key);
+        added++;
+      }
+    };
+    for (const cam of state.cameras || []) {
+      if (cam.disabled) continue;
+      tryDiscover(`cam_${cam.id}`, cam.x, cam.y);
+    }
+    for (const sp of bp.securityPanels || []) {
+      tryDiscover(`panel_${sp.id}`, sp.x, sp.y);
+    }
+    for (const sw of bp.stairwells || []) {
+      tryDiscover(`stair_${sw.id}`, sw.x + sw.w * 0.5, sw.y + sw.h * 0.5);
+    }
+    for (const sf of state.safes || []) {
+      if (sf.unlocked) continue;
+      tryDiscover(`safe_${sf.id}`, sf.cx, sf.cy);
+    }
+    if (added > 0) {
+      state.events.push({ type: "recon_ping" });
+    }
+    return added;
+  }
+
+  function updateClerkCheckIns(state, dt) {
+    const bp = state.blueprint;
+    if (!bp || bp.isHideout) return;
+    if (!state.lotCheckIns) state.lotCheckIns = {};
+    const delaySec = (window.TF.config.TUNING && window.TF.config.TUNING.clerkCheckInDelaySec) || 5.5;
+    const clerkRoles = bp._clerkRolesSet || (bp._clerkRolesSet = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]));
+
+    // Group visible disturbances by lotId (emptied display_unit/glassCase or unlocked locked_safe ONLY; ajar searched cabinets explicitly ignored!)
+    const activeLots = new Set();
+    const seenDisturbancePoint = {};
+    for (const civ of state.civilians || []) {
+      if (civ.dead || civ.knockoutTimer > 0 || civ.scaredTimer > 0 || civ.calling) continue;
+      if (!civ.lotId || !clerkRoles.has(civ.role)) continue;
+      if (state.lotCheckIns[civ.lotId] && state.lotCheckIns[civ.lotId].dispatched) continue;
+      let hitPt = null;
+      // 1) Emptied 1F display_unit / glass case loot
+      for (const it of state.loot || []) {
+        if (!it.taken || it.lotId !== civ.lotId || (it.floor || 0) !== 0) continue;
+        if (!it.inGlassCase && !it.onDisplayUnit && it.roomKind === "vault") continue;
+        if (!it.inGlassCase && !it.onDisplayUnit && !(it.def && it.def.kind === "hot")) continue;
+        if (dist(civ.x, civ.y, it.x, it.y) <= 280 && hasLineOfSight(civ.x, civ.y, it.x, it.y, bp.walls, state.smokeClouds, state.lockedDoors)) {
+          hitPt = { x: it.x, y: it.y };
+          break;
+        }
+      }
+      // 2) Unlocked/open 1F locked_safe
+      if (!hitPt) {
+        for (const sf of state.safes || []) {
+          if (!sf.unlocked || sf.lotId !== civ.lotId || (sf.floor || 0) !== 0) continue;
+          if (dist(civ.x, civ.y, sf.cx, sf.cy) <= 280 && hasLineOfSight(civ.x, civ.y, sf.cx, sf.cy, bp.walls, state.smokeClouds, state.lockedDoors)) {
+            hitPt = { x: sf.cx, y: sf.cy };
+            break;
+          }
+        }
+      }
+      if (hitPt) {
+        activeLots.add(civ.lotId);
+        seenDisturbancePoint[civ.lotId] = hitPt;
+      }
+    }
+
+    for (const lotId of activeLots) {
+      let rec = state.lotCheckIns[lotId];
+      if (!rec) {
+        rec = { timer: delaySec, dispatched: false };
+        state.lotCheckIns[lotId] = rec;
+      }
+      if (rec.dispatched) continue;
+      rec.timer -= dt;
+      if (rec.timer <= 0) {
+        rec.dispatched = true;
+        const pt = seenDisturbancePoint[lotId];
+        // Unconditional 1/lot police check-in: 0 Heat added unless player is caught nearby/exposed
+        dispatchNearestCop(state, pt.x, pt.y, 700, 18.0);
+        dispatchNearestCruiser(state, pt.x, pt.y, "shop_checkin");
+        addPopup(state, pt.x, pt.y - 24, "CLERK CHECK-IN CALLED", "#fbbf24");
+        state.events.push({ type: "soft_bounce" });
+      }
+    }
+  }
+
   function createRunState(blueprint, save) {
     const { ITEMS, TUNING } = window.TF.config;
     const { createRng } = window.TF.rng;
@@ -1245,6 +1668,9 @@
     // Co-op-ready: array of player entities even though M1 controls players[0]
     const initialKeyLoadout = !blueprint.isHideout
       ? window.TF.config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash)
+      : [];
+    const initialGearLoadout = window.TF.config.sanitizeGearLoadout
+      ? window.TF.config.sanitizeGearLoadout(save.gearLoadout, stats.gearSlots)
       : [];
     const players = [
       {
@@ -1270,16 +1696,22 @@
         stamina: 100,
         maxStamina: 100,
         sprinting: false,
+        crouched: false,
         sneaking: false,
-        dashTimer: 0,
-        dashCooldown: 0,
-        dashDirX: 0,
-        dashDirY: -1,
+        z: 0,
+        vz: 0,
+        grounded: true,
+        coyoteTimer: 0,
+        jumpBufferTimer: 0,
+        fallStartY: 0,
+        fallStoryHeight: 92,
+        landingDip: 0,
         smokes: stats.smokeCharges,
         toolBelt: window.TF.config.sanitizeToolBelt(save.toolBelt, stats.toolBeltSlots),
         toolBeltDirty: false,
         bag: window.TF.config.sanitizeBag(save.bag, stats.bagSlots), // [{ id, name, kind, category, value }] or tool entries
         runKeys: initialKeyLoadout.slice(),
+        runGear: initialGearLoadout.slice(),
         keysFoundThisRun: [],
         keysUsedThisRun: 0,
         fencedCash: 0,
@@ -1311,6 +1743,7 @@
         roomKind: s.roomKind || "main",
         roomId: findRoomIdAt(blueprint, s.x, s.y),
         inGlassCase: !!s.inGlassCase,
+        onDisplayUnit: Boolean(s.onDisplayUnit || s.inGlassCase),
         glassCaseId: s.glassCaseId || null,
         caseBroken: false,
         facing: s.facing != null ? s.facing : null,
@@ -1616,6 +2049,14 @@
       revealedRooms: preRevealRooms
         ? new Set((blueprint.rooms || []).map((r) => r.id))
         : new Set(),
+      reconDiscovered: new Set(),
+      reconTimer: 0,
+      playerZoneTier: "public",
+      softBounceUsed: false,
+      softBounceGraceTimer: 0,
+      softBounceCivId: null,
+      softBounceToastTimer: 0,
+      lotCheckIns: {},
       roomRevealAlpha: preRevealRooms
         ? Object.fromEntries((blueprint.rooms || []).map((r) => [r.id, 1]))
         : {},
@@ -1947,6 +2388,99 @@
         settleTime: 0.18 + Math.random() * 0.1
       });
     }
+  }
+
+  function findNearbyUpperWindow(bp, x, y, maxDist, requireIntact = false) {
+    if (!bp || !bp.upperWindows || !bp.upperWindows.length) return null;
+    let best = null;
+    let bestD = maxDist;
+    for (let i = 0; i < bp.upperWindows.length; i++) {
+      const uw = bp.upperWindows[i];
+      if (requireIntact && uw.broken) continue;
+      const cx = uw.x + uw.w * 0.5;
+      const cy = uw.y + uw.h * 0.5;
+      const d = dist(x, y, cx, cy);
+      if (d <= bestD) {
+        bestD = d;
+        best = uw;
+      }
+    }
+    return best;
+  }
+
+  function isPointInBrokenUpperWindowAperture(bp, x, y, radius, z) {
+    if (!bp || !bp.upperWindows || !bp.upperWindows.length) return null;
+    for (let i = 0; i < bp.upperWindows.length; i++) {
+      const uw = bp.upperWindows[i];
+      if (!uw.broken) continue;
+      const baseY = uw.baseY != null ? uw.baseY : 96;
+      if (z != null && z < baseY - 14) continue;
+      const padX = uw.orientation === "h" ? 2 : (radius + 14);
+      const padY = uw.orientation === "h" ? (radius + 14) : 2;
+      if (x >= uw.x - padX && x <= uw.x + uw.w + padX && y >= uw.y - padY && y <= uw.y + uw.h + padY) {
+        return uw;
+      }
+    }
+    return null;
+  }
+
+  function breakUpperWindow(state, win, impactX, impactY, dirX, dirY) {
+    if (!win || win.broken) return false;
+    win.broken = true;
+    const cx = win.x + win.w * 0.5;
+    const cy = win.y + win.h * 0.5;
+    const baseY = win.baseY != null ? win.baseY : 96;
+    const isHorizontal = win.orientation !== "v";
+    const noiseR = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.upperWindowShatterNoiseRadius) || 360;
+
+    // Cross-floor shatter noise alerts downstairs cops to climb interior stairs or exterior fire escapes
+    emitNoise(state, cx, cy, noiseR, true, 1);
+    state.recentCrimeEvent = { x: cx, y: cy, time: state.time, kind: "glass" };
+    addPopup(state, cx, cy - 16, "WINDOW BREACHED!", "#7dd3fc");
+    state.events.push({ type: "window_break" });
+
+    if (!state.glassShards) state.glassShards = [];
+    const tints = ["#e0f2fe", "#bae6fd", "#7dd3fc"];
+    const shardCount = 20;
+    const baseAngle = Math.atan2(dirY || 0, dirX || 1);
+    for (let i = 0; i < shardCount; i++) {
+      const t = (i + 0.5 + (Math.random() - 0.5) * 0.6) / shardCount;
+      const sx = isHorizontal
+        ? win.x + 4 + Math.max(0, win.w - 8) * clamp(t, 0, 1)
+        : cx + (Math.random() - 0.5) * 6;
+      const sy = isHorizontal
+        ? cy + (Math.random() - 0.5) * 6
+        : win.y + 4 + Math.max(0, win.h - 8) * clamp(t, 0, 1);
+      const forward = Math.random() < 0.65;
+      const spread = forward ? (Math.random() - 0.5) * 1.45 : Math.PI + (Math.random() - 0.5) * 1.6;
+      const ang = baseAngle + spread;
+      const speed = forward ? 90 + Math.random() * 175 : 35 + Math.random() * 85;
+      const vx = Math.cos(ang) * speed + (sx - (impactX != null ? impactX : cx)) * 0.35;
+      const vy = Math.sin(ang) * speed + (sy - (impactY != null ? impactY : cy)) * 0.35;
+      const sides = Math.random() < 0.6 ? 3 : 4;
+      const baseR = 2.4 + Math.random() * 4.6;
+      const pts = [];
+      for (let v = 0; v < sides; v++) {
+        const va = (v / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+        const vr = baseR * (0.55 + Math.random() * 0.6);
+        pts.push({ x: Math.cos(va) * vr, y: Math.sin(va) * vr });
+      }
+      pushGlassShard(state, {
+        x: sx,
+        y: sy,
+        baseY,
+        floor: 1,
+        vx,
+        vy,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+        pts,
+        alpha: 0.55 + Math.random() * 0.3,
+        tint: tints[i % tints.length],
+        settleTime: 0.18 + Math.random() * 0.1
+      });
+    }
+    return true;
   }
 
   function hasClearWalkLine(state, ax, ay, bx, by, clearance) {
@@ -2405,14 +2939,15 @@
     return { x, y };
   }
 
-  function setCopInvestigate(state, cop, x, y, searchTimer = 14.0, useLocationCenter = true) {
+  function setCopInvestigate(state, cop, x, y, searchTimer = 14.0, useLocationCenter = true, targetFloor = 0) {
     const target = useLocationCenter ? resolveAlertTarget(state, x, y) : { x, y };
-    if (cop.state !== "investigate" || dist(cop.lastSeenX, cop.lastSeenY, target.x, target.y) > 24) {
+    if (cop.state !== "investigate" || dist(cop.lastSeenX, cop.lastSeenY, target.x, target.y) > 24 || (cop.lastSeenFloor || 0) !== (targetFloor || 0)) {
       cop.pathTimer = 0;
     }
     cop.state = "investigate";
     cop.lastSeenX = target.x;
     cop.lastSeenY = target.y;
+    cop.lastSeenFloor = targetFloor || 0;
     cop.searchTimer = Math.max(cop.searchTimer || 0, searchTimer);
   }
 
@@ -2554,14 +3089,14 @@
     state.events.push({ type: "panel_disable" });
   }
 
-  function emitNoise(state, x, y, radius, alertCops = true) {
-    state.noiseRings.push({ x, y, r: 8, maxR: radius, life: 0.55, maxLife: 0.55 });
+  function emitNoise(state, x, y, radius, alertCops = true, noiseFloor = 0) {
+    state.noiseRings.push({ x, y, r: 8, maxR: radius, life: 0.55, maxLife: 0.55, floor: noiseFloor || 0 });
     if (!alertCops) return;
     for (const cop of state.cops) {
-      if (cop.dead) continue;
+      if (cop.dead || cop.knockoutTimer > 0) continue;
       if (dist(cop.x, cop.y, x, y) <= radius + 45) {
         if (cop.state !== "chase") {
-          setCopInvestigate(state, cop, x, y, 14.0, true);
+          setCopInvestigate(state, cop, x, y, 14.0, true, noiseFloor || 0);
         }
       }
     }
@@ -2649,11 +3184,38 @@
       return;
     }
 
+    const groundYHere = getSimGroundHeightAt(blueprint, entity.x, entity.y);
+    const canPlayerJump = Boolean(entity.canUseStairs !== false && !entity.isRoaming);
+    const footGrace = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.jumpFootGrace != null)
+      ? window.TF.config.TUNING.jumpFootGrace
+      : 6;
     if (floor >= 1 && blueprint.upperWalls && blueprint.upperWalls.length) {
-      // Constrain Floor 1 entities to union of upperFloorRect and connected stairwells/fire escapes
+      // Constrain Floor 1 entities to union of upperFloorRect, connected stairwells/fire escapes,
+      // and broken 2F window apertures (for jumping/vaulting out or in).
       const inUpper = Boolean(findContainingUpperLot(blueprint, entity.x, entity.y, 2));
       const inStair = Boolean(findContainingStairwell(blueprint, entity.x, entity.y, 4));
-      if (!inUpper && !inStair) {
+      const vaultWin = (entity.canUseStairs !== false && !entity.isRoaming)
+        ? isPointInBrokenUpperWindowAperture(blueprint, entity.x, entity.y, r, entity.z)
+        : null;
+      if (!inUpper && !inStair && vaultWin) {
+        // Exited upper floor through a broken 2F window: drop off to Floor 0 while keeping elevation z for continuous fall damage
+        const cx = vaultWin.x + vaultWin.w * 0.5;
+        const cy = vaultWin.y + vaultWin.h * 0.5;
+        const pastOut =
+          (vaultWin.side === "N" && entity.y < vaultWin.y - 2) ||
+          (vaultWin.side === "S" && entity.y > vaultWin.y + vaultWin.h + 2) ||
+          (vaultWin.side === "W" && entity.x < vaultWin.x - 2) ||
+          (vaultWin.side === "E" && entity.x > vaultWin.x + vaultWin.w + 2);
+        if (pastOut && !findContainingUpperLot(blueprint, entity.x, entity.y, 0)) {
+          entity.floor = 0;
+          entity.elevation = entity.z != null ? entity.z : (vaultWin.baseY || 96);
+          if (entity.grounded) {
+            entity.grounded = false;
+            entity.fallStartY = entity.elevation;
+          }
+          // Skip upperWall clamping for this frame so player clears the sill cleanly
+        }
+      } else if (!inUpper && !inStair && !vaultWin) {
         const tryX = Boolean(findContainingUpperLot(blueprint, entity.x, prevY, 2)) || Boolean(findContainingStairwell(blueprint, entity.x, prevY, 4));
         const tryY = Boolean(findContainingUpperLot(blueprint, prevX, entity.y, 2)) || Boolean(findContainingStairwell(blueprint, prevX, entity.y, 4));
         if (tryX && !tryY) entity.y = prevY;
@@ -2663,9 +3225,20 @@
       if (!activeSw) {
         const uw = blueprint.upperWalls;
         const uwc = queryRectCells(getRectGrid(uw), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
+        const upperWinById = blueprint._upperWinById || (blueprint._upperWinById = (() => {
+          const mp = new Map();
+          for (const uwi of blueprint.upperWindows || []) mp.set(uwi.id, uwi);
+          return mp;
+        })());
         for (let k = 0; k < uwc.length; k++) {
           const w = uw[uwc[k]];
           if (w.isLintel || w.blocksMovement === false) continue;
+          if (w.isWindowSill && w.upperWindowId) {
+            const winRef = upperWinById.get(w.upperWindowId);
+            if (winRef && winRef.broken && (!entity.grounded || (entity.z || 0) >= (winRef.baseY || 96) + 8)) {
+              continue;
+            }
+          }
           resolveCircleRect(entity, w);
         }
         // Guardrail colliders along the non-exit edges of every interior stairwell cutout & fire-escape balcony
@@ -2703,6 +3276,13 @@
           const pr = allProps[pi];
           if (pr.floor !== 1 || pr.blocksMovement === false) continue;
           if (pr.w == null || pr.h == null) continue;
+          if (canPlayerJump) {
+            const obs = getUpperPropHeightSpec(pr);
+            const prBaseY = pr.baseY != null ? pr.baseY : (groundYHere + 92);
+            if (obs && obs.heightZ <= 54 && (entity.z || 0) + footGrace >= prBaseY + obs.heightZ) {
+              continue;
+            }
+          }
           resolveCircleRect(entity, pr);
         }
       }
@@ -2718,6 +3298,11 @@
       for (let k = 0; k < wc.length; k++) {
         const w = walls[wc[k]];
         if (w.kind === "window" && w.broken) continue;
+        if (canPlayerJump) {
+          const obs = getObstacleHeightSpec(w);
+          if (obs && obs.heightZ <= 54 && (entity.z || 0) + footGrace >= groundYHere + obs.heightZ) continue;
+        }
+        if ((entity.z || 0) >= 84 && w.kind !== "perimeter") continue;
         resolveCircleRect(entity, w);
       }
       if (lockedDoors && lockedDoors.length) {
@@ -3131,14 +3716,39 @@
 
     // Stop bullet at first solid wall (counters, water, movement-only props, and broken windows don't block shots)
     let hitWindow = null;
-    for (let i = 0; i < bp.walls.length; i++) {
-      const w = bp.walls[i];
-      if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
-      if (bp.isHideout && w.kind === "yard_fence") continue;
-      const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
-      if (t !== null && t < endDist) {
-        endDist = t;
-        hitWindow = !bp.isHideout && w.kind === "window" ? w : null;
+    let hitUpperWindow = null;
+    const pFloor = p.floor || 0;
+    if (pFloor >= 1 && bp.upperWindows && bp.upperWindows.length) {
+      for (let i = 0; i < (bp.upperWalls || []).length; i++) {
+        const w = bp.upperWalls[i];
+        if (w.isLintel || w.isWindowSill || w.blocksBullets === false) continue;
+        const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitWindow = null;
+          hitUpperWindow = null;
+        }
+      }
+      for (let i = 0; i < bp.upperWindows.length; i++) {
+        const uw = bp.upperWindows[i];
+        if (uw.broken) continue;
+        const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, uw);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitUpperWindow = uw;
+          hitWindow = null;
+        }
+      }
+    } else {
+      for (let i = 0; i < bp.walls.length; i++) {
+        const w = bp.walls[i];
+        if (w.kind === "counter" || w.kind === "water" || w.kind === "prop_collider" || w.blocksBullets === false || (w.kind === "window" && w.broken)) continue;
+        if (bp.isHideout && w.kind === "yard_fence") continue;
+        const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
+        if (t !== null && t < endDist) {
+          endDist = t;
+          hitWindow = !bp.isHideout && w.kind === "window" ? w : null;
+        }
       }
     }
     for (let i = 0; i < state.lockedDoors.length; i++) {
@@ -3308,6 +3918,8 @@
       endDist = bestHitT;
       addPopup(state, hitCam.x, hitCam.y - 16, "CAM DISABLED!", "#34d399");
       state.events.push({ type: "cam_break" });
+    } else if (hitUpperWindow) {
+      breakUpperWindow(state, hitUpperWindow, p.x + dx * endDist, p.y + dy * endDist, dx, dy);
     } else if (hitWindow) {
       breakWindow(state, hitWindow, p.x + dx * endDist, p.y + dy * endDist, dx, dy);
     }
@@ -3343,13 +3955,12 @@
     const { TUNING } = window.TF.config;
     const bp = state.blueprint;
 
-    p.dashCooldown = Math.max(0, p.dashCooldown - dt);
-    p.dashTimer = Math.max(0, p.dashTimer - dt);
     p.gunCooldown = Math.max(0, p.gunCooldown - dt);
     p.aimTimer = Math.max(0, p.aimTimer - dt);
     p.hitFlashTimer = Math.max(0, p.hitFlashTimer - dt);
     p.chopAnimTimer = Math.max(0, (p.chopAnimTimer || 0) - dt);
     p.cameraPunch = Math.max(0, (p.cameraPunch || 0) - dt * 4.6);
+    p.landingDip = Math.max(0, (p.landingDip || 0) - dt * 28);
 
     let mx = 0;
     let my = 0;
@@ -3372,8 +3983,6 @@
       const len = Math.hypot(mx, my);
       mx /= len;
       my /= len;
-      p.dashDirX = mx;
-      p.dashDirY = my;
     }
 
     // Face mouse aim when available, otherwise movement direction
@@ -3396,13 +4005,33 @@
       p.aiming = false;
     }
 
-    // Dash trigger
-    if (input.dashPressed && p.dashCooldown <= 0 && (bp.isHideout || p.stamina >= 18)) {
-      p.dashTimer = TUNING.dashDuration;
-      p.dashCooldown = TUNING.dashCooldown;
-      if (!bp.isHideout) p.stamina = Math.max(0, p.stamina - 18);
-      state.events.push({ type: "dash" });
-      if (!bp.isHideout) emitNoise(state, p.x, p.y, 115 * p.stats.noiseMult, state.committedCrime);
+    // Toggle Crouch (C)
+    if (input.crouchTogglePressed) {
+      p.crouched = !p.crouched;
+    }
+
+    const unlimitedStamina = Boolean(bp.isDebug || bp.isHideout);
+    if (input.jumpPressed) {
+      p.jumpBufferTimer = TUNING.jumpBufferSec != null ? TUNING.jumpBufferSec : 0.12;
+    } else {
+      p.jumpBufferTimer = Math.max(0, (p.jumpBufferTimer || 0) - dt);
+    }
+    p.coyoteTimer = p.grounded ? (TUNING.coyoteTimeSec != null ? TUNING.coyoteTimeSec : 0.10) : Math.max(0, (p.coyoteTimer || 0) - dt);
+
+    // Jump trigger (replaces Dash; pops upright from crouch)
+    const jumpCost = TUNING.jumpStaminaCost != null ? TUNING.jumpStaminaCost : 12;
+    if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0 && (unlimitedStamina || p.stamina >= jumpCost)) {
+      p.vz = TUNING.jumpVelocity != null ? TUNING.jumpVelocity : 175;
+      p.grounded = false;
+      p.coyoteTimer = 0;
+      p.jumpBufferTimer = 0;
+      p.crouched = false;
+      p.sneaking = false;
+      p.fallStartY = p.z != null ? p.z : getSimGroundHeightAt(bp, p.x, p.y);
+      const takeoffSup = getSupportElevationAt(bp, p.x, p.y, p.fallStartY, p.radius, null, p.floor || 0);
+      p.fallStoryHeight = takeoffSup.storyHeight || 92;
+      if (!unlimitedStamina) p.stamina = Math.max(0, p.stamina - jumpCost);
+      state.events.push({ type: "jump" });
     }
 
     // Smoke bomb trigger (disabled in Hideout)
@@ -3419,9 +4048,12 @@
       addPopup(state, p.x, p.y - 22, "SMOKE!", "#cbd5e1");
     }
 
-    const unlimitedStamina = Boolean(bp.isDebug || bp.isHideout);
-    p.sneaking = !!input.sneak && p.dashTimer <= 0;
-    const wantsSprint = !!input.sprint && moving && !p.sneaking && (unlimitedStamina || p.stamina > 2);
+    // Sprint pops player upright out of toggle crouch
+    const wantsSprint = !!input.sprint && moving && (unlimitedStamina || p.stamina > 2);
+    if (wantsSprint && p.crouched) {
+      p.crouched = false;
+    }
+    p.sneaking = Boolean(p.crouched);
     p.sprinting = wantsSprint;
 
     if (p.sprinting && !unlimitedStamina) {
@@ -3431,8 +4063,7 @@
     }
 
     let speed = p.stats.moveSpeed;
-    if (p.dashTimer > 0) speed *= TUNING.dashSpeedMult;
-    else if (p.sprinting) speed *= bp.isDebug ? p.stats.sprintMult * 1.85 : p.stats.sprintMult;
+    if (p.sprinting) speed *= bp.isDebug ? p.stats.sprintMult * 1.85 : p.stats.sprintMult;
     else if (p.sneaking) speed *= 0.6;
 
     // Slight slowdown while actively holding E to loot/sell (not while standing in auto zones)
@@ -3472,11 +4103,99 @@
     }
     const moved = dist(p.x, p.y, prevX, prevY);
     if (moved > 0.15) {
-      const targetAmp = p.sneaking ? 0.45 : (p.sprinting || p.dashTimer > 0) ? 1.15 : 0.85;
+      const targetAmp = p.sneaking ? 0.45 : p.sprinting ? 1.15 : 0.85;
       p.walkPhase += moved * (p.sneaking ? 0.17 : p.sprinting ? 0.135 : 0.155);
       p.strideAmp += (targetAmp - p.strideAmp) * clamp(dt * 14, 0, 1);
     } else {
       p.strideAmp += (0 - p.strideAmp) * clamp(dt * 12, 0, 1);
+    }
+
+    // Jump-through smash on intact accessible 2F windows
+    if (!p.grounded && ((p.floor || 0) >= 1 || (p.z || 0) >= 70) && moved > 0.05) {
+      const hitUw = findNearbyUpperWindow(bp, p.x, p.y, p.radius + 24, true);
+      if (hitUw && (p.z || 0) >= (hitUw.baseY || 96) + 8) {
+        breakUpperWindow(state, hitUw, p.x, p.y, mx || Math.cos(p.angle), my || Math.sin(p.angle));
+      }
+    }
+
+    // Continuous Vertical Physics & Fall Damage
+    const activeSwAfter = (p.activeStairId && bp.stairwells)
+      ? bp.stairwells.find((s) => s.id === p.activeStairId) || null
+      : null;
+    if (p.z == null || !Number.isFinite(p.z)) {
+      const initY = p.elevation != null ? p.elevation : getSimGroundHeightAt(bp, p.x, p.y);
+      p.z = initY;
+      p.fallStartY = initY;
+    } else if (p.grounded && (p.floor || 0) >= 1 && p.elevation != null && Math.abs(p.elevation - p.z) > 20) {
+      p.z = p.elevation;
+      p.fallStartY = p.elevation;
+      p.vz = 0;
+    }
+    const baseGroundY = getSimGroundHeightAt(bp, p.x, p.y);
+    const support = getSupportElevationAt(bp, p.x, p.y, p.z, p.radius, activeSwAfter, p.floor || 0);
+    if (p.grounded) {
+      if (activeSwAfter) {
+        p.z = support.y;
+        p.fallStartY = support.y;
+        p.vz = 0;
+      } else if (support.y < p.z - 6) {
+        // Walked off a ledge: start falling cleanly from current elevation
+        p.grounded = false;
+        p.fallStartY = p.z;
+        p.fallStoryHeight = Math.max(p.fallStoryHeight || 92, support.storyHeight || 92);
+      } else {
+        p.z = support.y;
+        p.fallStartY = support.y;
+        p.fallStoryHeight = support.storyHeight || 92;
+        p.vz = 0;
+      }
+    }
+    if (!p.grounded) {
+      const grav = TUNING.gravity != null ? TUNING.gravity : 480;
+      p.vz = (p.vz || 0) - grav * dt;
+      p.z += p.vz * dt;
+      if (p.z <= support.y && p.vz <= 0) {
+        const dropDelta = (p.fallStartY != null ? p.fallStartY : support.y) - support.y;
+        const storyH = Math.max(support.storyHeight || 92, p.fallStoryHeight || 92);
+        const oneStoryMin = storyH * (TUNING.oneStoryDropFactor != null ? TUNING.oneStoryDropFactor : 0.80);
+        const fatalMin = storyH * (TUNING.fatalDropFactor != null ? TUNING.fatalDropFactor : 1.35);
+        p.z = support.y;
+        p.vz = 0;
+        p.grounded = true;
+        p.fallStartY = support.y;
+        p.fallStoryHeight = support.storyHeight || 92;
+        if (!bp.isHideout && dropDelta > fatalMin) {
+          p.hp = 0;
+          p.elevation = support.y > baseGroundY + 0.5 || (p.floor || 0) >= 1 ? support.y : null;
+          p.landingDip = 12;
+          state.events.push({ type: "land_hard" });
+          addPopup(state, p.x, p.y - 24, "FATAL FALL!", "#ef4444");
+          finishBusted(state, p, "fall");
+          return;
+        } else if (!bp.isHideout && dropDelta >= oneStoryMin) {
+          const dmg = Math.round(p.maxHp * (TUNING.fallDamagePct != null ? TUNING.fallDamagePct : 0.10));
+          p.hp = Math.max(0, p.hp - dmg);
+          p.hitFlashTimer = 0.25;
+          p.landingDip = 8.5;
+          // Loud landing noise — UNAFFECTED by crouched/sneaking state
+          emitNoise(state, p.x, p.y, TUNING.hardLandingNoiseRadius || 310, true, p.floor || 0);
+          state.events.push({ type: "land_hard" });
+          addPopup(state, p.x, p.y - 24, `-${dmg} HP · HARD LAND`, "#f87171");
+          if (p.hp <= 0) {
+            p.elevation = support.y > baseGroundY + 0.5 || (p.floor || 0) >= 1 ? support.y : null;
+            finishBusted(state, p, "fall");
+            return;
+          }
+        } else if (dropDelta > 10) {
+          p.landingDip = 2.5;
+          state.events.push({ type: "land_soft" });
+        }
+      }
+    }
+    if (!p.grounded || activeSwAfter || (p.floor || 0) >= 1 || p.z > baseGroundY + 0.5) {
+      p.elevation = p.z;
+    } else {
+      p.elevation = null;
     }
 
     // Footstep noise rings when sprinting (cops ignore them while clean/scoping or in Hideout)
@@ -3715,6 +4434,12 @@
     if (input.knockoutPressed) {
       p.chopAnimTimer = p.chopAnimDuration || 0.38;
       state.events.push({ type: "chop_whoosh" });
+      if (!bestKnockoutCiv && ((p.floor || 0) >= 1 || (p.z || 0) >= 70)) {
+        const uw = findNearbyUpperWindow(bp, p.x, p.y, 58, true);
+        if (uw) {
+          breakUpperWindow(state, uw, p.x, p.y, Math.cos(p.angle), Math.sin(p.angle));
+        }
+      }
     }
 
     if (input.knockoutPressed && bestKnockoutCiv) {
@@ -4376,6 +5101,14 @@
         key: "V",
         text: hasKnuckles ? `Knock out ${tgtWord} (60s · Brass Knuckles)` : `Knock out ${tgtWord}`
       };
+    } else if (!state.prompt && !state.targetedLoot && !p.activeAction && ((p.floor || 0) >= 1 || (p.z || 0) >= 70)) {
+      const nearbyUw = findNearbyUpperWindow(bp, p.x, p.y, 50, true);
+      if (nearbyUw) {
+        state.prompt = { key: "E / V", text: "Breach 2F Window" };
+        if (input.interactPressed) {
+          breakUpperWindow(state, nearbyUw, p.x, p.y, Math.cos(p.angle), Math.sin(p.angle));
+        }
+      }
     }
   }
 
@@ -4411,6 +5144,8 @@
   function finishBusted(state, p, cause = "captured") {
     const totals = calcBagTotals(p, state.blueprint);
     const lost = p.fencedCash + totals.cash + totals.hotRaw;
+    p.runKeys = [];
+    p.runGear = [];
     state.mode = "busted";
     state.result = {
       status: "busted",
@@ -4479,6 +5214,19 @@
     const p = state.players[0];
     const bp = state.blueprint;
     const playerFlagged = state.committedCrime || state.heat > 0;
+    const playerZone = state.playerZoneTier || "public";
+    const lootExposed = isPlayerLootExposed(p);
+    const hardAlert = playerFlagged || lootExposed || p.aiming || playerZone === "high_security";
+    const graceSec = (TUNING && TUNING.softBounceGraceSec) || 3.8;
+    if (state.softBounceToastTimer > 0) state.softBounceToastTimer = Math.max(0, state.softBounceToastTimer - dt);
+    if (state.softBounceGraceTimer > 0) {
+      if (playerZone === "public" && !hardAlert) {
+        state.softBounceGraceTimer = 0;
+        state.softBounceCivId = null;
+      } else {
+        state.softBounceGraceTimer = Math.max(0, state.softBounceGraceTimer - dt);
+      }
+    }
     for (const civ of state.civilians) {
       if (civ.dead) continue;
       if (civ.x !== civ._roomX || civ.y !== civ._roomY) {
@@ -4514,15 +5262,34 @@
       if (civ.callCooldown > 0) {
         civ.callCooldown = Math.max(0, civ.callCooldown - dt);
       }
-      if (playerFlagged && !civ.calling && civ.callCooldown <= 0) {
-        if (
+      if (!civ.calling && civ.callCooldown <= 0) {
+        const seesP =
           dist(civ.x, civ.y, p.x, p.y) <= TUNING.civDetectRange &&
-          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors)
-        ) {
-          civ.calling = true;
-          civ.callProgress = 0;
-          civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
-          addPopup(state, civ.x, civ.y - 20, "CALLING COPS!", "#fb923c");
+          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+        if (seesP) {
+          if (hardAlert) {
+            // Exposed loot (even in Public), active crime, drawn weapon, or High-Security trespass skips soft bounce!
+            state.softBounceGraceTimer = 0;
+            civ.calling = true;
+            civ.callProgress = 0;
+            civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
+            addPopup(state, civ.x, civ.y - 20, lootExposed ? "EXPOSED LOOT! CALLING COPS!" : "CALLING COPS!", "#fb923c");
+          } else if (playerZone === "restricted" && (civ.floor || 0) === (p.floor || 0)) {
+            if (!state.softBounceUsed) {
+              state.softBounceUsed = true;
+              state.softBounceGraceTimer = graceSec;
+              state.softBounceCivId = civ.id;
+              state.softBounceToastTimer = graceSec;
+              civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
+              addPopup(state, civ.x, civ.y - 22, "STAFF ONLY! STEP BACK!", "#fbbf24");
+              state.events.push({ type: "soft_bounce" });
+            } else if (state.softBounceGraceTimer <= 0) {
+              civ.calling = true;
+              civ.callProgress = 0;
+              civ.angle = Math.atan2(p.y - civ.y, p.x - civ.x);
+              addPopup(state, civ.x, civ.y - 20, "TRESPASSING! CALLING COPS!", "#fb923c");
+            }
+          }
         }
       }
       if (civ.calling) {
@@ -4573,7 +5340,7 @@
   function isPlayerCommittingCrimeForWitness(state, p, distToP, effRange) {
     const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
     const vCfg = cfg.vision || { closeSprintRange: 135 };
-    if (p.aiming || p.gunCooldown > 0.05) return true;
+    if (p.aiming || p.gunCooldown > 0.05 || isPlayerLootExposed(p)) return true;
     const act = p.activeAction;
     if (act) {
       if (act.kind === "loot" || act.kind === "unlock_safe" || act.kind === "lockpick" || act.kind === "panel") return true;
@@ -5359,10 +6126,10 @@
       const inCone = dToP <= effectiveRange && Math.abs(angleDiff(cop.angle, angToP)) <= cop.viewHalfAngle;
       const seesPlayer = (inCone || dToP <= peripheralR) && hasFloorAwareLOS(bp, cop.x, cop.y, cop.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors);
 
-      // Doing a visible crime in front of a cop flags you immediately; otherwise clean players can walk right past!
+      // Doing a visible crime or carrying exposed loot in front of a cop flags you immediately; otherwise clean players blend in!
       const caughtRedHanded =
         seesPlayer &&
-        (p.aiming || (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel")));
+        (p.aiming || isPlayerLootExposed(p) || (p.activeAction && (p.activeAction.kind === "loot" || p.activeAction.kind === "lockpick" || p.activeAction.kind === "panel")));
       if (caughtRedHanded) {
         state.committedCrime = true;
       }
@@ -5579,11 +6346,12 @@
         (cop.state === "investigate" || cop.state === "chase") &&
         Boolean(state.alarmedVaultRooms && state.alarmedVaultRooms.size > 0);
 
-      // Multi-story cop routing: steer through nearest stairwell / fire escape when chasing across floors
+      // Multi-story cop routing: steer through nearest stairwell / fire escape when chasing or investigating across floors
+      const copDesiredFloor = cop.state === "chase" ? (p.floor || 0) : cop.state === "investigate" ? (cop.lastSeenFloor || 0) : (cop.floor || 0);
       if (
-        cop.state === "chase" &&
+        (cop.state === "chase" || cop.state === "investigate") &&
         bp.stairwells && bp.stairwells.length &&
-        (cop.floor || 0) !== (p.floor || 0)
+        (cop.floor || 0) !== copDesiredFloor
       ) {
         let bestSw = null;
         let bestSwD = Infinity;
@@ -5591,7 +6359,7 @@
           const sw = bp.stairwells[si];
           const scx = sw.x + sw.w * 0.5;
           const scy = sw.y + sw.h * 0.5;
-          const d = dist(p.x, p.y, scx, scy) + dist(cop.x, cop.y, scx, scy) * 0.4;
+          const d = dist(targetX, targetY, scx, scy) + dist(cop.x, cop.y, scx, scy) * 0.4;
           if (d < bestSwD) {
             bestSwD = d;
             bestSw = sw;
@@ -6706,7 +7474,7 @@
   function stepSimulation(state, input, dt) {
     if (state.mode !== "playing") return;
     const { TUNING } = window.TF.config;
-    const stepDt = Math.min(dt, 0.05);
+    const stepDt = Math.max(0, Math.min(dt || 0, 0.05));
     state.time += stepDt;
     state.spottedThisTick = false;
     updateAtmosphere(state, stepDt);
@@ -6716,9 +7484,16 @@
     if (state.mode !== "playing") return;
 
     updateRoomVisibility(state, p, stepDt);
+    state.playerZoneTier = getZoneTierAt(state.blueprint, p.x, p.y, p.floor || 0);
     if (!state.blueprint.isHideout) {
+      state.reconTimer = (state.reconTimer || 0) - stepDt;
+      if (state.reconTimer <= 0) {
+        state.reconTimer = 0.1;
+        updateMinimapRecon(state, p);
+      }
       updateCameras(state, stepDt);
       updateCivilians(state, stepDt);
+      updateClerkCheckIns(state, stepDt);
       updateRoamingCivilians(state, stepDt);
       updateCruisers(state, stepDt);
       resolvePlayerCruiserCollisions(state, stepDt);
@@ -6855,6 +7630,15 @@
     findContainingStairwell,
     isNearFloorTransition,
     getEntityFloorElevation,
-    hasFloorAwareLOS
+    hasFloorAwareLOS,
+    breakUpperWindow,
+    getSupportElevationAt,
+    getLotAwnings,
+    getZoneTierAt,
+    getStolenPhysicalCount,
+    getEffectiveConcealLimitForPlayer,
+    isPlayerLootExposed,
+    updateMinimapRecon,
+    updateClerkCheckIns
   };
 })();

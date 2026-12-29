@@ -316,9 +316,25 @@
       noiseBurst(0.45, 0.14);
       tone(220, 90, 0.28, "sine", 0.05);
     },
-    dash() {
-      noiseBurst(0.14, 0.09);
-      tone(300, 140, 0.12, "triangle", 0.05);
+    jump() {
+      noiseBurst(0.11, 0.08, "bandpass", 520);
+      tone(190, 360, 0.12, "triangle", 0.07);
+    },
+    landSoft() {
+      noiseBurst(0.08, 0.07, "lowpass", 420);
+      tone(120, 68, 0.09, "sine", 0.08);
+    },
+    landHard() {
+      noiseBurst(0.22, 0.22, "lowpass", 360);
+      tone(135, 38, 0.22, "sawtooth", 0.18);
+      tone(88, 32, 0.26, "sine", 0.22);
+    },
+    softBounce() {
+      tone(420, 360, 0.11, "triangle", 0.08);
+      tone(320, 260, 0.14, "triangle", 0.07, 0.10);
+    },
+    reconPing() {
+      tone(1180, 1480, 0.055, "sine", 0.045);
     },
     alert() {
       tone(420, 640, 0.12, "sawtooth", 0.08);

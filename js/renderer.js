@@ -3070,6 +3070,8 @@
     let cachedBlueprint = null;
     let blueprintDisposables = [];
     let windowPanes = []; // { wall, mesh }
+    let upperWindowGlassIm = null;
+    let upperWindowGlassEntries = []; // { win, idx, hidden }
     let curbStaticCullList = []; // unbatched static curb meshes culled beyond 2400u
     let animatedLights = []; // { x, y, z, color, intensity, distance, kind, phase }
     let vanBeacons = []; // { mesh, phase }
@@ -3548,6 +3550,8 @@
       }
       blueprintDisposables = [];
       windowPanes = [];
+      upperWindowGlassIm = null;
+      upperWindowGlassEntries = [];
       curbStaticCullList = [];
       animatedLights = [];
       vanBeacons = [];
@@ -6252,6 +6256,7 @@
       const thresholdMat = getSimpleMat("door_threshold_tex", 0xffffff, { map: thresholdTex });
       thresholdMat.polygonOffset = true;
       thresholdMat.polygonOffsetFactor = -2;
+      const zoneCueMat = getSimpleMat("zone_cue_strip", 0xf59e0b, { roughness: 0.72, metalness: 0.2, polygonOffset: true, polygonOffsetFactor: -3 });
 
       // Lintel headers & threshold strips over locked doors (defense-in-depth for any exterior locked door omitted from lot.doors)
       for (const ld of bp.lockedDoors || []) {
@@ -6269,6 +6274,9 @@
         }
         const horiz = ld.w >= ld.h;
         const thLen = horiz ? ld.w - 2 : ld.h - 2;
+        if (thLen > 4) {
+          queueStaticInstance("box", zoneCueMat, ld.x + ld.w * 0.5, 0.35, ld.y + ld.h * 0.5, horiz ? thLen : 3.2, 0.7, horiz ? 3.2 : thLen, 0, 0, 0);
+        }
         const thDepth = (horiz ? ld.h : ld.w) + 6;
         queueStaticInstance("plane", thresholdMat, ld.x + ld.w / 2, WORLD_POLISH.doorMatY, ld.y + ld.h / 2, thLen, thDepth, 1, -Math.PI / 2, 0, horiz ? 0 : Math.PI / 2, 1);
       }
@@ -7375,38 +7383,59 @@
         }
 
         // 2b. Framed 2F exterior windows inside real clearance-checked wall openings
-        for (const win of bp.upperWindows || []) {
-          const bY = (win.baseY != null ? win.baseY : (curbH + 92)) + (win.sillH || 24);
-          const wh = win.winH || 44;
-          const horiz = win.side === "N" || win.side === "S";
-          const proj = 1.8;
-          if (horiz) {
-            const offZ = win.side === "S" ? (win.y + win.h - 0.4) : (win.y - proj + 0.4);
-            // Perimeter frame
-            qBox(msUpperWinFrameMat, win.x, bY, win.y, 2.6, wh, win.h);
-            qBox(msUpperWinFrameMat, win.x + win.w - 2.6, bY, win.y, 2.6, wh, win.h);
-            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
-            qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
-            // Center mullion & horizontal transom
-            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 0.8, bY + 2.4, win.y + win.h * 0.5 - 1.2, 1.6, wh - 4.8, 2.4);
-            qBox(msUpperWinFrameMat, win.x + 2.6, bY + wh * 0.55, win.y + win.h * 0.5 - 1.0, win.w - 5.2, 1.5, 2.0);
-            // Projecting exterior sill & lintel
-            qBox(msUpperWinSillMat, win.x - 1.6, bY - 2.0, offZ, win.w + 3.2, 2.4, proj);
-            qBox(msUpperWinSillMat, win.x - 1.6, bY + wh - 0.4, offZ, win.w + 3.2, 2.4, proj);
-            // Transparent glass pane (reuses 1F glassMat, sorted cleanly at renderOrder=2 in one batched InstancedMesh)
-            queueStaticInstance("box", msUpperWinGlassMat, win.x + 2.6 + (win.w - 5.2) * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + win.h * 0.5, win.w - 5.2, wh - 4.8, 1.6, 0, 0, 0, 2);
-          } else {
-            const offX = win.side === "E" ? (win.x + win.w - 0.4) : (win.x - proj + 0.4);
-            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, wh, 2.6);
-            qBox(msUpperWinFrameMat, win.x, bY, win.y + win.h - 2.6, win.w, wh, 2.6);
-            qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
-            qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
-            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.2, bY + 2.4, win.y + win.h * 0.5 - 0.8, 2.4, wh - 4.8, 1.6);
-            qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.0, bY + wh * 0.55, win.y + 2.6, 2.0, 1.5, win.h - 5.2);
-            qBox(msUpperWinSillMat, offX, bY - 2.0, win.y - 1.6, proj, 2.4, win.h + 3.2);
-            qBox(msUpperWinSillMat, offX, bY + wh - 0.4, win.y - 1.6, proj, 2.4, win.h + 3.2);
-            queueStaticInstance("box", msUpperWinGlassMat, win.x + win.w * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + 2.6 + (win.h - 5.2) * 0.5, 1.6, wh - 4.8, win.h - 5.2, 0, 0, 0, 2);
+        const upperWins = bp.upperWindows || [];
+        if (upperWins.length > 0) {
+          upperWindowGlassIm = new THREE.InstancedMesh(unitBoxGeo, msUpperWinGlassMat, upperWins.length);
+          upperWindowGlassIm.frustumCulled = false;
+          upperWindowGlassIm.renderOrder = 2;
+          const _uwDummy = new THREE.Object3D();
+          for (let uwi = 0; uwi < upperWins.length; uwi++) {
+            const win = upperWins[uwi];
+            const bY = (win.baseY != null ? win.baseY : (curbH + 92)) + (win.sillH || 24);
+            const wh = win.winH || 44;
+            const horiz = win.side === "N" || win.side === "S";
+            const proj = 1.8;
+            if (horiz) {
+              const offZ = win.side === "S" ? (win.y + win.h - 0.4) : (win.y - proj + 0.4);
+              qBox(msUpperWinFrameMat, win.x, bY, win.y, 2.6, wh, win.h);
+              qBox(msUpperWinFrameMat, win.x + win.w - 2.6, bY, win.y, 2.6, wh, win.h);
+              qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
+              qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
+              qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 0.8, bY + 2.4, win.y + win.h * 0.5 - 1.2, 1.6, wh - 4.8, 2.4);
+              qBox(msUpperWinFrameMat, win.x + 2.6, bY + wh * 0.55, win.y + win.h * 0.5 - 1.0, win.w - 5.2, 1.5, 2.0);
+              qBox(msUpperWinSillMat, win.x - 1.6, bY - 2.0, offZ, win.w + 3.2, 2.4, proj);
+              qBox(msUpperWinSillMat, win.x - 1.6, bY + wh - 0.4, offZ, win.w + 3.2, 2.4, proj);
+              if (win.broken) {
+                _uwDummy.scale.set(0, 0, 0);
+              } else {
+                _uwDummy.position.set(win.x + 2.6 + (win.w - 5.2) * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + win.h * 0.5);
+                _uwDummy.scale.set(win.w - 5.2, wh - 4.8, 1.6);
+              }
+            } else {
+              const offX = win.side === "E" ? (win.x + win.w - 0.4) : (win.x - proj + 0.4);
+              qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, wh, 2.6);
+              qBox(msUpperWinFrameMat, win.x, bY, win.y + win.h - 2.6, win.w, wh, 2.6);
+              qBox(msUpperWinFrameMat, win.x, bY, win.y, win.w, 2.4, win.h);
+              qBox(msUpperWinFrameMat, win.x, bY + wh - 2.4, win.y, win.w, 2.4, win.h);
+              qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.2, bY + 2.4, win.y + win.h * 0.5 - 0.8, 2.4, wh - 4.8, 1.6);
+              qBox(msUpperWinFrameMat, win.x + win.w * 0.5 - 1.0, bY + wh * 0.55, win.y + 2.6, 2.0, 1.5, win.h - 5.2);
+              qBox(msUpperWinSillMat, offX, bY - 2.0, win.y - 1.6, proj, 2.4, win.h + 3.2);
+              qBox(msUpperWinSillMat, offX, bY + wh - 0.4, win.y - 1.6, proj, 2.4, win.h + 3.2);
+              if (win.broken) {
+                _uwDummy.scale.set(0, 0, 0);
+              } else {
+                _uwDummy.position.set(win.x + win.w * 0.5, bY + 2.4 + (wh - 4.8) * 0.5, win.y + 2.6 + (win.h - 5.2) * 0.5);
+                _uwDummy.scale.set(1.6, wh - 4.8, win.h - 5.2);
+              }
+            }
+            _uwDummy.rotation.set(0, 0, 0);
+            _uwDummy.updateMatrix();
+            upperWindowGlassIm.setMatrixAt(uwi, _uwDummy.matrix);
+            upperWindowGlassEntries.push({ win, idx: uwi, hidden: Boolean(win.broken) });
           }
+          upperWindowGlassIm.instanceMatrix.needsUpdate = true;
+          worldGroup.add(upperWindowGlassIm);
+          trackDisposable(upperWindowGlassIm);
         }
 
         // 3. Open metal fire escapes (edge-to-edge landings/flight, continuous sloped handrails) & interior stairs
@@ -10987,6 +11016,22 @@
           wp.mesh.visible = (dx * dx + dz * dz) <= cullFarSq;
         }
       }
+      if (upperWindowGlassIm && upperWindowGlassEntries.length) {
+        let uwDirty = false;
+        for (let i = 0; i < upperWindowGlassEntries.length; i++) {
+          const entry = upperWindowGlassEntries[i];
+          if (entry.win.broken && !entry.hidden) {
+            _fxDummy.position.set(0, -9999, 0);
+            _fxDummy.rotation.set(0, 0, 0);
+            _fxDummy.scale.set(0, 0, 0);
+            _fxDummy.updateMatrix();
+            upperWindowGlassIm.setMatrixAt(entry.idx, _fxDummy.matrix);
+            entry.hidden = true;
+            uwDirty = true;
+          }
+        }
+        if (uwDirty) upperWindowGlassIm.instanceMatrix.needsUpdate = true;
+      }
       for (let i = 0; i < curbStaticCullList.length; i++) {
         const obj = curbStaticCullList[i];
         const dx = obj.position.x - camX;
@@ -12337,7 +12382,11 @@
         if (anyMoving || shardKey !== lastGlassShardKey || !glassShardIm.visible) {
           for (let i = 0; i < shardCount; i++) {
             const sh = shardList[i];
-            _fxDummy.position.set(sh.x, getGroundHeightAt(bp, sh.x, sh.y) + 0.8, sh.y);
+            let shY = getGroundHeightAt(bp, sh.x, sh.y) + 0.8;
+            if (sh.baseY != null && sh.floor >= 1) {
+              shY = sh.baseY + 0.8;
+            }
+            _fxDummy.position.set(sh.x, shY, sh.y);
             _fxDummy.rotation.set(0, sh.rot || 0, 0);
             _fxDummy.scale.set(4.5, 0.5, 3.0);
             _fxDummy.updateMatrix();
@@ -13510,6 +13559,7 @@
         minimapMidCache.bp = null;
       }
       const revealedCount = state.revealedRooms ? state.revealedRooms.size : 0;
+      const reconCount = state.reconDiscovered ? state.reconDiscovered.size : 0;
       const hideoutSig = bp.isHideout ? String((state.hideoutItems || []).length) : "";
       let lootTakenCount = 0;
       if (!bp.isHideout && state.loot) {
@@ -13522,6 +13572,7 @@
         minimapMidCache.bp !== bp ||
         minimapMidCache.scrollY !== scrollY ||
         minimapMidCache.revealedCount !== revealedCount ||
+        minimapMidCache.reconCount !== reconCount ||
         minimapMidCache.hideoutSig !== hideoutSig ||
         minimapMidCache.lootSig !== lootSig ||
         Math.abs((state.time || 0) - minimapMidCache.lastTime) >= 0.10;
@@ -13598,11 +13649,38 @@
             mctx.fillStyle = d.locked ? "#f59e0b" : "#34d399";
             mctx.fillRect(d.x * scale - 1, d.y * scale - 1, Math.max(3.5, d.w * scale), Math.max(2, d.h * scale));
           }
+          // Single-run LOS recon icons stamped on the dirty-flagged 160x160 mid-layer
+          const recon = state.reconDiscovered;
+          if (recon && recon.size > 0) {
+            for (const cam of state.cameras || []) {
+              if (cam.disabled || !recon.has(`cam_${cam.id}`)) continue;
+              mctx.fillStyle = "#f87171";
+              mctx.beginPath();
+              mctx.arc(cam.x * scale, cam.y * scale, 2.3, 0, Math.PI * 2);
+              mctx.fill();
+            }
+            for (const sp of bp.securityPanels || []) {
+              if (!recon.has(`panel_${sp.id}`)) continue;
+              mctx.fillStyle = "#22d3ee";
+              mctx.fillRect(sp.x * scale - 2, sp.y * scale - 2, 4, 4);
+            }
+            for (const sw of bp.stairwells || []) {
+              if (!recon.has(`stair_${sw.id}`)) continue;
+              mctx.fillStyle = sw.kind === "fire_escape" ? "rgba(245, 158, 11, 0.9)" : "rgba(56, 189, 248, 0.9)";
+              mctx.fillRect(sw.x * scale - 1, sw.y * scale - 1, Math.max(3, sw.w * scale), Math.max(3, sw.h * scale));
+            }
+            for (const sf of state.safes || []) {
+              if (sf.unlocked || !recon.has(`safe_${sf.id}`)) continue;
+              mctx.fillStyle = "#f5b942";
+              mctx.fillRect(sf.cx * scale - 2, sf.cy * scale - 2, 4, 4);
+            }
+          }
         }
         mctx.restore();
         minimapMidCache.bp = bp;
         minimapMidCache.scrollY = scrollY;
         minimapMidCache.revealedCount = revealedCount;
+        minimapMidCache.reconCount = reconCount;
         minimapMidCache.hideoutSig = hideoutSig;
         minimapMidCache.lootSig = lootSig;
         minimapMidCache.lastTime = state.time || 0;
@@ -13680,13 +13758,7 @@
           }
         }
 
-        // Stairwell & fire-escape markers + 2F floor badge on minimap
-        if (!bp.isHideout && bp.stairwells && bp.stairwells.length) {
-          for (const sw of bp.stairwells) {
-            hctx.fillStyle = sw.kind === "fire_escape" ? "rgba(245, 158, 11, 0.85)" : "rgba(56, 189, 248, 0.85)";
-            hctx.fillRect(sw.x * scale - 1, sw.y * scale - 1, Math.max(3, sw.w * scale), Math.max(3, sw.h * scale));
-          }
-        }
+        // 2F floor badge on minimap (stairwell/fire-escape icons now render only after single-run LOS recon!)
         if (!bp.isHideout && (p.floor || 0) >= 1) {
           hctx.save();
           hctx.fillStyle = "rgba(15, 23, 42, 0.88)";
@@ -14102,7 +14174,11 @@
         camera.lookAt(cx, 20, cz);
       } else {
         const groundH = getActorElevationY(bp, p);
-        const targetEye = groundH + (p.sneaking ? 28 : 46);
+        const _tun = (window.TF.config && window.TF.config.TUNING) || {};
+        const crouchEye = _tun.crouchEyeHeight != null ? _tun.crouchEyeHeight : 28;
+        const standEye = _tun.standEyeHeight != null ? _tun.standEyeHeight : 46;
+        const isCrouch = Boolean(p.crouched || p.sneaking);
+        const targetEye = groundH + (isCrouch ? crouchEye : standEye) - (p.landingDip || 0);
         if (eyeHeightCurrent < 0) {
           eyeHeightCurrent = targetEye;
         } else {

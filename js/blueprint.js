@@ -9015,6 +9015,8 @@
             blocksBullets: false,
             navBlock: col.navBlock !== false,
             navInflate: col.navInflate,
+            heightZ: col.heightZ != null ? col.heightZ : 96,
+            standable: Boolean(col.standable),
             propKind: pr.kind,
             propStyle: pr.style || null,
             propId: pr.id || null,
@@ -9875,9 +9877,10 @@
             const win = c.ref;
             const sillH = win.sillH || 24;
             const winTop = sillH + (win.winH || 44);
-            // Solid sill prevents falling through 2F windows; satisfies missingUpperWalls check
+            // Solid sill prevents falling through intact 2F windows; tagged with upperWindowId for vaulting once broken
             pushSeg(win.x, win.y, win.w, win.h, {
               isWindowSill: true,
+              upperWindowId: win.id,
               blocksMovement: true,
               baseY: topY,
               height: sillH
@@ -10590,6 +10593,7 @@
               id: `uwin_${lot.id}_${upperWindows.length}`,
               lotId: lot.id,
               side,
+              orientation: (side === "N" || side === "S") ? "h" : "v",
               x: wr.x,
               y: wr.y,
               w: wr.w,
@@ -10598,6 +10602,7 @@
               sillH,
               winH,
               storyH: lot.storyHeight,
+              broken: false,
               isUpperWindow: true
             };
             lotUpperWindows.push(uwEntry);

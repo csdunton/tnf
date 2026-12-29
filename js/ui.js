@@ -503,6 +503,10 @@
       hudKeyring: document.getElementById("hudKeyring"),
       hudKeyringLabel: document.getElementById("hudKeyringLabel"),
       hudKeyringGrid: document.getElementById("hudKeyringGrid"),
+      hudGearLabel: document.getElementById("hudGearLabel"),
+      hudGearGrid: document.getElementById("hudGearGrid"),
+      hudConcealBadge: document.getElementById("hudConcealBadge"),
+      hudZoneBadge: document.getElementById("hudZoneBadge"),
       hudBagGrid: document.getElementById("hudBagGrid"),
       hudHeatLabel: document.getElementById("hudHeatLabel"),
       hudHeatStars: document.getElementById("hudHeatStars"),
@@ -512,6 +516,7 @@
       hudStaminaBar: document.getElementById("hudStaminaBar"),
       hudSmokeCount: document.getElementById("hudSmokeCount"),
       hudStealthPill: document.getElementById("hudStealthPill"),
+      hudStanceLabel: document.getElementById("hudStanceLabel"),
       hudHotDemand: document.getElementById("hudHotDemand"),
       hudPrompt: document.getElementById("hudPrompt"),
       hudWitnessAlert: document.getElementById("hudWitnessAlert"),
@@ -804,6 +809,11 @@
 
     let lastBagSig = "";
     let lastToolBeltSig = "";
+    let lastGearBeltSig = "";
+    const GEAR_SVGS = {
+      waist_pouch: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18l-1.5 7.5a2 2 0 0 1-2 1.5h-11a2 2 0 0 1-2-1.5L3 10Z" fill="#0ea5e9" fill-opacity="0.35" stroke="#38bdf8" stroke-width="1.6" stroke-linejoin="round"/><path d="M5 10V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v2" fill="none" stroke="#bae6fd" stroke-width="1.5"/><rect x="10" y="11" width="4" height="3" rx="0.8" fill="#e0f2fe"/></svg>`,
+      false_bottom_satchel: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" fill="#7c3aed" fill-opacity="0.35" stroke="#a78bfa" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 8V6a4 4 0 0 1 8 0v2" fill="none" stroke="#ddd6fe" stroke-width="1.5"/><line x1="4" y1="15" x2="20" y2="15" stroke="#f5b942" stroke-width="1.5" stroke-dasharray="2.5 1.8"/></svg>`
+    };
 
     function showScreen(screen) {
       const inWorld = screen === "playing" || screen === "hideout";
@@ -907,6 +917,84 @@
         }
       }
       wrap.appendChild(list);
+
+      // Unified Gear Belt Prep Section (right alongside the 3-slot key loadout)
+      const gearSlots = cfg.maxGearSlots ? cfg.maxGearSlots(save && save.upgrades) : 1;
+      const gearLoadout = cfg.sanitizeGearLoadout ? cfg.sanitizeGearLoadout(save && save.gearLoadout, gearSlots) : [];
+      const baseConc = cfg.baseConcealLimit ? cfg.baseConcealLimit(save && save.upgrades) : 2;
+      const effConc = cfg.getEffectiveConcealLimit ? cfg.getEffectiveConcealLimit(save && save.upgrades, gearLoadout) : baseConc;
+      const gearWrap = document.createElement("div");
+      gearWrap.className = "gear-prep-section";
+      gearWrap.innerHTML = `
+        <div class="keys-header gear-prep-header">
+          <div class="keys-title">GEAR BELT · ${gearLoadout.length} / ${gearSlots} Slots</div>
+          <div class="keys-target-badge${effConc > baseConc ? " active" : ""}">Conceal ${effConc} (${baseConc}+${effConc - baseConc})</div>
+        </div>
+      `;
+      const gSlotsRow = document.createElement("div");
+      gSlotsRow.className = "gear-prep-slots";
+      for (let i = 0; i < gearSlots; i++) {
+        const gId = gearLoadout[i];
+        const gDef = gId && cfg.GEAR_ITEMS ? cfg.GEAR_ITEMS[gId] : null;
+        const slotEl = document.createElement("div");
+        if (gDef) {
+          slotEl.className = "gear-prep-slot filled";
+          slotEl.title = `${gDef.name} (+${gDef.concealBonus} concealed)`;
+          slotEl.innerHTML = `${GEAR_SVGS[gDef.id] || ""}<span class="gear-prep-slot-name">${gDef.shortName}</span><span class="gear-bonus-badge">+${gDef.concealBonus}</span>`;
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "shop-belt-clear";
+          rmBtn.title = `Unequip / discard ${gDef.name}`;
+          rmBtn.textContent = "×";
+          rmBtn.addEventListener("click", () => {
+            if (callbacks.onDiscardGearSlot) callbacks.onDiscardGearSlot(i);
+          });
+          slotEl.appendChild(rmBtn);
+        } else {
+          slotEl.className = "gear-prep-slot";
+          slotEl.textContent = "Empty";
+        }
+        gSlotsRow.appendChild(slotEl);
+      }
+      gearWrap.appendChild(gSlotsRow);
+
+      const gShopList = document.createElement("div");
+      gShopList.className = "gear-prep-list";
+      const gOrder = cfg.GEAR_SHOP_ORDER || [];
+      for (const itemId of gOrder) {
+        const gDef = cfg.GEAR_ITEMS && cfg.GEAR_ITEMS[itemId];
+        if (!gDef) continue;
+        const equipped = gearLoadout.includes(itemId);
+        const canEquip = !equipped && gearLoadout.length < gearSlots;
+        const canAfford = canEquip && ((save && save.bank) || 0) >= gDef.cost;
+        const row = document.createElement("div");
+        row.className = "key-row gear-prep-row";
+        row.innerHTML = `
+          <div class="key-row-info">
+            <span class="gear-inline-icon">${GEAR_SVGS[gDef.id] || ""}</span>
+            <div>
+              <div class="key-row-name">${gDef.name} <span class="gear-inline-bonus">+${gDef.concealBonus}</span></div>
+              <div class="gear-prep-desc">${gDef.desc}</div>
+            </div>
+          </div>
+        `;
+        const actions = document.createElement("div");
+        actions.className = "key-row-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `key-action-btn${equipped ? " equipped" : canAfford ? " buy-ready" : ""}`;
+        btn.disabled = equipped || !canEquip || !canAfford;
+        btn.textContent = equipped ? "Equipped" : gearLoadout.length >= gearSlots ? "Belt Full" : `Buy · ${money(gDef.cost)}`;
+        btn.addEventListener("click", () => {
+          if (callbacks.onBuyEquipGear) callbacks.onBuyEquipGear(itemId);
+        });
+        actions.appendChild(btn);
+        row.appendChild(actions);
+        gShopList.appendChild(row);
+      }
+      gearWrap.appendChild(gShopList);
+      wrap.appendChild(gearWrap);
+
       container.innerHTML = "";
       container.appendChild(wrap);
     }
@@ -1045,16 +1133,68 @@
       }
     }
 
+    function renderGearBeltGrid(p) {
+      if (!els.hudGearGrid) return;
+      const cfg = window.TF.config;
+      const slots = (p.stats && p.stats.gearSlots) || 1;
+      const gear = Array.isArray(p.runGear) ? p.runGear : [];
+      const sig = `${slots}|${gear.join(",")}`;
+      if (sig === lastGearBeltSig) return;
+      lastGearBeltSig = sig;
+      if (els.hudGearLabel) {
+        els.hudGearLabel.textContent = `GEAR ${gear.length}/${slots}`;
+      }
+      els.hudGearGrid.innerHTML = "";
+      for (let i = 0; i < slots; i++) {
+        const slot = document.createElement("div");
+        const gId = gear[i];
+        const def = gId && cfg.GEAR_ITEMS ? cfg.GEAR_ITEMS[gId] : null;
+        if (def) {
+          slot.className = "gear-slot filled";
+          slot.innerHTML = `${GEAR_SVGS[def.id] || ""}<span class="gear-bonus-badge">+${def.concealBonus}</span>
+            <div class="bag-tooltip">
+              <div class="bag-tooltip-name">${def.name}</div>
+              <div class="bag-tooltip-val">+${def.concealBonus} Concealed Item${def.concealBonus === 1 ? "" : "s"}</div>
+              <div class="bag-tooltip-sub toolbelt-tooltip-desc">${def.desc}</div>
+            </div>`;
+        } else {
+          slot.className = "gear-slot";
+        }
+        els.hudGearGrid.appendChild(slot);
+      }
+    }
+
     function renderBagGrid(p, bp) {
-      const { TUNING, RARITY_INFO, TOOLBELT_ITEMS } = window.TF.config;
+      const { TUNING, RARITY_INFO, TOOLBELT_ITEMS, getEffectiveConcealLimit } = window.TF.config;
       const slots = p.stats.bagSlots;
-      const sig = `${slots}|${bp.hotCategory}|${p.stats.fenceMult}|${p.bag.map((it) => `${it.id}:${it.count || 1}`).join(",")}`;
+      const gearArr = Array.isArray(p.runGear) ? p.runGear : [];
+      const concealLimit = getEffectiveConcealLimit
+        ? getEffectiveConcealLimit(
+            { concealment: Math.max(0, ((p.stats && p.stats.baseConcealLimit) || 2) - 2) },
+            gearArr
+          )
+        : 2;
+      let physCount = 0;
+      for (let i = 0; i < p.bag.length; i++) {
+        const it = p.bag[i];
+        if (it && it.kind !== "cash" && it.kind !== "tool") physCount++;
+      }
+      const isExposed = physCount > concealLimit;
+      if (els.hudConcealBadge) {
+        els.hudConcealBadge.textContent = isExposed
+          ? `EXPOSED ${physCount}/${concealLimit}`
+          : `CONCEALED ${physCount}/${concealLimit}`;
+        els.hudConcealBadge.classList.toggle("exposed", isExposed);
+      }
+      const sig = `${slots}|${concealLimit}|${bp.hotCategory}|${p.stats.fenceMult}|${p.bag.map((it) => `${it.id}:${it.count || 1}`).join(",")}`;
       if (sig === lastBagSig) return;
       lastBagSig = sig;
 
       els.hudBagGrid.innerHTML = "";
+      let physSeen = 0;
       for (let i = 0; i < slots; i++) {
         const slot = document.createElement("div");
+        const isOverflowSlot = i >= concealLimit;
         if (i < p.bag.length) {
           const item = p.bag[i];
           if (item.kind === "tool") {
@@ -1070,8 +1210,11 @@
                 <div class="bag-tooltip-sub toolbelt-tooltip-desc">${def.desc || ""}</div>
               </div>`;
           } else {
+            const isPhysical = item.kind !== "cash";
+            if (isPhysical) physSeen++;
+            const itemExposed = isPhysical && physSeen > concealLimit;
             const isHotDemand = item.kind === "hot" && item.category === bp.hotCategory;
-            slot.className = `bag-slot filled${isHotDemand ? " hot-demand" : ""}`;
+            slot.className = `bag-slot filled${isHotDemand ? " hot-demand" : ""}${itemExposed ? " overflow-slot" : isOverflowSlot ? " overflow-slot" : " concealed-slot"}`;
 
             const iconSvg = ITEM_SVGS[item.id] || "";
             const starHtml = isHotDemand ? `<span class="bag-slot-star">★</span>` : "";
@@ -1100,7 +1243,7 @@
               </div>`;
           }
         } else {
-          slot.className = "bag-slot";
+          slot.className = `bag-slot${isOverflowSlot ? " overflow-slot" : " concealed-slot"}`;
         }
         els.hudBagGrid.appendChild(slot);
       }
@@ -1789,8 +1932,11 @@
       } else {
         const shotDown = result.cause === "shot";
         const knockedOut = result.cause === "knocked_out";
-        els.resultEyebrow.textContent = shotDown ? "GUNNED DOWN" : "BUSTED";
-        els.resultTitle.textContent = shotDown
+        const fatalFall = result.cause === "fall";
+        els.resultEyebrow.textContent = fatalFall ? "FATAL FALL" : shotDown ? "GUNNED DOWN" : "BUSTED";
+        els.resultTitle.textContent = fatalFall
+          ? "Fell From Height"
+          : shotDown
           ? "Shot Down by Police"
           : knockedOut
           ? "Knocked Out by Police"
@@ -1823,7 +1969,14 @@
       }
       els.hudStaminaBar.style.width = `${(p.stamina / p.maxStamina) * 100}%`;
       renderToolBeltGrid(p);
+      renderGearBeltGrid(p);
       renderBagGrid(p, bp);
+      if (els.hudZoneBadge) {
+        const z = state.playerZoneTier || "public";
+        const zText = z === "high_security" ? "HIGH SECURITY" : z === "restricted" ? "RESTRICTED" : "PUBLIC";
+        els.hudZoneBadge.textContent = zText;
+        els.hudZoneBadge.className = `hud-zone-badge zone-${z === "high_security" ? "high" : z}`;
+      }
       if (els.hudKeyringGrid && !bp.isHideout) {
         const cfg = window.TF.config;
         const rKeys = Array.isArray(p.runKeys) ? p.runKeys : [];
@@ -1919,7 +2072,11 @@
       const shapeTag = ((bp.world && bp.world.cityShape) || "grid").toUpperCase();
       els.hudSeedTag.textContent = (bp.isDebug ? `DEBUG CITY · #${bp.seed}` : `SEED #${bp.seed} · ${sizeTag} · ${shapeTag}`) + atmoSuffix;
       els.hudSmokeCount.textContent = String(p.smokes);
-      els.hudStealthPill.classList.toggle("active", p.sneaking);
+      const isCrouched = Boolean(p.crouched || p.sneaking);
+      els.hudStealthPill.classList.toggle("active", isCrouched);
+      if (els.hudStanceLabel) {
+        els.hudStanceLabel.textContent = isCrouched ? "CROUCH" : "STAND";
+      }
       els.hudHotDemand.textContent = `Hot: ${bp.hotCategoryName} +40%`;
 
       if (state.prompt) {

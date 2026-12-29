@@ -30,22 +30,34 @@
           </div>
           <div class="hud-sub" id="hudBagInfo">Hot $0 · Fenced $0</div>
           <div class="hud-sub hud-hideout-only" id="hudHideoutSub">Walk into RV for Computer &amp; Safe · Exit North to Rob</div>
-          <div class="toolbelt-hud" id="hudToolBelt">
-            <div class="toolbelt-label">TOOL BELT</div>
-            <div class="toolbelt-grid" id="hudToolBeltGrid"></div>
-          </div>
-          <div class="keyring-hud hud-run-only" id="hudKeyring">
-            <div class="toolbelt-label" id="hudKeyringLabel">KEYS 0/3</div>
-            <div class="keyring-grid" id="hudKeyringGrid"></div>
+          <div class="cargo-hud-header" id="hudCargoHeader">
+            <span class="cargo-hud-label">CARGO</span>
+            <span class="cargo-conceal-pill" id="hudConcealBadge">CONCEALED 0/2</span>
           </div>
           <div class="bag-grid" id="hudBagGrid"></div>
         </div>
-        <div class="hud-card hud-heat-card">
-          <div class="hud-label">HEAT <span id="hudHeatLabel">CLEAN</span></div>
-          <div class="heat-stars" id="hudHeatStars">
-            <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+        <div class="hud-top-left-right-col">
+          <div class="hud-card hud-heat-card">
+            <div class="hud-label"><span>HEAT <span id="hudHeatLabel">CLEAN</span></span><span class="hud-zone-badge zone-public" id="hudZoneBadge">PUBLIC</span></div>
+            <div class="heat-stars" id="hudHeatStars">
+              <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+            </div>
+            <div class="bar-track"><div id="hudEvadeBar" class="bar-fill evade"></div></div>
           </div>
-          <div class="bar-track"><div id="hudEvadeBar" class="bar-fill evade"></div></div>
+          <div class="hud-card hud-loadout-card">
+            <div class="loadout-row" id="hudToolBelt">
+              <div class="toolbelt-label">TOOLS</div>
+              <div class="toolbelt-grid" id="hudToolBeltGrid"></div>
+            </div>
+            <div class="loadout-row hud-run-only" id="hudKeyring">
+              <div class="toolbelt-label" id="hudKeyringLabel">KEYS 0/3</div>
+              <div class="keyring-grid" id="hudKeyringGrid"></div>
+            </div>
+            <div class="loadout-row" id="hudGearBelt">
+              <div class="toolbelt-label" id="hudGearLabel">GEAR 0/1</div>
+              <div class="gear-grid" id="hudGearGrid"></div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -83,7 +95,7 @@
           <div class="bar-track wide"><div id="hudStaminaBar" class="bar-fill stamina"></div></div>
         </div>
         <div class="hud-pill" id="hudSmokePill">Q Smoke <b id="hudSmokeCount">2</b></div>
-        <div class="hud-pill" id="hudStealthPill">C Sneak</div>
+        <div class="hud-pill hud-stance-pill" id="hudStealthPill">C · <b id="hudStanceLabel">STAND</b></div>
         <div class="hud-pill hud-run-only">RMB/F Aim · LMB Shoot · V Knock Out</div>
         <div class="hud-pill hot-demand" id="hudHotDemand">Hot: Jewelry +40%</div>
         <div class="hud-pill hud-hideout-only" id="hudHideoutControls">WASD Move · E Use / Hold E Move Prop · RMB Aim · LMB Shoot</div>
@@ -166,13 +178,13 @@
         <div class="controls-mini">
           <span><b>WASD</b> Move</span>
           <span><b>Shift</b> Sprint</span>
-          <span><b>C</b> Sneak</span>
+          <span><b>C</b> Crouch</span>
           <span><b>E</b> Loot / Fence</span>
           <span><b>RMB / F</b> Aim Gun</span>
           <span><b>LMB / G</b> Shoot</span>
           <span><b>V</b> Knock Out</span>
           <span><b>Q</b> Smoke</span>
-          <span><b>Space</b> Dash</span>
+          <span><b>Space</b> Jump</span>
         </div>
       </div>
     </div>
@@ -194,7 +206,7 @@
         <div class="terminal-tabs" id="terminalTabs">
           <button id="tabUpgrades" class="terminal-tab active" type="button" data-tab="upgrades">Upgrades</button>
           <button id="tabShop" class="terminal-tab" type="button" data-tab="shop">Shop</button>
-          <button id="tabKeys" class="terminal-tab" type="button" data-tab="keys">Keys</button>
+          <button id="tabKeys" class="terminal-tab" type="button" data-tab="keys">Keys &amp; Gear</button>
           <button id="tabHideout" class="terminal-tab" type="button" data-tab="hideout">Hideout</button>
           <button id="tabShed" class="terminal-tab hidden" type="button" data-tab="shed">Shed</button>
         </div>

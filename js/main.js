@@ -124,7 +124,8 @@
   // Input state
   const keys = new Set();
   let smokePressed = false;
-  let dashPressed = false;
+  let jumpPressed = false;
+  let crouchTogglePressed = false;
   let firePressed = false;
   let interactPressed = false;
   let knockoutPressed = false;
@@ -232,7 +233,8 @@
     renderer.resetCamera();
     syncFpsAnglesFromPlayer();
     smokePressed = false;
-    dashPressed = false;
+    jumpPressed = false;
+    crouchTogglePressed = false;
     firePressed = false;
     interactPressed = false;
     knockoutPressed = false;
@@ -259,7 +261,8 @@
     activeDebug = false;
     keys.clear();
     smokePressed = false;
-    dashPressed = false;
+    jumpPressed = false;
+    crouchTogglePressed = false;
     firePressed = false;
     interactPressed = false;
     knockoutPressed = false;
@@ -514,7 +517,8 @@
       renderer.resetCamera();
       syncFpsAnglesFromPlayer();
       smokePressed = false;
-      dashPressed = false;
+      jumpPressed = false;
+      crouchTogglePressed = false;
       firePressed = false;
       interactPressed = false;
       knockoutPressed = false;
@@ -591,6 +595,8 @@
       save.upgrades[id] = lvl + 1;
       if (id === "safe") {
         save.safe = config.sanitizeSafe(save.safe, config.maxSafeSlots(save.upgrades));
+      } else if (id === "gearSlots") {
+        save.gearLoadout = config.sanitizeGearLoadout(save.gearLoadout, config.maxGearSlots(save.upgrades));
       }
       config.persistSave(save);
       audio.upgrade();
@@ -598,10 +604,43 @@
         const p = runState.players[0];
         p.stats = sim.computePlayerStats(save.upgrades);
         p.smokes = p.stats.smokeCharges;
+        p.runGear = config.cloneGearLoadout(save.gearLoadout);
         ui.updateHUD(runState, save, activeSeed);
       }
       ui.refreshHideout(save);
       ui.refreshTitle(save);
+    },
+    onBuyEquipGear(itemId) {
+      const def = config.GEAR_ITEMS && config.GEAR_ITEMS[itemId];
+      if (!def) return;
+      const maxSlots = config.maxGearSlots(save.upgrades);
+      save.gearLoadout = config.sanitizeGearLoadout(save.gearLoadout, maxSlots);
+      if (!config.canEquipGearItem(save.gearLoadout, maxSlots, itemId)) return;
+      if (save.bank < def.cost) return;
+      save.bank -= def.cost;
+      save.gearLoadout.push(itemId);
+      if (!Array.isArray(save.gearUnlocked)) save.gearUnlocked = [];
+      if (!save.gearUnlocked.includes(itemId)) save.gearUnlocked.push(itemId);
+      config.persistSave(save);
+      audio.upgrade();
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        const p = runState.players[0];
+        p.stats = sim.computePlayerStats(save.upgrades);
+        p.runGear = config.cloneGearLoadout(save.gearLoadout);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
+      ui.refreshTitle(save);
+    },
+    onDiscardGearSlot(slotIndex) {
+      if (!Array.isArray(save.gearLoadout) || slotIndex < 0 || slotIndex >= save.gearLoadout.length) return;
+      save.gearLoadout.splice(slotIndex, 1);
+      config.persistSave(save);
+      if (screen === "hideout" && runState.blueprint.isHideout) {
+        runState.players[0].runGear = config.cloneGearLoadout(save.gearLoadout);
+        ui.updateHUD(runState, save, activeSeed);
+      }
+      ui.refreshHideout(save);
     },
     onBuyToolBeltItem(itemId) {
       const def = config.TOOLBELT_ITEMS[itemId];
@@ -1112,7 +1151,8 @@
 
     if (!keys.has(code)) {
       if (code === "KeyQ") smokePressed = true;
-      if (code === "Space") dashPressed = true;
+      if (code === "Space") jumpPressed = true;
+      if (code === "KeyC" || code === "ControlLeft") crouchTogglePressed = true;
       if (code === "KeyG") firePressed = true;
       if (code === "KeyE") interactPressed = true;
       if (code === "KeyV") knockoutPressed = true;
@@ -1249,7 +1289,11 @@
       if (ev.type === "loot") audio.loot();
       else if (ev.type === "fence_sell") audio.fenceSell();
       else if (ev.type === "smoke") audio.smoke();
-      else if (ev.type === "dash") audio.dash();
+      else if (ev.type === "jump" && audio.jump) audio.jump();
+      else if (ev.type === "land_soft" && audio.landSoft) audio.landSoft();
+      else if (ev.type === "land_hard" && audio.landHard) audio.landHard();
+      else if (ev.type === "soft_bounce" && audio.softBounce) audio.softBounce();
+      else if (ev.type === "recon_ping" && audio.reconPing) audio.reconPing();
       else if (ev.type === "alert") audio.alert();
       else if (ev.type === "heat_up") audio.heatUp();
       else if (ev.type === "extract") audio.extract();
@@ -1327,8 +1371,13 @@
             nextKeyStash[k] = (nextKeyStash[k] || 0) + 1;
           }
         }
+        save.gearLoadout = config.sanitizeGearLoadout(
+          runState.players[0].runGear,
+          config.maxGearSlots(save.upgrades)
+        );
       } else {
         save.bag = [];
+        save.gearLoadout = [];
       }
       save.keyStash = config.sanitizeKeyStash(nextKeyStash);
       save.keyLoadout = config.sanitizeKeyLoadout(save.keyLoadout, save.keyStash);
@@ -2070,8 +2119,66 @@
         stairwellSlabOverlapCount++;
       }
     }
+    let malformedUpperWindowCount = 0;
+    let crossFloorLosLeakCount = 0;
+    const uWinArr = cityBp.upperWindows || [];
+    const uWallSills = new Set((cityBp.upperWalls || []).filter((w) => w.isWindowSill && w.upperWindowId).map((w) => w.upperWindowId));
+    for (const uw of uWinArr) {
+      if (!uw || !uw.id || !uw.lotId || !uw.side || uw.broken !== false || !uWallSills.has(uw.id)) {
+        malformedUpperWindowCount++;
+      } else if (sim && sim.hasFloorAwareLOS) {
+        const cx = uw.x + uw.w * 0.5;
+        const cy = uw.y + uw.h * 0.5;
+        const prevBroken = uw.broken;
+        uw.broken = true;
+        const dx = uw.side === "E" ? 18 : uw.side === "W" ? -18 : 0;
+        const dy = uw.side === "S" ? 18 : uw.side === "N" ? -18 : 0;
+        const nearStair = sim.isNearFloorTransition && (sim.isNearFloorTransition(cityBp, cx - dx, cy - dy, 72) || sim.isNearFloorTransition(cityBp, cx + dx, cy + dy, 72));
+        if (!nearStair && sim.hasFloorAwareLOS(cityBp, cx - dx, cy - dy, 1, cx + dx, cy + dy, 0, cityBp.walls, [], [])) {
+          crossFloorLosLeakCount++;
+        }
+        uw.broken = prevBroken;
+      }
+    }
+    const upperWindowDataValid = malformedUpperWindowCount === 0 && crossFloorLosLeakCount === 0;
+    const gearItemsObj = config.GEAR_ITEMS || {};
+    const gearRegistryValid =
+      Boolean(gearItemsObj.waist_pouch && gearItemsObj.waist_pouch.concealBonus === 1) &&
+      Boolean(gearItemsObj.false_bottom_satchel && gearItemsObj.false_bottom_satchel.concealBonus === 2) &&
+      config.canEquipGearItem(["waist_pouch"], 2, "waist_pouch") === false &&
+      config.getEffectiveConcealLimit({ concealment: 0 }, ["waist_pouch", "false_bottom_satchel"]) === 5;
+    const concDef = (config.UPGRADES || []).find((u) => u.id === "concealment");
+    const concealmentTreeValid = Boolean(
+      concDef &&
+      concDef.maxLevel === 4 &&
+      config.baseConcealLimit({ concealment: 0 }) === 2 &&
+      config.baseConcealLimit({ concealment: 4 }) === 6 &&
+      config.upgradeCost(concDef, 0) === 750 &&
+      config.upgradeCost(concDef, 1) === 2000 &&
+      config.upgradeCost(concDef, 2) === 4500 &&
+      config.upgradeCost(concDef, 3) === 9000
+    );
+    const validZones = new Set(["public", "restricted", "high_security"]);
+    const zoneClassifierValid = Boolean(
+      sim && sim.getZoneTierAt &&
+      validZones.has(sim.getZoneTierAt(cityBp, 20, 20, 0)) &&
+      (() => {
+        const ul = (cityBp.lots || []).find((l) => l.hasUpperFloor && l.upperFloorRect);
+        return !ul || sim.getZoneTierAt(cityBp, ul.upperFloorRect.x + 40, ul.upperFloorRect.y + 40, 1) === "restricted";
+      })() &&
+      (() => {
+        const vl = (cityBp.rooms || []).find((r) => r.kind === "vault");
+        return !vl || sim.getZoneTierAt(cityBp, vl.x + vl.w * 0.5, vl.y + vl.h * 0.5, 0) === "high_security";
+      })()
+    );
     return {
       upperFloorLots,
+      upperWindowDataValid,
+      malformedUpperWindowCount,
+      crossFloorLosLeakCount,
+      gearRegistryValid,
+      concealmentTreeValid,
+      zoneClassifierValid,
       counterBackAisleViolations,
       clerkCounterAlignmentViolations,
       stairwellSlabOverlapCount,
@@ -2261,7 +2368,7 @@
   function frame(ts) {
     requestAnimationFrame(frame);
     const rawDt = (ts - lastTs) / 1000;
-    const dt = Math.min(rawDt, 0.05);
+    const dt = Math.max(0, Math.min(rawDt, 0.05));
     lastTs = ts;
 
     if (hudFpsEl && rawDt > 0 && rawDt < 1) {
@@ -2334,7 +2441,7 @@
         left: _sp ? false : (keys.has("KeyA") || keys.has("ArrowLeft")),
         right: _sp ? false : (keys.has("KeyD") || keys.has("ArrowRight")),
         sprint: _sp ? true : (keys.has("ShiftLeft") || keys.has("ShiftRight")),
-        sneak: _sp ? false : (keys.has("KeyC") || keys.has("ControlLeft")),
+        crouchTogglePressed: _sp ? false : crouchTogglePressed,
         interact: keys.has("KeyE"),
         interactPressed,
         aim: rightMouseDown || keys.has("KeyF"),
@@ -2347,11 +2454,12 @@
         cancelPlacementPressed,
         firePressed,
         smokePressed,
-        dashPressed,
+        jumpPressed,
         knockoutPressed
       };
       smokePressed = false;
-      dashPressed = false;
+      jumpPressed = false;
+      crouchTogglePressed = false;
       firePressed = false;
       interactPressed = false;
       knockoutPressed = false;
@@ -2891,12 +2999,17 @@
       p.y = sy;
       p.floor = 1;
       p.elevation = topY;
+      p.z = topY;
+      p.vz = 0;
+      p.grounded = true;
+      p.fallStartY = topY;
       p.angle = Math.atan2(targetY - sy, targetX - sx);
       p.vx = 0;
       p.vy = 0;
       syncFpsAnglesFromPlayer();
       if (typeof fpsPitch === "number") fpsPitch = -0.14;
-      return { ok: true, label: "upperfloor", lotId: lot.id, floor: 1, x: Math.round(p.x), y: Math.round(p.y) };
+      if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
+      return { ok: true, label: "upperfloor", lotId: lot.id, floor: 1, x: Math.round(p.x), y: Math.round(p.y), inBounds: isInBounds(p.x, p.y), clear: isUpperClear(p.x, p.y) };
     } else if (key === "fireescape") {
       const fe = (bp.fireEscapes || [])[0];
       if (!fe) return { ok: false, reason: "no_fire_escape" };
@@ -2930,12 +3043,17 @@
       p.y = py;
       p.floor = 0;
       p.elevation = null;
+      p.z = 0;
+      p.vz = 0;
+      p.grounded = true;
+      p.fallStartY = 0;
       p.angle = Math.atan2(fcy - py, fcx - px);
       p.vx = 0;
       p.vy = 0;
       syncFpsAnglesFromPlayer();
       if (typeof fpsPitch === "number") fpsPitch = wantPitch;
-      return { ok: true, label: "fireescape", lotId: fe.lotId, floor: 0, x: Math.round(p.x), y: Math.round(p.y), pitch: Number(wantPitch.toFixed(3)) };
+      if (renderer.setCameraPitch) renderer.setCameraPitch(fpsPitch);
+      return { ok: true, label: "fireescape", lotId: fe.lotId, floor: 0, x: Math.round(p.x), y: Math.round(p.y), pitch: Number(wantPitch.toFixed(3)), inBounds: isInBounds(p.x, p.y), clear: isStandClear(p.x, p.y) };
     } else if (key === "alley") {
       const az = (bp.zones || []).find((z) => z.kind === "alley" && z.isPairedAlley)
         || (bp.zones || []).find((z) => z.kind === "alley");
@@ -3287,6 +3405,13 @@
     if (!target) return { ok: false, reason: "target_not_found", label: key };
     p.x = target.x;
     p.y = target.y;
+    p.floor = 0;
+    p.elevation = null;
+    p.activeStairId = null;
+    p.z = 0;
+    p.vz = 0;
+    p.grounded = true;
+    p.fallStartY = 0;
     p.angle = Math.atan2(target.lookY - target.y, target.lookX - target.x);
     p.vx = 0;
     p.vy = 0;

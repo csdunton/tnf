@@ -2061,3 +2061,309 @@ h3 {
   line-height: 1.4;
   word-break: break-word;
 }
+
+/* M2 Pass B — Top-Left 2-Column HUD Split, Concealment Cargo, Loadout Card, Zone Badge & Keys+Gear Prep */
+.hud-top-left-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 178px;
+}
+
+.hud-heat-card .hud-label {
+  gap: 8px;
+}
+
+.hud-zone-badge {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.65);
+  color: #94a3b8;
+}
+
+.hud-zone-badge.zone-public {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.6);
+}
+
+.hud-zone-badge.zone-restricted {
+  color: #fbbf24;
+  border-color: rgba(245, 185, 66, 0.45);
+  background: rgba(120, 53, 15, 0.35);
+}
+
+.hud-zone-badge.zone-high {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(127, 29, 29, 0.42);
+}
+
+.hud-loadout-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  min-width: 178px;
+}
+
+.loadout-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.loadout-row + .loadout-row {
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.loadout-row .toolbelt-label {
+  margin-bottom: 1px;
+}
+
+.cargo-hud-header {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cargo-hud-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.cargo-conceal-pill {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cargo-conceal-pill.exposed {
+  color: #fef3c7;
+  background: rgba(180, 83, 9, 0.55);
+  border-color: rgba(245, 158, 11, 0.85);
+}
+
+.bag-slot.concealed-slot {
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.bag-slot.overflow-slot {
+  border-color: rgba(245, 158, 11, 0.42);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(120, 53, 15, 0.22),
+    rgba(120, 53, 15, 0.22) 3px,
+    rgba(15, 23, 42, 0.48) 3px,
+    rgba(15, 23, 42, 0.48) 6px
+  );
+}
+
+.bag-slot.overflow-slot.filled {
+  border-color: rgba(251, 146, 60, 0.92);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(180, 83, 9, 0.42),
+    rgba(180, 83, 9, 0.42) 3px,
+    rgba(30, 41, 59, 0.88) 3px,
+    rgba(30, 41, 59, 0.88) 6px
+  );
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.28);
+}
+
+.gear-grid {
+  display: flex;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.gear-slot {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: rgba(11, 16, 28, 0.56);
+  border: 1px dashed rgba(167, 139, 250, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+
+.gear-slot.filled {
+  border-style: solid;
+  background: rgba(46, 16, 101, 0.48);
+  border-color: rgba(167, 139, 250, 0.72);
+}
+
+.gear-slot.filled:hover {
+  border-color: #ddd6fe;
+  transform: translateY(-1px);
+  z-index: 30;
+}
+
+.gear-slot.filled:hover .bag-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.gear-slot svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.gear-bonus-badge {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: #0f172a;
+  border: 1px solid rgba(167, 139, 250, 0.75);
+  color: #e9d5ff;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 11px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.gear-prep-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.gear-prep-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.gear-prep-slot {
+  position: relative;
+  min-width: 78px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(167, 139, 250, 0.35);
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gear-prep-slot.filled {
+  border-style: solid;
+  border-color: rgba(167, 139, 250, 0.72);
+  background: rgba(46, 16, 101, 0.36);
+  color: var(--text);
+}
+
+.gear-prep-slot svg {
+  width: 20px;
+  height: 20px;
+}
+
+.gear-prep-slot-name {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.gear-prep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gear-prep-row .key-row-info {
+  gap: 8px;
+}
+
+.gear-inline-icon svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+
+.gear-inline-bonus {
+  font-size: 10px;
+  font-weight: 800;
+  color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.28);
+  padding: 1px 5px;
+  border-radius: 99px;
+}
+
+.gear-prep-desc {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+  max-width: 360px;
+}
+
+.key-action-btn.buy-ready {
+  border-color: rgba(245, 185, 66, 0.65);
+  color: #fde68a;
+  background: rgba(180, 83, 9, 0.25);
+}
+
+@media (max-width: 960px) {
+  .hud-top-left {
+    max-width: calc(100vw - 196px);
+  }
+
+  .hud-top-left-right-col {
+    width: 100%;
+    min-width: 150px;
+    max-width: 210px;
+    gap: 5px;
+  }
+
+  .hud-loadout-card {
+    padding: 6px 9px;
+    min-width: 150px;
+    max-width: 210px;
+    gap: 5px;
+  }
+
+  .loadout-row + .loadout-row {
+    padding-top: 4px;
+  }
+
+  .gear-prep-desc {
+    max-width: 100%;
+  }
+
+  .gear-prep-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

@@ -477,6 +477,24 @@
       costMult: 2.0
     },
     {
+      id: "concealment",
+      name: "Concealment",
+      desc: "Carry more stolen physical items unseen (2 → 3 → 4 → 5 → 6). Permanent.",
+      maxLevel: 4,
+      baseCost: 750,
+      costMult: 2.2,
+      tierCosts: [750, 2000, 4500, 9000]
+    },
+    {
+      id: "gearSlots",
+      name: "Gear Belt",
+      desc: "Add +1 permanent slot to your Gear Belt (up to 3 slots). Equip distinct bags or future M6 gear.",
+      maxLevel: 2,
+      baseCost: 400,
+      costMult: 2.0,
+      tierCosts: [400, 800]
+    },
+    {
       id: "safe",
       name: "RV Safe",
       desc: "Expand your RV Safe storage grid from 3×3 up to 6×6 (9 → 16 → 25 → 36 slots).",
@@ -485,6 +503,32 @@
       costMult: 1.9
     }
   ];
+
+  // Extensible Gear Belt registry (M2 bags; M6 utility tools plug in here later)
+  const GEAR_ITEMS = {
+    waist_pouch: {
+      id: "waist_pouch",
+      name: "Hidden Waist Pouch",
+      shortName: "Pouch",
+      category: "bag",
+      cost: 600,
+      concealBonus: 1,
+      color: "#38bdf8",
+      desc: "Adds +1 concealed physical item while equipped. Lost on capture or fatal fall. Cannot stack duplicates."
+    },
+    false_bottom_satchel: {
+      id: "false_bottom_satchel",
+      name: "False-Bottom Satchel",
+      shortName: "Satchel",
+      category: "bag",
+      cost: 2200,
+      concealBonus: 2,
+      color: "#a78bfa",
+      desc: "Adds +2 concealed physical items while equipped. Distinct bags stack across slots. Lost on capture or fatal fall."
+    }
+  };
+
+  const GEAR_SHOP_ORDER = ["waist_pouch", "false_bottom_satchel"];
 
   const TOOLBELT_ITEMS = {
     silent_lockpick: {
@@ -984,7 +1028,61 @@
   }
 
   function upgradeCost(upgradeDef, currentLevel) {
+    if (Array.isArray(upgradeDef.tierCosts) && upgradeDef.tierCosts[currentLevel] != null) {
+      return upgradeDef.tierCosts[currentLevel];
+    }
     return Math.round((upgradeDef.baseCost * Math.pow(upgradeDef.costMult, currentLevel)) / 10) * 10;
+  }
+
+  function baseConcealLimit(upgrades) {
+    const base = (TUNING && TUNING.baseConcealLimit != null) ? TUNING.baseConcealLimit : 2;
+    const lvl = Math.min(4, Math.max(0, (upgrades && upgrades.concealment) || 0));
+    return base + lvl;
+  }
+
+  function maxGearSlots(upgrades) {
+    const base = (TUNING && TUNING.baseGearSlots != null) ? TUNING.baseGearSlots : 1;
+    const cap = (TUNING && TUNING.maxGearSlots != null) ? TUNING.maxGearSlots : 3;
+    const lvl = Math.min(cap - base, Math.max(0, (upgrades && upgrades.gearSlots) || 0));
+    return base + lvl;
+  }
+
+  function sanitizeGearLoadout(raw, maxSlots) {
+    const cap = Math.max(0, maxSlots != null ? maxSlots : 1);
+    if (!Array.isArray(raw) || cap <= 0) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < raw.length && out.length < cap; i++) {
+      const id = typeof raw[i] === "string" ? raw[i] : (raw[i] && raw[i].id);
+      if (!id || !GEAR_ITEMS[id] || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  }
+
+  function cloneGearLoadout(raw) {
+    return Array.isArray(raw) ? raw.slice() : [];
+  }
+
+  function canEquipGearItem(gearLoadout, maxSlots, itemId) {
+    if (!GEAR_ITEMS[itemId]) return false;
+    const list = Array.isArray(gearLoadout) ? gearLoadout : [];
+    if (list.includes(itemId)) return false;
+    return list.length < maxSlots;
+  }
+
+  function getEffectiveConcealLimit(upgrades, gearLoadout) {
+    let total = baseConcealLimit(upgrades);
+    const list = Array.isArray(gearLoadout) ? gearLoadout : [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const id = list[i];
+      if (!id || seen.has(id) || !GEAR_ITEMS[id]) continue;
+      seen.add(id);
+      total += GEAR_ITEMS[id].concealBonus || 0;
+    }
+    return total;
   }
 
   function maxToolBeltSlots(upgrades) {
@@ -1289,9 +1387,13 @@
         smoke: 0,
         fence: 0,
         toolbelt: 0,
+        concealment: 0,
+        gearSlots: 0,
         safe: 0
       },
       toolBelt: [],
+      gearUnlocked: GEAR_SHOP_ORDER.slice(),
+      gearLoadout: [],
       bag: [],
       safe: Array(9).fill(null),
       hideoutItems: [],
@@ -1579,6 +1681,10 @@
         lastWeather: sanitizeWeatherChoice(parsed.lastWeather),
         upgrades: mergedUpgrades,
         toolBelt: sanitizeToolBelt(parsed.toolBelt, maxToolBeltSlots(mergedUpgrades)),
+        gearUnlocked: Array.isArray(parsed.gearUnlocked)
+          ? Array.from(new Set([...GEAR_SHOP_ORDER, ...parsed.gearUnlocked.filter((id) => Boolean(GEAR_ITEMS[id]))]))
+          : GEAR_SHOP_ORDER.slice(),
+        gearLoadout: sanitizeGearLoadout(parsed.gearLoadout, maxGearSlots(mergedUpgrades)),
         bag: sanitizeBag(parsed.bag, maxBagSlots(mergedUpgrades)),
         safe: sanitizeSafe(parsed.safe, maxSafeSlots(mergedUpgrades)),
         hideoutItems: sanitizeHideoutItems(parsed.hideoutItems),
@@ -1632,6 +1738,12 @@
     copRadius: 14,
     baseBagSlots: 6,
     baseToolBeltSlots: 1,
+    baseConcealLimit: 2,
+    baseGearSlots: 1,
+    maxGearSlots: 3,
+    softBounceGraceSec: 3.8,
+    reconRange: 420,
+    clerkCheckInDelaySec: 5.5,
     baseSafeGrid: 3,
     rawHotPenalty: 0.55,
     hotCategoryBonus: 0.4,
@@ -1642,9 +1754,20 @@
     captureTime: 0.85,
     smokeDuration: 5.5,
     smokeRadius: 112,
-    dashCooldown: 2.8,
-    dashDuration: 0.16,
-    dashSpeedMult: 2.75,
+    jumpVelocity: 252,
+    gravity: 610,
+    jumpFootGrace: 6,
+    jumpStaminaCost: 12,
+    jumpBufferSec: 0.12,
+    coyoteTimeSec: 0.10,
+    crouchEyeHeight: 28,
+    standEyeHeight: 46,
+    curbGrace: 10,
+    oneStoryDropFactor: 0.80,
+    fatalDropFactor: 1.35,
+    fallDamagePct: 0.10,
+    hardLandingNoiseRadius: 310,
+    upperWindowShatterNoiseRadius: 360,
     startingCops: 3,
     aimRange: 250,
     aimHalfAngle: 0.24,
@@ -2052,41 +2175,56 @@
   const NON_COLLIDING_PROP_KINDS = ["wheel_stop"];
 
   const PROP_COLLIDER_SPECS = {
-    display_unit: { mode: "rect", navBlock: true, navInflate: 11 },
-    filler_furniture: { mode: "rect", navBlock: true, navInflate: 11 },
-    dining_table: { mode: "rect", navBlock: true, navInflate: 10 },
-    dining_booth: { mode: "rect", navBlock: true, navInflate: 10 },
-    fuel_pump: { mode: "rect", navBlock: true, navInflate: 10 },
-    canopy_column: { mode: "center", w: 14, h: 14, navBlock: true, navInflate: 7 },
-    ice_chest: { mode: "rect", navBlock: true, navInflate: 9 },
-    bench: { mode: "rect", navBlock: true, navInflate: 11 },
-    flowerbed: { mode: "rect", navBlock: true, navInflate: 11 },
-    streetlight: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6 },
-    crosswalk_signal: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
-    crosswalk_pole: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6 },
-    park_lamp: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 8 },
-    bed: { mode: "rect", navBlock: true, navInflate: 10 },
-    nightstand: { mode: "rect", navBlock: true, navInflate: 9 },
-    dresser: { mode: "rect", navBlock: true, navInflate: 9 },
-    sofa: { mode: "rect", navBlock: true, navInflate: 10 },
-    coffee_table: { mode: "rect", navBlock: true, navInflate: 9 },
-    tv_stand: { mode: "rect", navBlock: true, navInflate: 9 },
-    kitchen_counter: { mode: "rect", navBlock: true, navInflate: 9 },
-    porch_post: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6 },
-    mailbox: { mode: "center", w: 10, h: 10, navBlock: true, navInflate: 7 },
-    patio_table: { mode: "rect", navBlock: true, navInflate: 9 },
-    grill: { mode: "rect", navBlock: true, navInflate: 9 },
-    locked_safe: { mode: "rect", navBlock: true, navInflate: 10 },
-    fire_escape_post: { mode: "rect", navBlock: true, navInflate: 4 },
+    display_unit: { mode: "rect", navBlock: true, navInflate: 11, heightZ: 26, standable: true },
+    filler_furniture: {
+      mode: "rect",
+      navBlock: true,
+      navInflate: 11,
+      heightZ: 32,
+      standable: true,
+      styleHeights: {
+        filing_cabinet: { heightZ: 42, standable: true },
+        lounge_chair: { heightZ: 25, standable: true },
+        office_chair: { heightZ: 28.5, standable: true },
+        potted_plant: { heightZ: 32, standable: false },
+        utility_box: { heightZ: 32, standable: true }
+      }
+    },
+    dining_table: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 26.5, standable: true },
+    dining_booth: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 32, standable: true },
+    fuel_pump: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 56, standable: false },
+    canopy_column: { mode: "center", w: 14, h: 14, navBlock: true, navInflate: 7, heightZ: 96, standable: false },
+    ice_chest: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 30.5, standable: true },
+    bench: { mode: "rect", navBlock: true, navInflate: 11, heightZ: 22, standable: true },
+    flowerbed: { mode: "rect", navBlock: true, navInflate: 11, heightZ: 12, standable: false },
+    streetlight: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6, heightZ: 120, standable: false },
+    crosswalk_signal: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6, heightZ: 100, standable: false },
+    crosswalk_pole: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6, heightZ: 100, standable: false },
+    park_lamp: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 8, heightZ: 80, standable: false },
+    bed: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 20, standable: true },
+    nightstand: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 19.5, standable: true },
+    dresser: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 27, standable: true },
+    sofa: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 25, standable: true },
+    coffee_table: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 14.5, standable: true },
+    tv_stand: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 20, standable: true },
+    kitchen_counter: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 26, standable: true },
+    porch_post: { mode: "center", w: 8, h: 8, navBlock: true, navInflate: 6, heightZ: 80, standable: false },
+    mailbox: { mode: "center", w: 10, h: 10, navBlock: true, navInflate: 7, heightZ: 35, standable: false },
+    patio_table: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 22.5, standable: true },
+    grill: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 27.5, standable: true },
+    locked_safe: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 96, standable: false },
+    fire_escape_post: { mode: "rect", navBlock: true, navInflate: 4, heightZ: 96, standable: false },
     street_clutter: {
       mode: "style_center",
       navBlock: true,
       navInflate: 7,
+      heightZ: 28,
+      standable: true,
       styles: {
-        fire_hydrant: { w: 10, h: 10 },
-        trash_can: { w: 12, h: 12 },
-        newspaper_box: { w: 12, h: 12 },
-        default: { w: 12, h: 12 }
+        fire_hydrant: { w: 10, h: 10, heightZ: 25, standable: true },
+        trash_can: { w: 12, h: 12, heightZ: 26, standable: true },
+        newspaper_box: { w: 12, h: 12, heightZ: 30, standable: true },
+        default: { w: 12, h: 12, heightZ: 28, standable: true }
       }
     }
   };
@@ -2097,13 +2235,18 @@
     if (!spec) return null;
     if (spec.mode === "rect") {
       if (pr.w == null || pr.h == null) return null;
+      const sh = (spec.styleHeights && pr.style && spec.styleHeights[pr.style]) || null;
+      const heightZ = sh && sh.heightZ != null ? sh.heightZ : (spec.heightZ != null ? spec.heightZ : 96);
+      const standable = sh && sh.standable != null ? Boolean(sh.standable) : Boolean(spec.standable);
       return {
         x: pr.x,
         y: pr.y,
         w: pr.w,
         h: pr.h,
         navBlock: spec.navBlock !== false,
-        navInflate: spec.navInflate
+        navInflate: spec.navInflate,
+        heightZ,
+        standable
       };
     }
     if (spec.mode === "center") {
@@ -2115,18 +2258,22 @@
         w: cw,
         h: ch,
         navBlock: spec.navBlock !== false,
-        navInflate: spec.navInflate
+        navInflate: spec.navInflate,
+        heightZ: spec.heightZ != null ? spec.heightZ : 96,
+        standable: Boolean(spec.standable)
       };
     }
     if (spec.mode === "style_center") {
-      const st = (spec.styles && (spec.styles[pr.style] || spec.styles.default)) || { w: 12, h: 12 };
+      const st = (spec.styles && (spec.styles[pr.style] || spec.styles.default)) || { w: 12, h: 12, heightZ: 28, standable: true };
       return {
         x: pr.x - st.w * 0.5,
         y: pr.y - st.h * 0.5,
         w: st.w,
         h: st.h,
         navBlock: spec.navBlock !== false,
-        navInflate: spec.navInflate
+        navInflate: spec.navInflate,
+        heightZ: st.heightZ != null ? st.heightZ : (spec.heightZ != null ? spec.heightZ : 28),
+        standable: st.standable != null ? Boolean(st.standable) : Boolean(spec.standable)
       };
     }
     return null;
@@ -2273,6 +2420,8 @@
     UPGRADES,
     TOOLBELT_ITEMS,
     TOOLBELT_SHOP_ORDER,
+    GEAR_ITEMS,
+    GEAR_SHOP_ORDER,
     HIDEOUT_ITEMS,
     HIDEOUT_SHOP_ORDER,
     HIDEOUT_SHELTER_LEVELS,
@@ -2305,6 +2454,12 @@
     sanitizeWeatherChoice,
     upgradeCost,
     maxToolBeltSlots,
+    baseConcealLimit,
+    maxGearSlots,
+    sanitizeGearLoadout,
+    cloneGearLoadout,
+    canEquipGearItem,
+    getEffectiveConcealLimit,
     safeGridSize,
     maxSafeSlots,
     maxBagSlots,
