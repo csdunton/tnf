@@ -1643,6 +1643,17 @@
       lClusterTarget: 2,
       copDelta: 2,
       cruiserCount: 2
+    },
+    xl: {
+      id: "xl",
+      label: "XL",
+      gridSize: 8,
+      freeformGridSize: 9,
+      tileCount: 64,
+      multiTileMode: "xl",
+      lClusterTarget: 3,
+      copDelta: 3,
+      cruiserCount: 2
     }
   };
 
@@ -1818,7 +1829,7 @@
     copScanJunctionAmp: 0.88,
     copScanJunctionSpeedMult: 1.35,
     civilians: {
-      baseCaps: { small: 5, medium: 9, large: 13 },
+      baseCaps: { small: 5, medium: 9, large: 13, xl: 18 },
       todMult: { day: 1.0, dawn: 0.7, dusk: 0.7, night: 0.35 },
       nightMinMediumLarge: 2,
       weatherMult: { sunny: 1.0, clouds: 1.0, rain: 0.6, snow: 0.6, thunderstorm: 0.35 },
@@ -2201,6 +2212,9 @@
     crosswalk_signal: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6, heightZ: 100, standable: false },
     crosswalk_pole: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 6, heightZ: 100, standable: false },
     park_lamp: { mode: "center", w: 6, h: 6, navBlock: true, navInflate: 8, heightZ: 80, standable: false },
+    vending_machine: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 64, standable: false },
+    park_atm: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 62, standable: false },
+    gazebo_post: { mode: "center", w: 10, h: 10, navBlock: true, navInflate: 6, heightZ: 96, standable: false },
     bed: { mode: "rect", navBlock: true, navInflate: 10, heightZ: 20, standable: true },
     nightstand: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 19.5, standable: true },
     dresser: { mode: "rect", navBlock: true, navInflate: 9, heightZ: 27, standable: true },

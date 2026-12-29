@@ -1782,6 +1782,87 @@
     const trackedTargetSpawned = activeTT
       ? (cityBp.lots || []).some((l) => l.archetypeKey === activeTT && (cityBp.safes || []).some((sf) => sf.lotId === l.id && sf.anchorKind === "vault"))
       : null;
+    const validDistricts = new Set(["downtown", "commercial", "residential", "park"]);
+    const districtCounts = { downtown: 0, commercial: 0, residential: 0, park: 0 };
+    for (const l of cityBp.lots || []) {
+      if (l.district && Object.prototype.hasOwnProperty.call(districtCounts, l.district)) {
+        districtCounts[l.district]++;
+      }
+    }
+    const heroParks = (cityBp.lots || []).filter((l) => l.isHeroPark === true);
+    const heroParkCount = heroParks.length;
+    const smallHeroParkCount = (cityBp.world && cityBp.world.citySize === "small") ? heroParkCount : 0;
+    let parkRoadStubViolations = 0;
+    let parkClerkCount = 0;
+    let parkInteractableClearanceViolations = 0;
+    const pNodeAdjDeg = new Map();
+    for (const [a, b] of cityBp.patrolEdges || []) {
+      pNodeAdjDeg.set(a, (pNodeAdjDeg.get(a) || 0) + 1);
+      pNodeAdjDeg.set(b, (pNodeAdjDeg.get(b) || 0) + 1);
+    }
+    for (const hp of heroParks) {
+      const r = hp.rect;
+      if (!r) continue;
+      // No road edges/lanes bisecting Hero Park interior
+      for (const [a, b] of cityBp.patrolEdges || []) {
+        const na = pNodes[a];
+        const nb = pNodes[b];
+        if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+        const mx = (na.x + nb.x) * 0.5;
+        const my = (na.y + nb.y) * 0.5;
+        if (mx > r.x + 10 && mx < r.x + r.w - 10 && my > r.y + 10 && my < r.y + r.h - 10) {
+          parkRoadStubViolations++;
+        }
+      }
+      // No degree-1 dead-end active road node adjacent to Hero Park perimeter
+      for (let ni = 0; ni < pNodes.length; ni++) {
+        const pn = pNodes[ni];
+        if (!pn || pn.kind !== "road") continue;
+        if (pn.x >= r.x - rw && pn.x <= r.x + r.w + rw && pn.y >= r.y - rw && pn.y <= r.y + r.h + rw) {
+          if ((pNodeAdjDeg.get(ni) || 0) < 2) parkRoadStubViolations++;
+        }
+      }
+      // Zero clerks inside Hero Park
+      for (const civ of cityBp.civilians || []) {
+        if (civ.lotId === hp.id || (civ.x >= r.x && civ.x <= r.x + r.w && civ.y >= r.y && civ.y <= r.y + r.h)) {
+          parkClerkCount++;
+        }
+      }
+      // Park ATM & vending_machine collider registration + non-overlap + clear of jogger loop waypoints
+      const parkInteractables = (cityBp.props || []).filter(
+        (pr) => pr.lotId === hp.id && (pr.kind === "vending_machine" || pr.kind === "park_atm")
+      );
+      const specMap = config.PROP_COLLIDER_SPECS || {};
+      const swAll = cityBp.sidewalkNodes || [];
+      const joggerLoop = cityBp.parkJoggerLoop || [];
+      for (const pi of parkInteractables) {
+        if (!specMap[pi.kind]) {
+          parkInteractableClearanceViolations++;
+          continue;
+        }
+        for (let wi = 0; wi < allWalls.length; wi++) {
+          const w = allWalls[wi];
+          if (w.shape === "diagonal") continue;
+          if (w.kind === "prop_collider" && w.propId === pi.id) continue;
+          if (pi.x < w.x + w.w && pi.x + (pi.w || 20) > w.x && pi.y < w.y + w.h && pi.y + (pi.h || 20) > w.y) {
+            parkInteractableClearanceViolations++;
+            break;
+          }
+        }
+        const icx = pi.x + (pi.w || 20) * 0.5;
+        const icy = pi.y + (pi.h || 20) * 0.5;
+        for (let ji = 0; ji < joggerLoop.length; ji++) {
+          const jn = swAll[joggerLoop[ji]];
+          if (jn && Math.hypot(icx - jn.x, icy - jn.y) < 24) {
+            parkInteractableClearanceViolations++;
+            break;
+          }
+        }
+      }
+    }
+    const districtTrackedTargetFailures = activeTT
+      ? ((trackedTargetSpawned && (cityBp.lots || []).some((l) => l.archetypeKey === activeTT && validDistricts.has(l.district))) ? 0 : 1)
+      : 0;
     const hideoutBp = blueprint.buildHideoutBlueprint(activeSeed || "48219", save.hideoutUpgrades);
     const hideoutRunState = sim.createRunState(hideoutBp, save);
     const resLots = (cityBp.lots || []).filter((l) => l.type === "residential_home");
@@ -2334,6 +2415,13 @@
       orphanSearchableIds,
       invalidKeyArchetypes,
       trackedTargetSpawned,
+      heroParkCount,
+      smallHeroParkCount,
+      parkRoadStubViolations,
+      parkClerkCount,
+      parkInteractableClearanceViolations,
+      districtTrackedTargetFailures,
+      districtCounts,
       roadCorridors: roads.length,
       lotRoadOverlaps,
       overlapPairs,
@@ -2948,6 +3036,30 @@
         if (!target) {
           target = { x: rc.x + 84, y: rc.y, lookX: rc.x, lookY: rc.y, pitch: -0.23, targetCiv: rc };
         }
+      }
+    } else if (key === "park") {
+      const heroPark = (bp.lots || []).find((l) => l.isHeroPark) || (bp.lots || []).find((l) => l.type === "park");
+      if (heroPark && heroPark.rect) {
+        const r = heroPark.rect;
+        const cx = r.x + r.w * 0.5;
+        const cy = r.y + r.h * 0.5;
+        const cands = heroPark.isHeroPark
+          ? [
+              { x: cx - 10, y: cy + 82, lookX: cx, lookY: cy - 30, pitch: -0.05 },
+              { x: cx, y: cy + 110, lookX: cx + 80, lookY: cy - 80, pitch: -0.04 },
+              { x: cx, y: cy - 84, lookX: cx, lookY: cy, pitch: -0.05 }
+            ]
+          : [
+              { x: cx, y: cy + 92, lookX: cx, lookY: cy, pitch: -0.06 },
+              { x: cx + 88, y: cy, lookX: cx, lookY: cy, pitch: -0.06 }
+            ];
+        for (const c of cands) {
+          if (isStandClear(c.x, c.y)) {
+            target = c;
+            break;
+          }
+        }
+        if (!target) target = cands[0];
       }
     } else if (key === "pond") {
       const pond = (bp.zones || []).find((z) => z.kind === "pond");

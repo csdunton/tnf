@@ -503,6 +503,10 @@
     const windows = [];
     const props = [];
     const fuelCanopies = [];
+    const vendingMachines = [];
+    const parkCanopies = [];
+    let heroParkMeta = null;
+    let parkJoggerLoop = [];
 
     // Active road node/edge topology
     const nodeActive = (ix, iy) =>
@@ -986,13 +990,14 @@
     }
 
     const totalRoadNodes = patrolNodes.length;
-    function isRoadGraphConnected(blockedSet) {
+    const suppressedRoadNodes = new Set();
+    function isRoadGraphConnected(blockedSet, suppressedSet = suppressedRoadNodes) {
       const adj = Array.from({ length: totalRoadNodes }, () => []);
       const activeIds = [];
       for (let iy = 0; iy <= rows; iy++) {
         for (let ix = 0; ix <= cols; ix++) {
           const u = nodeIndex(ix, iy);
-          if (nodeActive(ix, iy)) activeIds.push(u);
+          if (nodeActive(ix, iy) && !(suppressedSet && suppressedSet.has(u))) activeIds.push(u);
           if (ix < cols && hEdgeStructActive(ix, iy)) {
             const v = nodeIndex(ix + 1, iy);
             if (!blockedSet.has(edgeKey(u, v))) {
@@ -1411,6 +1416,82 @@
         return true;
       }
 
+      // Optional/Guaranteed 2x2 Hero Park (small: 0, medium: ~60%, large/xl: 1)
+      function pickHeroPark2x2(rngSource) {
+        const candidates = [];
+        let sumGx = 0, sumGy = 0, activeCnt = 0;
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            if (isActive(gx, gy)) { sumGx += gx; sumGy += gy; activeCnt++; }
+          }
+        }
+        const cGx = activeCnt ? sumGx / activeCnt : (cols - 1) * 0.5;
+        const cGy = activeCnt ? sumGy / activeCnt : (rows - 1) * 0.5;
+        const maxR = Math.max(1, Math.hypot(cols * 0.5, rows * 0.5));
+        for (let gy0 = 0; gy0 + 1 < rows; gy0++) {
+          for (let gx0 = 0; gx0 + 1 < cols; gx0++) {
+            const cells = [
+              { gx: gx0, gy: gy0 },
+              { gx: gx0 + 1, gy: gy0 },
+              { gx: gx0, gy: gy0 + 1 },
+              { gx: gx0 + 1, gy: gy0 + 1 }
+            ];
+            if (cells.some((c) => occupied[c.gy][c.gx])) continue;
+            const centerNode = nodeIndex(gx0 + 1, gy0 + 1);
+            const edges = [
+              edgeKey(nodeIndex(gx0 + 1, gy0), centerNode),
+              edgeKey(centerNode, nodeIndex(gx0 + 1, gy0 + 2)),
+              edgeKey(nodeIndex(gx0, gy0 + 1), centerNode),
+              edgeKey(centerNode, nodeIndex(gx0 + 2, gy0 + 1))
+            ];
+            if (edges.some((e) => blockedEdges.has(e))) continue;
+            const nextBlocked = new Set(blockedEdges);
+            for (const e of edges) nextBlocked.add(e);
+            const nextSuppressed = new Set(suppressedRoadNodes);
+            nextSuppressed.add(centerNode);
+            if (!isRoadGraphConnected(nextBlocked, nextSuppressed)) continue;
+            const fpCx = gx0 + 0.5;
+            const fpCy = gy0 + 0.5;
+            const dNorm = Math.hypot(fpCx - cGx, fpCy - cGy) / maxR;
+            // Prefer mid-ring blocks so Downtown Core keeps room for Bank / L-clusters / future Pass B towers
+            const midBias = Math.abs(dNorm - 0.52);
+            candidates.push({ gx: gx0, gy: gy0, cells, edges, centerNode, midBias });
+          }
+        }
+        if (!candidates.length) return null;
+        candidates.sort((a, b) => a.midBias - b.midBias);
+        const topK = candidates.slice(0, Math.min(4, candidates.length));
+        return rngSource.pick(topK);
+      }
+
+      if (citySize !== "small") {
+        const heroParkRng = createRng(`${seed}_heropark_${citySize}_${cityShape}`);
+        const shouldPlaceHeroPark = citySize === "medium" ? heroParkRng.next() < 0.60 : true;
+        if (shouldPlaceHeroPark) {
+          const chosenPark = pickHeroPark2x2(heroParkRng);
+          if (chosenPark) {
+            for (const c of chosenPark.cells) occupied[c.gy][c.gx] = true;
+            for (const e of chosenPark.edges) blockedEdges.add(e);
+            suppressedRoadNodes.add(chosenPark.centerNode);
+            footprints.push({
+              gx: chosenPark.gx,
+              gy: chosenPark.gy,
+              spanW: 2,
+              spanH: 2,
+              tileCount: 4,
+              clusterShape: "2x2_park",
+              missingCorner: null,
+              gapMode: "park",
+              cells: classifyClusterCells(chosenPark.cells),
+              fixedType: "park",
+              type: "park",
+              isHeroPark: true,
+              district: "park"
+            });
+          }
+        }
+      }
+
       // Tier 3 3-tile L-clusters placed first using a dedicated deterministic RNG
       const lClusterRng = createRng(`${seed}_lcluster_${citySize}_${cityShape}`);
       const lClusterTarget = preset.lClusterTarget != null ? preset.lClusterTarget : 1;
@@ -1427,7 +1508,7 @@
           placeMultiTile(orient === "h" ? "v" : "h", gapMode);
         }
       } else {
-        // Medium (and baseline for Large): guarantee at least one 2x1 wide, one 1x2 tall, one walkway, one merged, and one 96-unit alley pair
+        // Medium (and baseline for Large/XL): guarantee at least one 2x1 wide, one 1x2 tall, one walkway, one merged, and one 96-unit alley pair
         const firstGap = rng.next() < 0.5 ? "walkway" : "merged";
         const secondGap = firstGap === "walkway" ? "merged" : "walkway";
         if (!placeMultiTile("h", firstGap)) placeMultiTile("v", firstGap);
@@ -1440,18 +1521,20 @@
           placeMultiTile(thirdOrient === "h" ? "v" : "h", "alley");
         }
 
-        // Optional Pair 4: extra alley pair on large maps only (keeps medium maps roomy enough for residential neighborhoods)
-        if (preset.multiTileMode === "large" && alleyRng.next() < alleyPairChance) {
+        // Optional Pair 4: extra alley pair on large/xl maps only (keeps medium maps roomy enough for residential neighborhoods)
+        if ((preset.multiTileMode === "large" || preset.multiTileMode === "xl") && alleyRng.next() < alleyPairChance) {
           const fourthOrient = alleyRng.next() < 0.5 ? "h" : "v";
           if (!placeMultiTile(fourthOrient, "alley")) {
             placeMultiTile(fourthOrient === "h" ? "v" : "h", "alley");
           }
         }
 
-        // Large preset: +2 extra 2x1 / 1x2 buildings (stop early if fewer than 7 single tiles would remain)
-        if (preset.multiTileMode === "large") {
+        // Large/XL preset: extra 2x1 / 1x2 buildings
+        if (preset.multiTileMode === "large" || preset.multiTileMode === "xl") {
           const extraMultiRng = createRng(`${seed}_extra_multi_${citySize}`);
           const gapModes = ["walkway", "merged", "alley"];
+          const extraPairsTarget = preset.multiTileMode === "xl" ? 6 : 2;
+          const minRemainingSingles = preset.multiTileMode === "xl" ? 18 : 7;
           const countFreeCells = () => {
             let free = 0;
             for (let gy = 0; gy < rows; gy++) {
@@ -1461,8 +1544,8 @@
             }
             return free;
           };
-          for (let ex = 0; ex < 2; ex++) {
-            if (countFreeCells() - 2 < 7) break;
+          for (let ex = 0; ex < extraPairsTarget; ex++) {
+            if (countFreeCells() - 2 < minRemainingSingles) break;
             const prefOrient = ex % 2 === 0 ? "h" : "v";
             const gapMode = gapModes[Math.floor(extraMultiRng.next() * gapModes.length)];
             if (!placeMultiTile(prefOrient, gapMode)) {
@@ -1492,6 +1575,11 @@
           });
         }
       }
+    }
+
+    // Mark suppressed interior nodes (e.g. inside 2x2 Hero Park) inactive so patrol graph stays single-component
+    for (const supId of suppressedRoadNodes) {
+      if (patrolNodes[supId]) patrolNodes[supId].kind = "inactive";
     }
 
     // Populate patrolEdges omitting inactive edges and blocked interior road edges
@@ -1565,6 +1653,60 @@
     }
 
     if (!isDebug) {
+      // Three-district gradient assignment (small preserves tight single-core layout)
+      const PREFERRED_DISTRICT = {
+        bank: "downtown",
+        jewelry: "downtown",
+        electronics: "downtown",
+        atm_plaza: "downtown",
+        gas_station: "commercial",
+        liquor_store: "commercial",
+        restaurant: "commercial",
+        corner_store: "commercial",
+        pawn_shop: "commercial",
+        residential_home: "residential",
+        park: "park"
+      };
+      let actSumX = 0, actSumY = 0, actCnt = 0;
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (isActive(gx, gy)) { actSumX += gx; actSumY += gy; actCnt++; }
+        }
+      }
+      const gridCx = actCnt ? actSumX / actCnt : (cols - 1) * 0.5;
+      const gridCy = actCnt ? actSumY / actCnt : (rows - 1) * 0.5;
+      let maxGridR = 1;
+      for (let gy = 0; gy < rows; gy++) {
+        for (let gx = 0; gx < cols; gx++) {
+          if (!isActive(gx, gy)) continue;
+          const r = Math.hypot(gx - gridCx, gy - gridCy);
+          if (r > maxGridR) maxGridR = r;
+        }
+      }
+      const dtCut = citySize === "medium" ? 0.44 : citySize === "large" ? 0.42 : 0.40;
+      const commCut = citySize === "medium" ? 0.74 : citySize === "large" ? 0.72 : 0.70;
+      for (const fp of footprints) {
+        if (fp.isHeroPark) {
+          fp.district = "park";
+          continue;
+        }
+        const cells = fp.cells || [{ gx: fp.gx, gy: fp.gy }];
+        let fx = 0, fy = 0;
+        for (const c of cells) { fx += c.gx; fy += c.gy; }
+        fx /= cells.length;
+        fy /= cells.length;
+        const dNorm = Math.hypot(fx - gridCx, fy - gridCy) / maxGridR;
+        if (citySize === "small") {
+          fp.district = (fp.fixedType === "bank" || (fp.tileCount || cells.length) >= 3) ? "downtown" : "commercial";
+        } else if (dNorm <= dtCut) {
+          fp.district = "downtown";
+        } else if (dNorm <= commCut) {
+          fp.district = "commercial";
+        } else {
+          fp.district = "residential";
+        }
+      }
+
       const targetMatchesFp = (fp, ttType, ttTier) => {
         const tc = fp.tileCount || (fp.cells && fp.cells.length) || 1;
         if (ttType === "residential_home") return ttTier === 1 && tc === 1;
@@ -1584,7 +1726,7 @@
         ? footprints.filter((fp) => fp.fixedType === null && targetMatchesFp(fp, trackedTargetParsed.type, trackedTargetParsed.tier))
         : [];
 
-      // Assign Bank to one of the top 3 non-fixed footprints farthest from Extract
+      // Assign Bank to one of the top 3 non-fixed footprints farthest from Extract (prefer downtown on medium+)
       let bankCandidates = footprints
         .filter((fp) => fp.fixedType === null)
         .map((fp) => ({
@@ -1593,9 +1735,18 @@
         }))
         .sort((a, b) => b.dist - a.dist);
 
+      if (citySize !== "small") {
+        const dtBanks = bankCandidates.filter((c) => c.fp.district === "downtown" && (c.fp.tileCount || 1) >= 2);
+        if (dtBanks.length > 0 && !(trackedTargetParsed && trackedTargetParsed.type === "bank")) {
+          bankCandidates = dtBanks;
+        }
+      }
+
       if (trackedTargetParsed && trackedTargetParsed.type === "bank" && preTargetCands.length > 0) {
         const matchingBank = bankCandidates.filter((c) => targetMatchesFp(c.fp, "bank", trackedTargetParsed.tier));
-        if (matchingBank.length > 0) bankCandidates = matchingBank;
+        const dtMatchingBank = matchingBank.filter((c) => c.fp.district === "downtown");
+        if (dtMatchingBank.length > 0) bankCandidates = dtMatchingBank;
+        else if (matchingBank.length > 0) bankCandidates = matchingBank;
       } else if (trackedTargetParsed && trackedTargetParsed.type !== "bank" && preTargetCands.length === 1) {
         const reserved = preTargetCands[0];
         const filtered = bankCandidates.filter((c) => c.fp !== reserved);
@@ -1612,14 +1763,19 @@
         }
       }
 
-      // Deterministic Tracked Target lot guarantee for non-bank types
+      // Deterministic District-Aware Tracked Target lot guarantee for non-bank types
       if (trackedTargetParsed && trackedTargetParsed.type !== "bank" && !forcedTargetFp) {
         const ttRng = createRng(`${seed}_tracked_${trackedTarget}`);
+        const prefDist = PREFERRED_DISTRICT[trackedTargetParsed.type] || null;
         let ttCands = footprints.filter(
           (fp) => fp.fixedType === null && targetMatchesFp(fp, trackedTargetParsed.type, trackedTargetParsed.tier)
         );
         if (ttCands.length === 0 && trackedTargetParsed.type === "liquor_store") {
           ttCands = footprints.filter((fp) => fp.fixedType === null && (fp.tileCount || fp.cells.length || 1) === 1);
+        }
+        if (prefDist && ttCands.length > 0) {
+          const prefCands = ttCands.filter((fp) => fp.district === prefDist);
+          if (prefCands.length > 0) ttCands = prefCands;
         }
         if (ttCands.length > 0) {
           const ttPick = ttRng.pick(ttCands);
@@ -1675,10 +1831,12 @@
       }
       const resQuota = citySize === "small"
         ? (hasAdjSingles ? Math.min(2, singleUnassignedCount) : Math.min(1, singleUnassignedCount))
+        : citySize === "xl"
+        ? Math.min(12, Math.max(8, Math.floor(singleUnassignedCount * 0.48)))
         : citySize === "large"
         ? Math.min(5, Math.max(3, Math.floor(singleUnassignedCount * 0.52)))
         : Math.min(3, Math.max(2, Math.floor(singleUnassignedCount * 0.55)));
-      const qVal = citySize === "small" ? 1 : citySize === "large" ? 3 : 2;
+      const qVal = citySize === "small" ? 1 : citySize === "xl" ? 6 : citySize === "large" ? 3 : 2;
       const quotas = { corner_store: qVal, electronics: qVal, jewelry: qVal, pawn_shop: qVal, atm_plaza: qVal, park: qVal, restaurant: qVal, gas_station: qVal, liquor_store: qVal, residential_home: resQuota };
       const used = { corner_store: 0, electronics: 0, jewelry: 0, pawn_shop: 0, atm_plaza: 0, park: 0, restaurant: 0, gas_station: 0, liquor_store: 0, residential_home: 0 };
 
@@ -1749,8 +1907,16 @@
         const shuffled = rng.shuffle(valid);
         const needRes = tc === 1 && used.residential_home < quotas.residential_home;
         const resFull = used.residential_home >= quotas.residential_home;
+        const fpDistrict = fp.district || "commercial";
+        const useDistrictBias = citySize !== "small";
+        const distScore = (t) => {
+          if (!useDistrictBias) return 0;
+          if (fpDistrict === "residential") return t === "residential_home" ? 0 : 2;
+          if (fpDistrict === "downtown") return (t === "electronics" || t === "jewelry" || t === "atm_plaza") ? 0 : 1;
+          return (t === "gas_station" || t === "liquor_store" || t === "restaurant" || t === "corner_store" || t === "pawn_shop") ? 0 : 1;
+        };
         shuffled.sort((a, b) => {
-          if (needRes) {
+          if (needRes && (!useDistrictBias || fpDistrict === "residential")) {
             const aRes = a === "residential_home";
             const bRes = b === "residential_home";
             if (aRes !== bRes) return aRes ? -1 : 1;
@@ -1759,6 +1925,11 @@
             const aRes = a === "residential_home";
             const bRes = b === "residential_home";
             if (aRes !== bRes) return aRes ? 1 : -1;
+          }
+          if (useDistrictBias) {
+            const da = distScore(a);
+            const db = distScore(b);
+            if (da !== db) return da - db;
           }
           const ua = used[a] < quotas[a] ? 0 : 1;
           const ub = used[b] < quotas[b] ? 0 : 1;
@@ -3950,6 +4121,234 @@
       irregularBuiltCount++;
     };
 
+    const buildHeroPark2x2 = (fp, lx, ly) => {
+      const lotId = `lot_${fp.gx}_${fp.gy}_park`;
+      const pw = lotSize * 2 + roadW; // 1568
+      const ph = lotSize * 2 + roadW; // 1568
+      const cx = lx + pw * 0.5;
+      const cy = ly + ph * 0.5;
+      const bx = lx + pad;
+      const by = ly + pad;
+      const bw = pw - pad * 2; // 1376
+      const bh = ph - pad * 2; // 1376
+
+      // Outer perimeter sidewalk strips (non-overlapping with inner grass)
+      zones.push({ kind: "sidewalk", x: lx, y: ly, w: pw, h: pad });
+      zones.push({ kind: "sidewalk", x: lx, y: ly + ph - pad, w: pw, h: pad });
+      zones.push({ kind: "sidewalk", x: lx, y: ly + pad, w: pad, h: bh });
+      zones.push({ kind: "sidewalk", x: lx + pw - pad, y: ly + pad, w: pad, h: bh });
+
+      // Interior meadow lawn
+      zones.push({ kind: "park", x: bx, y: by, w: bw, h: bh, tint: "meadow" });
+
+      // Internal paved cross footpaths linking all 4 outer sidewalk edges + central plaza
+      zones.push({ kind: "sidewalk", x: cx - 34, y: by, w: 68, h: bh });
+      zones.push({ kind: "sidewalk", x: bx, y: cy - 34, w: bw, h: 68 });
+      zones.push({ kind: "sidewalk", x: cx - 120, y: cy - 120, w: 240, h: 240 });
+
+      // Closed-loop jogger footpath (56u wide) at radius 440u around center
+      const loopR = 440;
+      const loopW = 56;
+      const loopHalf = loopW * 0.5;
+      zones.push({ kind: "sidewalk", x: cx - loopR - loopHalf, y: cy - loopR - loopHalf, w: loopR * 2 + loopW, h: loopW }); // N
+      zones.push({ kind: "sidewalk", x: cx - loopR - loopHalf, y: cy + loopR - loopHalf, w: loopR * 2 + loopW, h: loopW }); // S
+      zones.push({ kind: "sidewalk", x: cx - loopR - loopHalf, y: cy - loopR + loopHalf, w: loopW, h: loopR * 2 - loopW }); // W
+      zones.push({ kind: "sidewalk", x: cx + loopR - loopHalf, y: cy - loopR + loopHalf, w: loopW, h: loopR * 2 - loopW }); // E
+
+      // Central grand fountain
+      props.push({ kind: "fountain", x: cx, y: cy, r: 32, lotId });
+      walls.push({ x: cx - 24, y: cy - 24, w: 48, h: 48, kind: "pillar" });
+
+      // NW quadrant reflecting pond (clear of cross paths and jogger loop)
+      const pondX = cx - 360;
+      const pondY = cy - 318;
+      const pondW = 220;
+      const pondH = 136;
+      zones.push({ kind: "pond", x: pondX, y: pondY, w: pondW, h: pondH });
+      walls.push({ x: pondX + 4, y: pondY + 4, w: pondW - 8, h: pondH - 8, kind: "water" });
+
+      // 2 open-sided gazebos (NE & SW quadrants) providing overhead cover
+      const gazebos = [
+        { gcx: cx + 240, gcy: cy - 240 },
+        { gcx: cx - 240, gcy: cy + 240 }
+      ];
+      for (const g of gazebos) {
+        const gSize = 136;
+        const gHalf = gSize * 0.5;
+        zones.push({ kind: "walkway", x: g.gcx - gHalf, y: g.gcy - gHalf, w: gSize, h: gSize });
+        const postOff = 58;
+        const postCoords = [
+          [g.gcx - postOff, g.gcy - postOff],
+          [g.gcx + postOff, g.gcy - postOff],
+          [g.gcx - postOff, g.gcy + postOff],
+          [g.gcx + postOff, g.gcy + postOff]
+        ];
+        for (const [px, py] of postCoords) {
+          props.push({ kind: "gazebo_post", x: px, y: py, lotId });
+        }
+        parkCanopies.push({
+          lotId,
+          x: g.gcx - 72,
+          y: g.gcy - 72,
+          w: 144,
+          h: 144,
+          roofY: 88,
+          peakY: 118
+        });
+      }
+
+      // SE quadrant formal flowerbed cluster & ornamental monument
+      props.push({ kind: "flowerbed", palette: "royal", x: cx + 196, y: cy + 196, w: 48, h: 24, lotId });
+      props.push({ kind: "flowerbed", palette: "pastel", x: cx + 256, y: cy + 256, w: 48, h: 24, lotId });
+      props.push({ kind: "statue", style: "sculpture", x: cx + 240, y: cy + 240, r: 15, lotId });
+      walls.push({ x: cx + 230, y: cy + 230, w: 20, h: 20, kind: "pillar" });
+
+      // Overhead trees on outer lawn corners & quadrant perimeters (clear of footpaths & loop)
+      const treeSpecs = [
+        [bx + 92, by + 92, "oak", 34],
+        [bx + bw - 92, by + 92, "autumn", 30],
+        [bx + 92, by + bh - 92, "willow", 32],
+        [bx + bw - 92, by + bh - 92, "oak", 34],
+        [cx - 565, cy - 190, "oak", 28],
+        [cx + 565, cy - 190, "autumn", 26],
+        [cx - 565, cy + 190, "willow", 28],
+        [cx + 565, cy + 190, "oak", 28],
+        [cx - 210, cy - 565, "oak", 28],
+        [cx + 210, cy - 565, "willow", 28],
+        [cx - 210, cy + 565, "autumn", 26],
+        [cx + 210, cy + 565, "oak", 28]
+      ];
+      for (const [tx, ty, st, rad] of treeSpecs) {
+        walls.push({ x: tx - 9, y: ty - 9, w: 18, h: 18, kind: "hedge" });
+        props.push({ kind: "tree", style: st, x: tx, y: ty, r: rad, lotId });
+      }
+
+      // Benches flanking central plaza & cross paths (clear of footpaths)
+      const benches = [
+        { x: cx - 166, y: cy - 140, w: 36, h: 12, orientation: "h" },
+        { x: cx + 130, y: cy - 140, w: 36, h: 12, orientation: "h" },
+        { x: cx - 166, y: cy + 128, w: 36, h: 12, orientation: "h" },
+        { x: cx + 130, y: cy + 128, w: 36, h: 12, orientation: "h" }
+      ];
+      for (const b of benches) props.push({ kind: "bench", ...b, lotId });
+
+      // Warm park lampposts outside path widths
+      const lamps = [
+        [cx - 128, cy - 128],
+        [cx + 128, cy - 128],
+        [cx - 128, cy + 128],
+        [cx + 128, cy + 128],
+        [cx - 48, cy - loopR - 42],
+        [cx + 48, cy + loopR + 42],
+        [cx - loopR - 42, cy + 48],
+        [cx + loopR + 42, cy - 48]
+      ];
+      for (const [px, py] of lamps) props.push({ kind: "park_lamp", x: px, y: py, r: 6, lotId });
+
+      // Pastel flowerbeds flanking the pond
+      props.push({ kind: "flowerbed", palette: "pastel", x: pondX + 20, y: pondY - 34, w: 40, h: 18, lotId });
+      props.push({ kind: "flowerbed", palette: "pastel", x: pondX + pondW - 60, y: pondY + pondH + 16, w: 40, h: 18, lotId });
+
+      // 3 Park ATMs along central plaza outer corners (clear of cross paths & plaza ring)
+      const atmSpecs = [
+        { ax: cx + 96, ay: cy - 96, facing: Math.PI },
+        { ax: cx - 96, ay: cy + 96, facing: 0 },
+        { ax: cx + 96, ay: cy + 96, facing: Math.PI }
+      ];
+      atmSpecs.forEach((a, idx) => {
+        props.push({ kind: "park_atm", id: `patm_${lotId}_${idx}`, lotId, x: a.ax - 11, y: a.ay - 8, w: 22, h: 16, facing: a.facing });
+        addLoot(lotId, a.ax, a.ay, "atm_cash", { facing: a.facing });
+      });
+
+      // 3 Cash-grab vending machines (quiet hold-to-loot, cash bypasses M2 concealed cap)
+      const vmRng = createRng(`${seed}_park_vm_${citySize}_${cityShape}`);
+      const vmSizeMult = (citySize === "large" || citySize === "xl") ? 1.1 : 1.0;
+      const vmSpecs = [
+        { vx: cx - 96, vy: cy - 96, facing: Math.PI * 0.5 },
+        { vx: cx + 368, vy: cy - 64, facing: Math.PI * 0.5 },
+        { vx: cx - 368, vy: cy + 64, facing: -Math.PI * 0.5 }
+      ];
+      vmSpecs.forEach((v, idx) => {
+        const vmId = `vm_${lotId}_${idx}`;
+        const cashValue = Math.min(140, Math.round((40 + vmRng.next() * 100) * vmSizeMult));
+        props.push({ kind: "vending_machine", id: vmId, lotId, x: v.vx - 14, y: v.vy - 10, w: 28, h: 20, facing: v.facing, floor: 0 });
+        vendingMachines.push({
+          id: vmId,
+          lotId,
+          x: v.vx - 14,
+          y: v.vy - 10,
+          w: 28,
+          h: 20,
+          cx: v.vx,
+          cy: v.vy,
+          facing: v.facing,
+          floor: 0,
+          cashValue,
+          looted: false,
+          rollSeed: `${seed}_vm_${idx}`
+        });
+      });
+
+      // Record footpath graph metadata for step 3 integration
+      heroParkMeta = {
+        lotId,
+        gx0: fp.gx,
+        gy0: fp.gy,
+        cx,
+        cy,
+        lx,
+        ly,
+        pw,
+        ph,
+        loopR,
+        entries: {
+          N: { x: cx, y: ly + pad * 0.5 },
+          S: { x: cx, y: ly + ph - pad * 0.5 },
+          W: { x: lx + pad * 0.5, y: cy },
+          E: { x: lx + pw - pad * 0.5, y: cy }
+        },
+        // 8-node closed-loop jogger route (4 cardinal loop junctions + 4 corners)
+        loopPts: [
+          { x: cx, y: cy - loopR },
+          { x: cx + loopR, y: cy - loopR },
+          { x: cx + loopR, y: cy },
+          { x: cx + loopR, y: cy + loopR },
+          { x: cx, y: cy + loopR },
+          { x: cx - loopR, y: cy + loopR },
+          { x: cx - loopR, y: cy },
+          { x: cx - loopR, y: cy - loopR }
+        ],
+        // 4 plaza corner waypoints around central fountain pillar (so foot cops route around it)
+        plazaRingPts: [
+          { x: cx, y: cy - 68 },
+          { x: cx + 68, y: cy },
+          { x: cx, y: cy + 68 },
+          { x: cx - 68, y: cy }
+        ]
+      };
+
+      lots.push({
+        id: lotId,
+        gx: fp.gx,
+        gy: fp.gy,
+        spanW: 2,
+        spanH: 2,
+        tileCount: 4,
+        gapMode: "park",
+        type: "park",
+        variant: "hero_park",
+        isHeroPark: true,
+        district: "park",
+        tier: 1,
+        rect: { x: lx, y: ly, w: pw, h: ph },
+        sidewalkRects: [{ x: lx, y: ly, w: pw, h: ph }],
+        buildingRect: null,
+        doors: [],
+        isIndoor: false,
+        label: "CENTRAL PARK"
+      });
+    };
+
     for (const fp of footprints) {
       const lx = borderOffset + roadW + fp.gx * (lotSize + roadW);
       const ly = borderOffset + roadW + fp.gy * (lotSize + roadW);
@@ -3957,6 +4356,10 @@
       const isWild = variantIdx === 1;
       const isExtreme = variantIdx === 2;
 
+      if (fp.isHeroPark) {
+        buildHeroPark2x2(fp, lx, ly);
+        continue;
+      }
       if ((fp.tileCount || (fp.cells && fp.cells.length) || 1) === 3) {
         buildLClusterBuilding(fp, lx, ly, variantIdx);
         continue;
@@ -5758,6 +6161,20 @@
       lot.archetypeKey = arch.archetypeKey;
       lot.category = arch.category;
       lot.hasSecuritySystem = Boolean(arch.defaultAlarmed || arch.hasSecurityPanel);
+      if (!lot.district) {
+        if (lot.isHeroPark) lot.district = "park";
+        else {
+          const fpMatch = footprints.find((fp) => fp.gx === lot.gx && fp.gy === lot.gy && fp.type === lot.type);
+          if (citySize === "small") {
+            if (lot.type === "park") lot.district = "park";
+            else if (lot.type === "residential_home") lot.district = "residential";
+            else if (fpMatch && fpMatch.district) lot.district = fpMatch.district;
+            else lot.district = lot.type === "bank" ? "downtown" : "commercial";
+          } else {
+            lot.district = (fpMatch && fpMatch.district) || (lot.type === "residential_home" ? "residential" : lot.type === "park" ? "park" : lot.type === "bank" ? "downtown" : "commercial");
+          }
+        }
+      }
       if (forcedTargetFp && lot.gx === forcedTargetFp.gx && lot.gy === forcedTargetFp.gy && lot.type === forcedTargetFp.type) {
         lot.isTrackedTarget = true;
         trackedTargetLotId = lot.id;
@@ -8266,6 +8683,51 @@
       }
     }
 
+    // 3b) 2x2 Hero Park internal footpaths & closed-loop jogger track (connects all 4 outer sidewalk edges)
+    let rawParkJoggerLoop = [];
+    if (heroParkMeta) {
+      const hm = heroParkMeta;
+      const gx0 = hm.gx0;
+      const gy0 = hm.gy0;
+      const addNode = (x, y, kind = "park_path") => {
+        const id = rawSidewalkNodes.length;
+        rawSidewalkNodes.push({ id, x, y, isPerimeterSidewalk: false, kind });
+        return id;
+      };
+      // 4 outer perimeter entry nodes connecting straight onto the T-junction sidewalk bends
+      const nEntry = addNode(hm.entries.N.x, hm.entries.N.y, "park_entry");
+      const sEntry = addNode(hm.entries.S.x, hm.entries.S.y, "park_entry");
+      const wEntry = addNode(hm.entries.W.x, hm.entries.W.y, "park_entry");
+      const eEntry = addNode(hm.entries.E.x, hm.entries.E.y, "park_entry");
+      for (const c of [swIdx(gx0 + 1, gy0, 3), swIdx(gx0 + 1, gy0, 2)].filter(isActiveSw)) baseEdges.push([nEntry, c]);
+      for (const c of [swIdx(gx0 + 1, gy0 + 2, 0), swIdx(gx0 + 1, gy0 + 2, 1)].filter(isActiveSw)) baseEdges.push([sEntry, c]);
+      for (const c of [swIdx(gx0, gy0 + 1, 1), swIdx(gx0, gy0 + 1, 2)].filter(isActiveSw)) baseEdges.push([wEntry, c]);
+      for (const c of [swIdx(gx0 + 2, gy0 + 1, 0), swIdx(gx0 + 2, gy0 + 1, 3)].filter(isActiveSw)) baseEdges.push([eEntry, c]);
+
+      // 8-node closed-loop jogger track
+      const loopIds = hm.loopPts.map((pt) => addNode(pt.x, pt.y, "park_loop"));
+      for (let i = 0; i < loopIds.length; i++) {
+        baseEdges.push([loopIds[i], loopIds[(i + 1) % loopIds.length]]);
+      }
+      rawParkJoggerLoop = loopIds;
+
+      // 4 plaza corner waypoints around central fountain pillar
+      const prIds = hm.plazaRingPts.map((pt) => addNode(pt.x, pt.y, "park_path"));
+      for (let i = 0; i < prIds.length; i++) {
+        baseEdges.push([prIds[i], prIds[(i + 1) % prIds.length]]);
+      }
+
+      // Connect entries -> cardinal loop junctions (0=N, 2=E, 4=S, 6=W) -> plaza ring (0=N, 1=E, 2=S, 3=W)
+      baseEdges.push([nEntry, loopIds[0]]);
+      baseEdges.push([eEntry, loopIds[2]]);
+      baseEdges.push([sEntry, loopIds[4]]);
+      baseEdges.push([wEntry, loopIds[6]]);
+      baseEdges.push([loopIds[0], prIds[0]]);
+      baseEdges.push([loopIds[2], prIds[1]]);
+      baseEdges.push([loopIds[4], prIds[2]]);
+      baseEdges.push([loopIds[6], prIds[3]]);
+    }
+
     // 4) Collect candidate crosswalks at active intersections (lot-to-lot crossings only)
     const cwRng = createRng(`${seed}_crosswalks_${citySize}_${cityShape}`);
     const cwSetback = 6;
@@ -8548,6 +9010,7 @@
     if (innerPerimeterLoop.length > 1 && innerPerimeterLoop[innerPerimeterLoop.length - 1] === innerPerimeterLoop[0]) {
       innerPerimeterLoop.pop();
     }
+    parkJoggerLoop = rawParkJoggerLoop.map((id) => swRemap.get(id)).filter((id) => id != null);
 
     // Local adjacency list over compacted sidewalkEdges
     const swAdj = sidewalkNodes.map(() => []);
@@ -8625,7 +9088,7 @@
     // Order into a cross-city weaving tour so the free-roamer crosses roads mid-block off-crosswalk
     const freeRoamWaypoints = [];
     if (dedupRoam.length > 0) {
-      const cap = citySize === "small" ? Math.min(10, dedupRoam.length) : citySize === "medium" ? Math.min(12, dedupRoam.length) : Math.min(16, dedupRoam.length);
+      const cap = citySize === "small" ? Math.min(10, dedupRoam.length) : citySize === "medium" ? Math.min(12, dedupRoam.length) : citySize === "xl" ? Math.min(24, dedupRoam.length) : Math.min(16, dedupRoam.length);
       const pool = dedupRoam.slice();
       const selected = [];
       for (let i = pool.length - 1; i >= 0; i--) {
@@ -9177,15 +9640,16 @@
         spawnCandidates[i] = spawnCandidates[j];
         spawnCandidates[j] = tmp;
       }
+      const maxRcSpawns = citySize === "xl" ? 36 : 24;
       const pickWithSpacing = (minDist) => {
-        for (let i = 0; i < spawnCandidates.length && roamingCivSpawns.length < 24; i++) {
+        for (let i = 0; i < spawnCandidates.length && roamingCivSpawns.length < maxRcSpawns; i++) {
           const c = spawnCandidates[i];
           if (roamingCivSpawns.some((p) => Math.hypot(p.x - c.x, p.y - c.y) < minDist)) continue;
           roamingCivSpawns.push({ id: `rcsp_${roamingCivSpawns.length}`, nodeId: c.nodeId, x: c.x, y: c.y });
         }
       };
       pickWithSpacing(90);
-      if (roamingCivSpawns.length < 16) pickWithSpacing(45);
+      if (roamingCivSpawns.length < (citySize === "xl" ? 24 : 16)) pickWithSpacing(45);
 
       // 2. Shop browse anchors strictly inside unlocked commercial main public rooms (never residential_home, never vault)
       const allowedShopTypes = new Set(
@@ -10756,6 +11220,9 @@
       walls,
       props,
       fuelCanopies,
+      parkCanopies,
+      vendingMachines,
+      parkJoggerLoop,
       lootSockets,
       cameras: keptCameras,
       securityPanels,

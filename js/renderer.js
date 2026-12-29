@@ -3093,6 +3093,9 @@
     let flickeringSigns = []; // { mat, haloMat, baseHaloOpacity, seed }
     let fountainAnims = []; // { x, y, r, waterDisc, ripples, droplets, streams }
     let glassCaseSpecs = []; // { id, x, y, w, h, lotId, isElec }
+    const vendingMeshes = new Map();
+    const vendingLitMat = new THREE.MeshLambertMaterial({ color: 0x10b981, emissive: 0x34d399, emissiveIntensity: 0.95 });
+    const vendingEmptyMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, emissive: 0x000000, emissiveIntensity: 0.0 });
     let minimapCache = { bp: null, canvas: null, scale: 1 };
     let minimapMidCache = { bp: null, canvas: null, ctx: null, lastTime: -999, scrollY: -1, revealedCount: -1, hideoutSig: "", lootSig: "" };
     let trackedLotCache = { bp: null, lotId: null, parts: null, center: null };
@@ -3262,13 +3265,17 @@
       b.geoKeys.add(geoKey);
     }
 
+    const _mPos = new THREE.Vector3();
+    const _mNorm = new THREE.Vector3();
+    const _mNormalMat = new THREE.Matrix3();
+
     function flushStaticBatches() {
-      let bmCount = 0;
+      let mergedCount = 0;
       let imFallbackCount = 0;
       for (const b of staticBatches.values()) {
         const count = b.entries.length;
         if (!count) continue;
-        // Keep tiny single-geometry buckets on InstancedMesh to avoid BatchedMesh internal texture/geometry overhead
+        // Keep tiny single-geometry buckets on InstancedMesh
         if (b.geoKeys.size === 1 && count <= 4) {
           const onlyGeoKey = b.geoKeys.values().next().value;
           const im = new THREE.InstancedMesh(batchGeos[onlyGeoKey], b.mat, count);
@@ -3287,36 +3294,81 @@
           imFallbackCount++;
           continue;
         }
-        let maxVertexCount = 0;
-        let maxIndexCount = 0;
-        for (const gk of b.geoKeys) {
-          const g = batchGeos[gk];
-          maxVertexCount += g.attributes.position.count;
-          maxIndexCount += g.index.count;
+        // Bake static instances into a single merged BufferGeometry Mesh (0 BatchedMesh.onBeforeRender overhead)
+        let totalVerts = 0;
+        let totalIdx = 0;
+        for (let i = 0; i < count; i++) {
+          const g = batchGeos[b.entries[i].geoKey];
+          totalVerts += g.attributes.position.count;
+          totalIdx += g.index.count;
         }
-        const bm = new THREE.BatchedMesh(count, maxVertexCount, maxIndexCount, b.mat);
-        const geoIdByKey = new Map();
-        for (const gk of b.geoKeys) {
-          geoIdByKey.set(gk, bm.addGeometry(batchGeos[gk]));
-        }
+        const posArr = new Float32Array(totalVerts * 3);
+        const normArr = new Float32Array(totalVerts * 3);
+        const uvArr = new Float32Array(totalVerts * 2);
+        const idxArr = totalVerts > 65535 ? new Uint32Array(totalIdx) : new Uint16Array(totalIdx);
+        let vOff = 0;
+        let iOff = 0;
         for (let i = 0; i < count; i++) {
           const e = b.entries[i];
-          const instId = bm.addInstance(geoIdByKey.get(e.geoKey));
-          bm.setMatrixAt(instId, e.matrix);
+          const g = batchGeos[e.geoKey];
+          const srcPos = g.attributes.position;
+          const srcNorm = g.attributes.normal;
+          const srcUv = g.attributes.uv;
+          const srcIdx = g.index;
+          const vc = srcPos.count;
+          const ic = srcIdx.count;
+          const mat4 = e.matrix;
+          _mNormalMat.getNormalMatrix(mat4);
+          for (let v = 0; v < vc; v++) {
+            _mPos.fromBufferAttribute(srcPos, v).applyMatrix4(mat4);
+            const p3 = (vOff + v) * 3;
+            posArr[p3] = _mPos.x;
+            posArr[p3 + 1] = _mPos.y;
+            posArr[p3 + 2] = _mPos.z;
+            if (srcNorm) {
+              _mNorm.fromBufferAttribute(srcNorm, v).applyMatrix3(_mNormalMat).normalize();
+              normArr[p3] = _mNorm.x;
+              normArr[p3 + 1] = _mNorm.y;
+              normArr[p3 + 2] = _mNorm.z;
+            }
+            const u2 = (vOff + v) * 2;
+            if (srcUv) {
+              uvArr[u2] = srcUv.getX(v);
+              uvArr[u2 + 1] = srcUv.getY(v);
+            }
+          }
+          const flip = mat4.determinant() < 0;
+          if (flip) {
+            for (let k = 0; k < ic; k += 3) {
+              idxArr[iOff + k] = vOff + srcIdx.getX(k);
+              idxArr[iOff + k + 1] = vOff + srcIdx.getX(k + 2);
+              idxArr[iOff + k + 2] = vOff + srcIdx.getX(k + 1);
+            }
+          } else {
+            for (let k = 0; k < ic; k++) {
+              idxArr[iOff + k] = vOff + srcIdx.getX(k);
+            }
+          }
+          vOff += vc;
+          iOff += ic;
         }
-        bm.perObjectFrustumCulled = true;
-        bm.sortObjects = Boolean(b.mat && b.mat.transparent);
-        bm.computeBoundingBox();
-        bm.computeBoundingSphere();
-        bm.frustumCulled = true;
-        bm.matrixAutoUpdate = false;
-        bm.updateMatrix();
-        if (b.renderOrder) bm.renderOrder = b.renderOrder;
-        worldGroup.add(bm);
-        trackDisposable(bm);
-        bmCount++;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
+        geo.setAttribute("normal", new THREE.BufferAttribute(normArr, 3));
+        geo.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2));
+        geo.setIndex(new THREE.BufferAttribute(idxArr, 1));
+        geo.computeBoundingBox();
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, b.mat);
+        mesh.frustumCulled = true;
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        if (b.renderOrder) mesh.renderOrder = b.renderOrder;
+        worldGroup.add(mesh);
+        trackDisposable(geo);
+        mergedCount++;
       }
-      window.TF._lastStaticBatchSplit = { batchedMesh: bmCount, instancedSmall: imFallbackCount };
+      window.TF._lastStaticBatchSplit = { batchedMesh: 0, instancedSmall: imFallbackCount, mergedStatic: mergedCount };
       staticBatches.clear();
     }
 
@@ -3643,6 +3695,7 @@
       lastSnowCover = -1;
       fountainAnims = [];
       glassCaseSpecs = [];
+      vendingMeshes.clear();
       minimapCache = { bp: null, canvas: null, scale: 1 };
       minimapMidCache = { bp: null, canvas: null, ctx: null, lastTime: -999, scrollY: -1, revealedCount: -1, hideoutSig: "", lootSig: "" };
       trackedLotCache = { bp: null, lotId: null, parts: null, center: null };
@@ -3947,6 +4000,14 @@
 
       const worldW = bp.world.width;
       const worldH = bp.world.height;
+      const maxWorldDim = Math.max(worldW, worldH);
+      const targetFar = (!bp.isHideout && maxWorldDim > 6088)
+        ? Math.max(9600, Math.round(Math.hypot(worldW, worldH) + 3400))
+        : 9600;
+      if (camera.far !== targetFar) {
+        camera.far = targetFar;
+        camera.updateProjectionMatrix();
+      }
       const lotsById = new Map();
       for (const l of bp.lots || []) {
         lotsById.set(l.id, l);
@@ -8002,6 +8063,23 @@
         }
       }
 
+      // Overhead Hero Park open-sided gazebos (batched stepped hipped roof + fascia, zero extra draw calls)
+      if (bp.parkCanopies && bp.parkCanopies.length > 0) {
+        const gzEaveMat = getSimpleMat("gazeboEave", 0x3b2f26, { roughness: 0.82 });
+        const gzRoofMat = getSimpleMat("gazeboRoof", 0x1e3a34, { roughness: 0.78, metalness: 0.08 });
+        const gzGoldMat = getSimpleMat("gazeboFinial", 0xd4af37, { roughness: 0.35, metalness: 0.78 });
+        for (const gz of bp.parkCanopies) {
+          const gcx = gz.x + gz.w * 0.5;
+          const gcz = gz.y + gz.h * 0.5;
+          const ry = gz.roofY != null ? gz.roofY : 88;
+          queueStaticInstance("box", gzEaveMat, gcx, ry + 3, gcz, gz.w, 6, gz.h);
+          queueStaticInstance("box", gzRoofMat, gcx, ry + 11, gcz, gz.w * 0.82, 10, gz.h * 0.82);
+          queueStaticInstance("box", gzRoofMat, gcx, ry + 21, gcz, gz.w * 0.54, 10, gz.h * 0.54);
+          queueStaticInstance("box", gzRoofMat, gcx, ry + 30, gcz, gz.w * 0.24, 8, gz.h * 0.24);
+          queueStaticInstance("box", gzGoldMat, gcx, ry + 37, gcz, 8, 8, 8);
+        }
+      }
+
       // Overhead gas station fuel canopies (charcoal fascia, glowing LED trim, brand shield, recessed downlights)
       for (const c of bp.fuelCanopies || []) {
         const canopyBotY = 76;
@@ -8847,6 +8925,38 @@
           } else {
             addBox(worldGroup, pr.x - 4, 62, pr.y - 4, 8, 16, 8, getSimpleMat("sigBox", 0x1e293b));
           }
+        } else if (pr.kind === "gazebo_post") {
+          const gpWood = getSimpleMat("gazeboPostWood", 0x4b382a, { roughness: 0.85 });
+          const gpBase = getSimpleMat("gazeboPostBase", 0x64748b, { roughness: 0.82 });
+          queueStaticInstance("box", gpBase, pr.x, 4, pr.y, 12, 8, 12);
+          queueStaticInstance("box", gpWood, pr.x, 48, pr.y, 8, 80, 8);
+          pushContactShadow(pr.x, pr.y, 18, 18, 0.28);
+        } else if (pr.kind === "park_atm") {
+          const atmBaseMat = getSimpleMat("parkAtmPad", 0x334155, { roughness: 0.88 });
+          queueStaticInstance("box", atmBaseMat, pr.x + (pr.w || 22) * 0.5, 1.5, pr.y + (pr.h || 16) * 0.5, (pr.w || 22) + 8, 3, (pr.h || 16) + 8);
+          pushContactShadow(pr.x + (pr.w || 22) * 0.5, pr.y + (pr.h || 16) * 0.5, (pr.w || 22) + 12, (pr.h || 16) + 12, 0.32);
+        } else if (pr.kind === "vending_machine") {
+          const vw = pr.w || 28;
+          const vd = pr.h || 20;
+          const vcx = pr.x + vw * 0.5;
+          const vcz = pr.y + vd * 0.5;
+          const facing = pr.facing != null ? pr.facing : Math.PI * 0.5;
+          const ry = Math.PI * 0.5 - facing;
+          const bodyMat = getSimpleMat("vendingBody", 0x1e3a5f, { roughness: 0.45, metalness: 0.4 });
+          const trimMat = getSimpleMat("vendingTrim", 0x0f172a, { roughness: 0.5, metalness: 0.6 });
+          queueStaticInstance("box", bodyMat, vcx, 32, vcz, vw, 64, vd, 0, 0, 0);
+          queueStaticInstance("box", trimMat, vcx, 65, vcz, vw + 1.5, 2.5, vd + 1.5, 0, 0, 0);
+          pushContactShadow(vcx, vcz, vw + 10, vd + 10, 0.36);
+          const fNx = Math.cos(facing);
+          const fNz = Math.sin(facing);
+          const frontOff = Math.abs(fNz) > Math.abs(fNx) ? vd * 0.5 + 0.55 : vw * 0.5 + 0.55;
+          const fasciaW = Math.abs(fNz) > Math.abs(fNx) ? vw - 6 : vd - 4;
+          const fasciaMesh = new THREE.Mesh(unitPlaneGeo, vendingLitMat);
+          fasciaMesh.position.set(vcx + fNx * frontOff, 37, vcz + fNz * frontOff);
+          fasciaMesh.rotation.y = ry;
+          fasciaMesh.scale.set(fasciaW, 38, 1);
+          curbLevelGroup.add(fasciaMesh);
+          vendingMeshes.set(pr.id, { mesh: fasciaMesh, looted: false });
         } else if (pr.kind === "park_lamp" || pr.kind === "gate_lamp" || pr.kind === "path_lamp") {
           const h = pr.kind === "park_lamp" ? 72 : pr.kind === "gate_lamp" ? 56 : 36;
           queueStaticInstance("cyl", metalMat, pr.x, h / 2, pr.y, 2.5, h, 2.5);
@@ -10315,61 +10425,119 @@
 
     const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 
-    function createDynamicInstanceBatch(parentGroup) {
-      const buckets = new Map();
-      const instMeshes = [];
+    function createDynamicInstanceBatch(parentGroup, chunkSize = 0) {
+      const chunks = new Map();
       const slotsById = new Map();
       const visibleById = new Map();
       let finalized = false;
 
+      function getChunk(cx, cz) {
+        const key = `${cx},${cz}`;
+        let ch = chunks.get(key);
+        if (!ch) {
+          ch = {
+            key,
+            group: new THREE.Group(),
+            buckets: new Map(),
+            instMeshes: [],
+            minX: Infinity,
+            maxX: -Infinity,
+            minZ: Infinity,
+            maxZ: -Infinity,
+            visible: true
+          };
+          chunks.set(key, ch);
+        }
+        return ch;
+      }
+
       function addGroup(id, group, skipSet = null) {
         group.updateMatrixWorld(true);
+        const collected = [];
         const visit = (node) => {
           if (skipSet && skipSet.has(node)) return;
           if (node.isMesh && node.geometry && node.material) {
-            const ro = node.renderOrder || 0;
-            const key = `${node.geometry.uuid}_${node.material.uuid}_${ro}`;
-            let b = buckets.get(key);
-            if (!b) {
-              b = { geo: node.geometry, mat: node.material, renderOrder: ro, entries: [] };
-              buckets.set(key, b);
-            }
-            b.entries.push({ id, matrix: node.matrixWorld.clone() });
+            collected.push(node);
           }
           const ch = node.children;
           for (let i = 0; i < ch.length; i++) visit(ch[i]);
         };
         visit(group);
         if (!visibleById.has(id)) visibleById.set(id, true);
+        if (!collected.length) return;
+        const e0 = collected[0].matrixWorld.elements;
+        const cx = chunkSize > 0 ? Math.floor(e0[12] / chunkSize) : 0;
+        const cz = chunkSize > 0 ? Math.floor(e0[14] / chunkSize) : 0;
+        const chunk = getChunk(cx, cz);
+        for (let i = 0; i < collected.length; i++) {
+          const node = collected[i];
+          const mw = node.matrixWorld;
+          const x = mw.elements[12];
+          const z = mw.elements[14];
+          if (x < chunk.minX) chunk.minX = x;
+          if (x > chunk.maxX) chunk.maxX = x;
+          if (z < chunk.minZ) chunk.minZ = z;
+          if (z > chunk.maxZ) chunk.maxZ = z;
+          const ro = node.renderOrder || 0;
+          const key = `${node.geometry.uuid}_${node.material.uuid}_${ro}`;
+          let b = chunk.buckets.get(key);
+          if (!b) {
+            b = { geo: node.geometry, mat: node.material, renderOrder: ro, entries: [] };
+            chunk.buckets.set(key, b);
+          }
+          b.entries.push({ id, matrix: mw.clone() });
+        }
       }
 
       function finalize() {
         if (finalized) return;
         finalized = true;
-        for (const b of buckets.values()) {
-          const count = b.entries.length;
-          if (!count) continue;
-          const im = new THREE.InstancedMesh(b.geo, b.mat, count);
-          im.frustumCulled = false;
-          if (b.renderOrder) im.renderOrder = b.renderOrder;
-          for (let i = 0; i < count; i++) {
-            const e = b.entries[i];
-            im.setMatrixAt(i, e.matrix);
-            let slots = slotsById.get(e.id);
-            if (!slots) {
-              slots = [];
-              slotsById.set(e.id, slots);
+        for (const chunk of chunks.values()) {
+          if (chunk.minX === Infinity) continue;
+          chunk.minX -= 64;
+          chunk.maxX += 64;
+          chunk.minZ -= 64;
+          chunk.maxZ += 64;
+          for (const b of chunk.buckets.values()) {
+            const count = b.entries.length;
+            if (!count) continue;
+            const im = new THREE.InstancedMesh(b.geo, b.mat, count);
+            im.frustumCulled = false;
+            if (b.renderOrder) im.renderOrder = b.renderOrder;
+            for (let i = 0; i < count; i++) {
+              const e = b.entries[i];
+              im.setMatrixAt(i, e.matrix);
+              let slots = slotsById.get(e.id);
+              if (!slots) {
+                slots = [];
+                slotsById.set(e.id, slots);
+              }
+              slots.push({ im, idx: i, origMatrix: e.matrix });
             }
-            slots.push({ im, idx: i, origMatrix: e.matrix });
+            im.instanceMatrix.needsUpdate = true;
+            im.computeBoundingBox();
+            im.computeBoundingSphere();
+            im.frustumCulled = true;
+            chunk.group.add(im);
+            chunk.instMeshes.push(im);
           }
-          im.instanceMatrix.needsUpdate = true;
-          im.computeBoundingBox();
-          im.computeBoundingSphere();
-          im.frustumCulled = true;
-          parentGroup.add(im);
-          instMeshes.push(im);
+          chunk.buckets.clear();
+          parentGroup.add(chunk.group);
         }
-        buckets.clear();
+      }
+
+      function updateCulling(camX, camZ, maxDist = 2000) {
+        if (chunkSize <= 0) return;
+        const maxDistSq = maxDist * maxDist;
+        for (const chunk of chunks.values()) {
+          const dx = camX < chunk.minX ? chunk.minX - camX : (camX > chunk.maxX ? camX - chunk.maxX : 0);
+          const dz = camZ < chunk.minZ ? chunk.minZ - camZ : (camZ > chunk.maxZ ? camZ - chunk.maxZ : 0);
+          const vis = (dx * dx + dz * dz) <= maxDistSq;
+          if (vis !== chunk.visible) {
+            chunk.visible = vis;
+            chunk.group.visible = vis;
+          }
+        }
       }
 
       function setVisible(id, visible) {
@@ -10386,19 +10554,30 @@
       }
 
       function dispose() {
-        for (let i = 0; i < instMeshes.length; i++) {
-          const im = instMeshes[i];
-          parentGroup.remove(im);
-          if (typeof im.dispose === "function") im.dispose();
+        for (const chunk of chunks.values()) {
+          for (let i = 0; i < chunk.instMeshes.length; i++) {
+            const im = chunk.instMeshes[i];
+            chunk.group.remove(im);
+            if (typeof im.dispose === "function") im.dispose();
+          }
+          chunk.instMeshes.length = 0;
+          chunk.buckets.clear();
+          if (chunk.group.parent) chunk.group.parent.remove(chunk.group);
         }
-        instMeshes.length = 0;
-        buckets.clear();
+        chunks.clear();
         slotsById.clear();
         visibleById.clear();
       }
 
-      return { addGroup, finalize, setVisible, dispose };
+      return { addGroup, finalize, updateCulling, setVisible, dispose };
     }
+
+    let _lastCullCamX = NaN;
+    let _lastCullCamZ = NaN;
+    let _lastDynCullX = NaN;
+    let _lastDynCullZ = NaN;
+    let _safeDirtyInit = true;
+    let _drawerSearchedSig = -1;
 
     let lootBatch = null;
     let lootRingBatches = null;
@@ -10520,6 +10699,12 @@
       playerThirdPerson = null;
       placementGhost = null;
       curbEntityGroup = null;
+      _lastCullCamX = NaN;
+      _lastCullCamZ = NaN;
+      _lastDynCullX = NaN;
+      _lastDynCullZ = NaN;
+      _safeDirtyInit = true;
+      _drawerSearchedSig = -1;
     }
 
     let lastStateRef = null;
@@ -11195,18 +11380,37 @@
       const cullFarSq = 2400 * 2400;
       const camX = camera.position.x;
       const camZ = camera.position.z;
-      if (windowPanesBm) {
+      const cullMoved = isNaN(_lastCullCamX) || ((camX - _lastCullCamX) * (camX - _lastCullCamX) + (camZ - _lastCullCamZ) * (camZ - _lastCullCamZ)) > 48 * 48;
+      if (cullMoved) {
+        _lastCullCamX = camX;
+        _lastCullCamZ = camZ;
+        if (windowPanesBm) {
+          for (let i = 0; i < windowPanes.length; i++) {
+            const wp = windowPanes[i];
+            let wantVis = false;
+            if (!wp.wall.broken) {
+              const dx = wp.px - camX;
+              const dz = wp.pz - camZ;
+              wantVis = (dx * dx + dz * dz) <= cullFarSq;
+            }
+            if (wantVis !== wp.vis) {
+              windowPanesBm.setVisibleAt(wp.instId, wantVis);
+              wp.vis = wantVis;
+            }
+          }
+        }
+        for (let i = 0; i < curbStaticCullList.length; i++) {
+          const obj = curbStaticCullList[i];
+          const dx = obj.position.x - camX;
+          const dz = obj.position.z - camZ;
+          obj.visible = (dx * dx + dz * dz) <= cullFarSq;
+        }
+      } else if (windowPanesBm) {
         for (let i = 0; i < windowPanes.length; i++) {
           const wp = windowPanes[i];
-          let wantVis = false;
-          if (!wp.wall.broken) {
-            const dx = wp.px - camX;
-            const dz = wp.pz - camZ;
-            wantVis = (dx * dx + dz * dz) <= cullFarSq;
-          }
-          if (wantVis !== wp.vis) {
-            windowPanesBm.setVisibleAt(wp.instId, wantVis);
-            wp.vis = wantVis;
+          if (wp.vis && wp.wall.broken) {
+            windowPanesBm.setVisibleAt(wp.instId, false);
+            wp.vis = false;
           }
         }
       }
@@ -11225,12 +11429,6 @@
           }
         }
         if (uwDirty) upperWindowGlassIm.instanceMatrix.needsUpdate = true;
-      }
-      for (let i = 0; i < curbStaticCullList.length; i++) {
-        const obj = curbStaticCullList[i];
-        const dx = obj.position.x - camX;
-        const dz = obj.position.z - camZ;
-        obj.visible = (dx * dx + dz * dz) <= cullFarSq;
       }
 
       // Van roof beacons
@@ -11403,18 +11601,25 @@
       const defCopRange = TUNING.copVisionRange || 340;
       const defCopHalfAngle = TUNING.copVisionHalfAngle || 0.68;
       const copCullDist = 1150;
+      const copDistMult = isTitleBackdrop ? 1.15 : 1.0;
       for (const cop of state.cops || []) {
         liveCopIds.add(cop.id);
-        const distToCam = Math.hypot(cop.x - camera.position.x, cop.y - camera.position.z);
+        const effCopCull = (cop.state === "chase" ? 1800 : copCullDist) * copDistMult;
+        const cdx = cop.x - camX;
+        const cdz = cop.y - camZ;
+        const distSq = cdx * cdx + cdz * cdz;
+        let fig = copMeshes.get(cop.id);
+        if (distSq > effCopCull * effCopCull) {
+          if (fig) fig.root.visible = false;
+          continue;
+        }
+        const distToCam = Math.sqrt(distSq);
         const copTargetGY = getActorElevationY(bp, cop);
         if (cop._groundY == null) cop._groundY = copTargetGY;
         else cop._groundY += (copTargetGY - cop._groundY) * Math.min(1, (dt || 0.016) * 14);
         _cullSphere.center.set(cop.x, cop._groundY + 26, cop.y);
         _cullSphere.radius = 42;
-        const copVisible = isTitleBackdrop
-          ? (distToCam <= copCullDist * 1.15)
-          : (distToCam <= copCullDist && _cullFrustum.intersectsSphere(_cullSphere));
-        let fig = copMeshes.get(cop.id);
+        const copVisible = isTitleBackdrop || _cullFrustum.intersectsSphere(_cullSphere);
         if (!copVisible) {
           if (fig) fig.root.visible = false;
           continue;
@@ -11444,18 +11649,24 @@
 
       // Civilians & Shopkeepers (shared rig with role-specific variant textures/palettes; distance + frustum culled)
       const civCullDist = 1050;
+      const civDistMult = isTitleBackdrop ? 1.15 : 1.0;
       for (let i = 0; i < (state.civilians || []).length; i++) {
         const civ = state.civilians[i];
-        const distToCam = Math.hypot(civ.x - camera.position.x, civ.y - camera.position.z);
+        const effCivCull = ((civ.witnessTimer > 0 || civ.alerted || civ.panicked) ? 1400 : civCullDist) * civDistMult;
+        const cdx = civ.x - camX;
+        const cdz = civ.y - camZ;
+        const distSq = cdx * cdx + cdz * cdz;
+        let fig = civMeshes.get(civ.id);
+        if (distSq > effCivCull * effCivCull) {
+          if (fig) fig.root.visible = false;
+          continue;
+        }
         const civTargetGY = getActorElevationY(bp, civ);
         if (civ._groundY == null) civ._groundY = civTargetGY;
         else civ._groundY += (civTargetGY - civ._groundY) * Math.min(1, (dt || 0.016) * 14);
         _cullSphere.center.set(civ.x, civ._groundY + 26, civ.y);
         _cullSphere.radius = 42;
-        const civVisible = isTitleBackdrop
-          ? (distToCam <= civCullDist * 1.15)
-          : (distToCam <= civCullDist && _cullFrustum.intersectsSphere(_cullSphere));
-        let fig = civMeshes.get(civ.id);
+        const civVisible = isTitleBackdrop || _cullFrustum.intersectsSphere(_cullSphere);
         if (!civVisible) {
           if (fig) fig.root.visible = false;
           continue;
@@ -11494,21 +11705,30 @@
         roamingCivCullStats.throttled = 0;
         const liveRoamingIds = new Set();
 
+        const rcDistMult = isTitleBackdrop ? 1.15 : 1.0;
         for (let i = 0; i < rList.length; i++) {
           const rc = rList[i];
           liveRoamingIds.add(rc.id);
-          const distToCam = Math.hypot(rc.x - camera.position.x, rc.y - camera.position.z);
+          const effRcCull = ((rc.witnessTimer > 0 || rc.alerted) ? Math.max(cullDist, 1400) : cullDist) * rcDistMult;
+          const rdx = rc.x - camX;
+          const rdz = rc.y - camZ;
+          const distSq = rdx * rdx + rdz * rdz;
+          let fig = roamingCivMeshes.get(rc.id);
+          if (distSq > effRcCull * effRcCull) {
+            if (fig) fig.root.visible = false;
+            if (roamingShadowIm && i < ROAMING_SHADOW_CAP) roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
+            roamingCivCullStats.culled++;
+            continue;
+          }
+          const distToCam = Math.sqrt(distSq);
           const rcTargetGY = getGroundHeightAt(bp, rc.x, rc.y);
           if (rc._groundY == null) rc._groundY = rcTargetGY;
           else rc._groundY += (rcTargetGY - rc._groundY) * Math.min(1, (dt || 0.016) * 14);
 
           _cullSphere.center.set(rc.x, rc._groundY + 26, rc.y);
           _cullSphere.radius = 34;
-          const inRangeAndFrustum = isTitleBackdrop
-            ? (distToCam <= cullDist * 1.15)
-            : (distToCam <= cullDist && _cullFrustum.intersectsSphere(_cullSphere));
+          const inRangeAndFrustum = isTitleBackdrop || _cullFrustum.intersectsSphere(_cullSphere);
 
-          let fig = roamingCivMeshes.get(rc.id);
           if (!inRangeAndFrustum) {
             if (fig) fig.root.visible = false;
             if (roamingShadowIm && i < ROAMING_SHADOW_CAP) roamingShadowIm.setMatrixAt(i, ZERO_MATRIX);
@@ -11637,9 +11857,10 @@
       const brokenCaseIds = new Set();
       const targetedLootId = state.targetedLoot ? state.targetedLoot.id : null;
       const rarityCfg = (window.TF.config && window.TF.config.RARITY_INFO) || null;
+      const dynChunkSize = (!bp.isHideout && bp.world && (bp.world.gridCols || 0) >= 4) ? 1856 : 0;
       const lootList = state.loot || [];
       if (!lootBatch && lootList.length) {
-        lootBatch = createDynamicInstanceBatch(cEnt);
+        lootBatch = createDynamicInstanceBatch(cEnt, dynChunkSize);
         const ringEntries = [];
         for (let i = 0; i < lootList.length; i++) {
           const item = lootList[i];
@@ -11710,6 +11931,7 @@
       if (lootRingBatches) {
         batchEuler.set(-Math.PI / 2, 0, 0);
         batchQuat.setFromEuler(batchEuler);
+        const pulseMaxSq = 1600 * 1600;
         for (let bi = 0; bi < lootRingBatches.length; bi++) {
           const rb = lootRingBatches[bi];
           let dirty = false;
@@ -11722,14 +11944,18 @@
                 dirty = true;
               }
             } else {
-              re.wasVisible = true;
-              const pulse = 0.85 + Math.sin(state.time * 3.5 + re.item.x * 0.03) * 0.15;
-              const s = 13 * pulse;
-              batchPos.set(re.item.x, re.baseY, re.item.y);
-              batchScale.set(s, s, 1);
-              _lootRingMat4.compose(batchPos, batchQuat, batchScale);
-              rb.im.setMatrixAt(i, _lootRingMat4);
-              dirty = true;
+              const rdx = re.item.x - camX;
+              const rdz = re.item.y - camZ;
+              if (rdx * rdx + rdz * rdz <= pulseMaxSq) {
+                re.wasVisible = true;
+                const pulse = 0.85 + Math.sin(state.time * 3.5 + re.item.x * 0.03) * 0.15;
+                const s = 13 * pulse;
+                batchPos.set(re.item.x, re.baseY, re.item.y);
+                batchScale.set(s, s, 1);
+                _lootRingMat4.compose(batchPos, batchQuat, batchScale);
+                rb.im.setMatrixAt(i, _lootRingMat4);
+                dirty = true;
+              }
             }
           }
           if (dirty) rb.im.instanceMatrix.needsUpdate = true;
@@ -11739,7 +11965,7 @@
 
       // Shared breakable glass display case hoods (batched via InstancedMesh, hidden per case when smashed)
       if (!glassCaseBatch && glassCaseSpecs.length) {
-        glassCaseBatch = createDynamicInstanceBatch(cEnt);
+        glassCaseBatch = createDynamicInstanceBatch(cEnt, dynChunkSize);
         for (const spec of glassCaseSpecs) {
           const caseGroup = new THREE.Group();
           const cx = spec.x + spec.w / 2;
@@ -11856,17 +12082,20 @@
           entry = { pivot, head, led };
           camMeshes.set(cam.id, entry);
         }
+        const camDx = cam.x - camX;
+        const camDz = cam.y - camZ;
+        const camDistSq = camDx * camDx + camDz * camDz;
+        const camVisible = camDistSq <= 1400 * 1400;
+        entry.pivot.visible = camVisible;
+        if (!camVisible) continue;
         entry.head.rotation.y = -cam.angle;
         entry.head.rotation.z = cam.disabled ? -0.65 : -0.22;
         const camLedOn = !cam.disabled && (cam.alertTimer > 0 || Math.sin(state.time * 5 + cam.phase) > 0);
         entry.led.visible = true;
         entry.led.material = camLedOn ? ledOnMat : ledOffMat;
-        if (!cam.disabled) {
-          const distToCam = Math.hypot(cam.x - camera.position.x, cam.y - camera.position.z);
-          if (distToCam < 750) {
-            const col = cam.alertTimer > 0 ? 0xef4444 : 0xf59e0b;
-            coneFrameQueue.push([`cam_${cam.id}`, cam.x, cam.y, cam.angle, cam.halfAngle || 0.34, cam.range || 200, col, cam.alertTimer > 0 ? 0.24 : 0.14, curbH + 1.6]);
-          }
+        if (!cam.disabled && camDistSq < 750 * 750) {
+          const col = cam.alertTimer > 0 ? 0xef4444 : 0xf59e0b;
+          coneFrameQueue.push([`cam_${cam.id}`, cam.x, cam.y, cam.angle, cam.halfAngle || 0.34, cam.range || 200, col, cam.alertTimer > 0 ? 0.24 : 0.14, curbH + 1.6]);
         }
       }
 
@@ -11889,7 +12118,7 @@
       // Locked doors — static frame/leaf/hardware batched via InstancedMesh; exterior LED stays live
       const doorList = state.lockedDoors || [];
       if (!doorBatch && doorList.length) {
-        doorBatch = createDynamicInstanceBatch(cEnt);
+        doorBatch = createDynamicInstanceBatch(cEnt, dynChunkSize);
         const extDoorLedSpecs = [];
         for (const d of doorList) {
           const g = new THREE.Group();
@@ -12053,13 +12282,17 @@
               ledMatDirty = true;
             }
             if (locked) {
-              const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
-              const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
-              if (doorLedOn !== le.lastOn || (doorLedOn && nightQ !== le.lastNightQ)) {
-                doorLedIm.setColorAt(le.idx, doorLedOn ? _doorLedOnCol : _doorLedOffCol);
-                le.lastOn = doorLedOn;
-                le.lastNightQ = nightQ;
-                ledColDirty = true;
+              const ddx = d.x - camX;
+              const ddz = d.y - camZ;
+              if (ddx * ddx + ddz * ddz <= 1800 * 1800) {
+                const disabled = window.TF.sim.isBuildingSecurityDisabled(state, d.lotId, d.x + d.w / 2, d.y + d.h / 2);
+                const doorLedOn = !disabled && Math.sin(state.time * 7) > -0.1;
+                if (doorLedOn !== le.lastOn || (doorLedOn && nightQ !== le.lastNightQ)) {
+                  doorLedIm.setColorAt(le.idx, doorLedOn ? _doorLedOnCol : _doorLedOffCol);
+                  le.lastOn = doorLedOn;
+                  le.lastNightQ = nightQ;
+                  ledColDirty = true;
+                }
               }
             }
           }
@@ -12071,7 +12304,7 @@
       // Security panels — static housing/bezel/faceplate batched via InstancedMesh; screen & LED stay live
       const panelList = state.securityPanels || [];
       if (!panelBatch && panelList.length) {
-        panelBatch = createDynamicInstanceBatch(cEnt);
+        panelBatch = createDynamicInstanceBatch(cEnt, dynChunkSize);
         for (const sp of panelList) {
           const g = new THREE.Group();
           const sz = sp.size || 14;
@@ -12136,8 +12369,26 @@
       for (const sp of panelList) {
         const entry = panelMeshes.get(sp.id);
         if (!entry) continue;
-        entry.screen.material.color.setHex(sp.disabled ? 0x334155 : 0xf97316);
-        entry.led.material.color.setHex(sp.disabled ? 0x64748b : 0xf97316);
+        const pdx = sp.x - camX;
+        const pdz = sp.y - camZ;
+        const pVis = pdx * pdx + pdz * pdz <= 1400 * 1400;
+        if (entry.g.visible !== pVis) entry.g.visible = pVis;
+        const dis = Boolean(sp.disabled);
+        if (entry._lastDisabled !== dis) {
+          entry._lastDisabled = dis;
+          entry.screen.material.color.setHex(dis ? 0x334155 : 0xf97316);
+          entry.led.material.color.setHex(dis ? 0x64748b : 0xf97316);
+        }
+      }
+
+      // Dynamic chunk distance culling (re-evaluated when camera moves > 32u)
+      if (dynChunkSize > 0 && (isNaN(_lastDynCullX) || ((camX - _lastDynCullX) * (camX - _lastDynCullX) + (camZ - _lastDynCullZ) * (camZ - _lastDynCullZ)) > 32 * 32)) {
+        _lastDynCullX = camX;
+        _lastDynCullZ = camZ;
+        if (lootBatch) lootBatch.updateCulling(camX, camZ, 2000);
+        if (glassCaseBatch) glassCaseBatch.updateCulling(camX, camZ, 2000);
+        if (doorBatch) doorBatch.updateCulling(camX, camZ, 2000);
+        if (panelBatch) panelBatch.updateCulling(camX, camZ, 2000);
       }
 
       // Priority 3: Locked safes (batched doors, wheel handles & red/green LEDs — 3 draw calls total)
@@ -12170,74 +12421,105 @@
             const sf = safeList[i];
             safeMeshes.set(sf.id, { idx: i, led: { visible: true, mesh: safeLedIm } });
           }
+          _safeDirtyInit = true;
         }
-        for (let i = 0; i < safeList.length; i++) {
-          const sf = safeList[i];
-          const sw = sf.w || 22;
-          const sh = sf.h || 22;
-          const yaw = sf.wallSide === "N" ? 0
-            : sf.wallSide === "S" ? Math.PI
-            : sf.wallSide === "W" ? Math.PI / 2
-            : sf.wallSide === "E" ? -Math.PI / 2
-            : 0;
-          const cosY = Math.cos(yaw);
-          const sinY = Math.sin(yaw);
-          const openAng = (sf.openAnim || 0) * -1.85;
-          const doorW = sw - 4.4;
-          // Hinge at local (-sw/2 + 2.2, 15.6, sh/2 - 1.2)
-          const hx = -sw / 2 + 2.2;
-          const hz = sh / 2 - 1.2;
-          const rx = hx + Math.cos(openAng) * (doorW / 2);
-          const rz = hz + Math.sin(openAng) * (doorW / 2);
-          const wx = sf.cx + rx * cosY + rz * sinY;
-          const wz = sf.cy - rx * sinY + rz * cosY;
-          const sBaseY = sf.baseY != null ? (sf.baseY - curbH) : 0;
-          _safeDummy.position.set(wx, sBaseY + 15.6, wz);
-          _safeDummy.rotation.set(0, yaw - openAng, 0);
-          _safeDummy.scale.set(doorW, 22.4, 2.0);
-          _safeDummy.updateMatrix();
-          safeDoorIm.setMatrixAt(i, _safeDummy.matrix);
-
-          // Brass wheel handle attached to door face
-          const lxW = hx + Math.cos(openAng) * (doorW * 0.65) - Math.sin(openAng) * 1.6;
-          const lzW = hz + Math.sin(openAng) * (doorW * 0.65) + Math.cos(openAng) * 1.6;
-          const wwx = sf.cx + lxW * cosY + lzW * sinY;
-          const wwz = sf.cy - lxW * sinY + lzW * cosY;
-          _safeDummy.position.set(wwx, sBaseY + 15.6, wwz);
-          _safeEulerTmp.set(0, yaw - openAng, 0);
-          _safeEulerQ.setFromEuler(_safeEulerTmp);
-          _safeDummy.quaternion.copy(_safeEulerQ).multiply(_safeWheelQ);
-          _safeDummy.scale.set(3.8, 1.4, 3.8);
-          _safeDummy.updateMatrix();
-          safeWheelIm.setMatrixAt(i, _safeDummy.matrix);
-
-          // Status LED (solid red when locked, solid green when unlocked; always visible=true)
-          const lxL = sw / 2 - 4.7;
-          const lzL = sh / 2 - 1.7;
-          const lwx = sf.cx + lxL * cosY + lzL * sinY;
-          const lwz = sf.cy - lxL * sinY + lzL * cosY;
-          _safeDummy.position.set(lwx, sBaseY + 31.4, lwz);
-          _safeDummy.rotation.set(0, yaw, 0);
-          _safeDummy.scale.set(1.9, 1.9, 1.9);
-          _safeDummy.updateMatrix();
-          safeLedIm.setMatrixAt(i, _safeDummy.matrix);
-          safeLedIm.setColorAt(i, sf.unlocked ? _safeColorGreen : _safeColorRed);
+        let safeDirty = _safeDirtyInit;
+        if (!safeDirty) {
+          for (let i = 0; i < safeList.length; i++) {
+            const sf = safeList[i];
+            if (sf._rAnim !== (sf.openAnim || 0) || sf._rUnl !== Boolean(sf.unlocked)) {
+              safeDirty = true;
+              break;
+            }
+          }
         }
-        safeDoorIm.instanceMatrix.needsUpdate = true;
-        safeWheelIm.instanceMatrix.needsUpdate = true;
-        safeLedIm.instanceMatrix.needsUpdate = true;
-        if (safeLedIm.instanceColor) safeLedIm.instanceColor.needsUpdate = true;
+        if (safeDirty) {
+          for (let i = 0; i < safeList.length; i++) {
+            const sf = safeList[i];
+            sf._rAnim = sf.openAnim || 0;
+            sf._rUnl = Boolean(sf.unlocked);
+            const sw = sf.w || 22;
+            const sh = sf.h || 22;
+            const yaw = sf.wallSide === "N" ? 0
+              : sf.wallSide === "S" ? Math.PI
+              : sf.wallSide === "W" ? Math.PI / 2
+              : sf.wallSide === "E" ? -Math.PI / 2
+              : 0;
+            const cosY = Math.cos(yaw);
+            const sinY = Math.sin(yaw);
+            const openAng = sf._rAnim * -1.85;
+            const doorW = sw - 4.4;
+            // Hinge at local (-sw/2 + 2.2, 15.6, sh/2 - 1.2)
+            const hx = -sw / 2 + 2.2;
+            const hz = sh / 2 - 1.2;
+            const rx = hx + Math.cos(openAng) * (doorW / 2);
+            const rz = hz + Math.sin(openAng) * (doorW / 2);
+            const wx = sf.cx + rx * cosY + rz * sinY;
+            const wz = sf.cy - rx * sinY + rz * cosY;
+            const sBaseY = sf.baseY != null ? (sf.baseY - curbH) : 0;
+            _safeDummy.position.set(wx, sBaseY + 15.6, wz);
+            _safeDummy.rotation.set(0, yaw - openAng, 0);
+            _safeDummy.scale.set(doorW, 22.4, 2.0);
+            _safeDummy.updateMatrix();
+            safeDoorIm.setMatrixAt(i, _safeDummy.matrix);
+
+            // Brass wheel handle attached to door face
+            const lxW = hx + Math.cos(openAng) * (doorW * 0.65) - Math.sin(openAng) * 1.6;
+            const lzW = hz + Math.sin(openAng) * (doorW * 0.65) + Math.cos(openAng) * 1.6;
+            const wwx = sf.cx + lxW * cosY + lzW * sinY;
+            const wwz = sf.cy - lxW * sinY + lzW * cosY;
+            _safeDummy.position.set(wwx, sBaseY + 15.6, wwz);
+            _safeEulerTmp.set(0, yaw - openAng, 0);
+            _safeEulerQ.setFromEuler(_safeEulerTmp);
+            _safeDummy.quaternion.copy(_safeEulerQ).multiply(_safeWheelQ);
+            _safeDummy.scale.set(3.8, 1.4, 3.8);
+            _safeDummy.updateMatrix();
+            safeWheelIm.setMatrixAt(i, _safeDummy.matrix);
+
+            // Status LED (solid red when locked, solid green when unlocked; always visible=true)
+            const lxL = sw / 2 - 4.7;
+            const lzL = sh / 2 - 1.7;
+            const lwx = sf.cx + lxL * cosY + lzL * sinY;
+            const lwz = sf.cy - lxL * sinY + lzL * cosY;
+            _safeDummy.position.set(lwx, sBaseY + 31.4, lwz);
+            _safeDummy.rotation.set(0, yaw, 0);
+            _safeDummy.scale.set(1.9, 1.9, 1.9);
+            _safeDummy.updateMatrix();
+            safeLedIm.setMatrixAt(i, _safeDummy.matrix);
+            safeLedIm.setColorAt(i, sf._rUnl ? _safeColorGreen : _safeColorRed);
+          }
+          safeDoorIm.instanceMatrix.needsUpdate = true;
+          safeWheelIm.instanceMatrix.needsUpdate = true;
+          safeLedIm.instanceMatrix.needsUpdate = true;
+          if (safeLedIm.instanceColor) safeLedIm.instanceColor.needsUpdate = true;
+          _safeDirtyInit = false;
+        }
         safeLedIm.visible = true;
         window.TF._lastSafeLedVisible = true;
+      }
+
+      // M4 Pass A: Park vending machine glowing fascia state
+      const vmList = state.vendingMachines || [];
+      if (vmList.length && vendingMeshes.size > 0) {
+        for (let i = 0; i < vmList.length; i++) {
+          const vm = vmList[i];
+          const entry = vendingMeshes.get(vm.id);
+          if (!entry) continue;
+          const want = Boolean(vm.looted);
+          if (entry.looted !== want) {
+            entry.looted = want;
+            entry.mesh.material = want ? vendingEmptyMat : vendingLitMat;
+          }
+        }
       }
 
       // Priority 3: Searchable cabinet visual state (1 InstancedMesh ajar drawer + 1 InstancedMesh cyan unsearched trim beacon)
       const srchList = state.searchables || [];
       if (srchList.length) {
-        let anySearched = false;
+        let searchedCount = 0;
         let anyUnsearched = false;
         for (let i = 0; i < srchList.length; i++) {
-          if (srchList[i].searched) anySearched = true;
+          if (srchList[i].searched) searchedCount++;
           else anyUnsearched = true;
         }
         if (anyUnsearched) {
@@ -12251,12 +12533,21 @@
             cEnt.add(searchableBeaconIm);
           }
           searchableBeaconIm.visible = true;
+          const beaconMaxSq = 1600 * 1600;
+          let beaconDirty = false;
           for (let i = 0; i < srchList.length; i++) {
             const sr = srchList[i];
             if (sr.searched) {
-              searchableBeaconIm.setMatrixAt(i, ZERO_MATRIX);
+              if (!sr._beaconHidden) {
+                searchableBeaconIm.setMatrixAt(i, ZERO_MATRIX);
+                sr._beaconHidden = true;
+                beaconDirty = true;
+              }
               continue;
             }
+            const sdx = sr.cx - camX;
+            const sdz = sr.cy - camZ;
+            if (sdx * sdx + sdz * sdz > beaconMaxSq && sr._beaconInit) continue;
             const yaw = sr.wallSide === "N" ? 0
               : sr.wallSide === "S" ? Math.PI
               : sr.wallSide === "W" ? Math.PI / 2
@@ -12280,12 +12571,15 @@
             _safeDummy.scale.set(Math.max(10, Math.min(26, cabW - 2.4)) * pulse, 1.3, 1.8);
             _safeDummy.updateMatrix();
             searchableBeaconIm.setMatrixAt(i, _safeDummy.matrix);
+            sr._beaconHidden = false;
+            sr._beaconInit = true;
+            beaconDirty = true;
           }
-          searchableBeaconIm.instanceMatrix.needsUpdate = true;
+          if (beaconDirty) searchableBeaconIm.instanceMatrix.needsUpdate = true;
         } else if (searchableBeaconIm) {
           searchableBeaconIm.visible = false;
         }
-        if (anySearched) {
+        if (searchedCount > 0) {
           if (!searchedDrawerIm) {
             searchedDrawerIm = new THREE.InstancedMesh(
               unitBoxGeo,
@@ -12294,36 +12588,41 @@
             );
             searchedDrawerIm.frustumCulled = false;
             cEnt.add(searchedDrawerIm);
+            _drawerSearchedSig = -1;
           }
           searchedDrawerIm.visible = true;
-          for (let i = 0; i < srchList.length; i++) {
-            const sr = srchList[i];
-            if (!sr.searched) {
-              searchedDrawerIm.setMatrixAt(i, ZERO_MATRIX);
-              continue;
+          if (searchedCount !== _drawerSearchedSig) {
+            _drawerSearchedSig = searchedCount;
+            for (let i = 0; i < srchList.length; i++) {
+              const sr = srchList[i];
+              if (!sr.searched) {
+                searchedDrawerIm.setMatrixAt(i, ZERO_MATRIX);
+                continue;
+              }
+              const yaw = sr.wallSide === "N" ? 0
+                : sr.wallSide === "S" ? Math.PI
+                : sr.wallSide === "W" ? Math.PI / 2
+                : sr.wallSide === "E" ? -Math.PI / 2
+                : (sr.orientation === "v" ? Math.PI / 2 : 0);
+              const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
+              const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
+              const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
+              const fwd = cabD * 0.5 + 3.2;
+              const srBaseY = sr.baseY != null ? (sr.baseY - curbH) : 0;
+              const dy = srBaseY + (sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0);
+              const wx = sr.cx + Math.sin(yaw) * fwd;
+              const wz = sr.cy + Math.cos(yaw) * fwd;
+              _safeDummy.position.set(wx, dy, wz);
+              _safeDummy.rotation.set(0, yaw, 0);
+              _safeDummy.scale.set(Math.max(8, Math.min(22, cabW - 2.6)), 6.2, 6.2);
+              _safeDummy.updateMatrix();
+              searchedDrawerIm.setMatrixAt(i, _safeDummy.matrix);
             }
-            const yaw = sr.wallSide === "N" ? 0
-              : sr.wallSide === "S" ? Math.PI
-              : sr.wallSide === "W" ? Math.PI / 2
-              : sr.wallSide === "E" ? -Math.PI / 2
-              : (sr.orientation === "v" ? Math.PI / 2 : 0);
-            const isSide = sr.wallSide === "W" || sr.wallSide === "E" || (!sr.wallSide && sr.orientation === "v");
-            const cabW = isSide ? (sr.h || 18) : (sr.w || 18);
-            const cabD = isSide ? (sr.w || 18) : (sr.h || 18);
-            const fwd = cabD * 0.5 + 3.2;
-            const srBaseY = sr.baseY != null ? (sr.baseY - curbH) : 0;
-            const dy = srBaseY + (sr.propKind === "nightstand" ? 13.0 : sr.propKind === "dresser" ? 18.0 : sr.propKind === "desk" ? 16.0 : 28.0);
-            const wx = sr.cx + Math.sin(yaw) * fwd;
-            const wz = sr.cy + Math.cos(yaw) * fwd;
-            _safeDummy.position.set(wx, dy, wz);
-            _safeDummy.rotation.set(0, yaw, 0);
-            _safeDummy.scale.set(Math.max(8, Math.min(22, cabW - 2.6)), 6.2, 6.2);
-            _safeDummy.updateMatrix();
-            searchedDrawerIm.setMatrixAt(i, _safeDummy.matrix);
+            searchedDrawerIm.instanceMatrix.needsUpdate = true;
           }
-          searchedDrawerIm.instanceMatrix.needsUpdate = true;
         } else if (searchedDrawerIm) {
           searchedDrawerIm.visible = false;
+          _drawerSearchedSig = 0;
         }
       }
 
@@ -13696,11 +13995,27 @@
           }
         }
 
+        // Subtle district washes on static minimap canvas (zero per-frame overhead)
+        const districtTints = {
+          downtown: "rgba(99, 102, 241, 0.22)",
+          commercial: "rgba(245, 158, 11, 0.16)",
+          residential: "rgba(52, 211, 153, 0.14)",
+          park: "rgba(22, 163, 74, 0.28)"
+        };
+        for (const l of bp.lots || []) {
+          if (!l.rect) continue;
+          const dtint = l.district && districtTints[l.district];
+          if (dtint) {
+            mctx.fillStyle = dtint;
+            mctx.fillRect(l.rect.x * scale, l.rect.y * scale, l.rect.w * scale, l.rect.h * scale);
+          }
+        }
+
         // Lots
         for (const l of bp.lots || []) {
           if (l.type === "residential_home") continue;
-          let color = "#273041";
-          if (l.type === "park") color = "#1f4733";
+          let color = l.district === "downtown" ? "#2e3556" : l.district === "commercial" ? "#3b352a" : "#273041";
+          if (l.type === "park") color = l.isHeroPark ? "#1a5236" : "#1f4733";
           else if (l.type === "bank") color = "#544323";
           else if (l.type === "pawn_shop") color = "#4f3a24";
           else if (l.type === "restaurant") color = "#523228";
@@ -13715,6 +14030,11 @@
           for (const sr of sRects) {
             if (!sr) continue;
             mctx.fillRect(sr.x * scale, sr.y * scale, sr.w * scale, sr.h * scale);
+          }
+          if (l.isHeroPark && l.rect) {
+            mctx.strokeStyle = "#34d399";
+            mctx.lineWidth = 1.25;
+            mctx.strokeRect(l.rect.x * scale + 0.5, l.rect.y * scale + 0.5, Math.max(2, l.rect.w * scale - 1), Math.max(2, l.rect.h * scale - 1));
           }
           if (l.walkwayRect) {
             mctx.fillStyle = "#475569";
@@ -14163,6 +14483,11 @@
     function resize() {
       const w = canvas.clientWidth || window.innerWidth;
       const h = canvas.clientHeight || window.innerHeight;
+      const targetDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      if (webgl.getPixelRatio() !== targetDpr) {
+        webgl.setPixelRatio(targetDpr);
+        currentWidth = 0;
+      }
       if (w !== currentWidth || h !== currentHeight) {
         currentWidth = w;
         currentHeight = h;

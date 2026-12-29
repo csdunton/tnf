@@ -1516,7 +1516,7 @@
     if (!bp || bp.isHideout) return 0;
     const cfg = (window.TF.config.TUNING && window.TF.config.TUNING.civilians) || {};
     const citySize = (bp.world && bp.world.citySize) || "medium";
-    const baseCaps = cfg.baseCaps || { small: 5, medium: 9, large: 13 };
+    const baseCaps = cfg.baseCaps || { small: 5, medium: 9, large: 13, xl: 18 };
     const todMultMap = cfg.todMult || { day: 1.0, dawn: 0.7, dusk: 0.7, night: 0.35 };
     const weatherMultMap = cfg.weatherMult || { sunny: 1.0, clouds: 1.0, rain: 0.6, snow: 0.6, thunderstorm: 0.35 };
     const tod = (atmo && atmo.tod && atmo.tod.current) || "day";
@@ -1525,7 +1525,7 @@
     const todMult = todMultMap[tod] != null ? todMultMap[tod] : 1.0;
     const weatherMult = weatherMultMap[weather] != null ? weatherMultMap[weather] : 1.0;
     let count = Math.round(base * todMult * weatherMult);
-    if (tod === "night" && (citySize === "medium" || citySize === "large")) {
+    if (tod === "night" && (citySize === "medium" || citySize === "large" || citySize === "xl")) {
       count = Math.max(cfg.nightMinMediumLarge || 2, count);
     }
     return Math.max(1, count);
@@ -1591,18 +1591,39 @@
     }
 
     const radius = cfg.radius || 12;
+    const parkLoop = Array.isArray(bp.parkJoggerLoop) && bp.parkJoggerLoop.length >= 4 ? bp.parkJoggerLoop : null;
+    let parkJoggerPlaced = false;
     const out = [];
     for (let i = 0; i < count; i++) {
+      const role = pickRole(i);
       const sp = spawnPool[i % spawnPool.length];
-      const clear = ensureClearSpawn(bp, sp.x, sp.y, radius, bp.lockedDoors);
+      let sxBase = sp.x;
+      let syBase = sp.y;
+      let curNode = sp.nodeId != null ? sp.nodeId : nearestSidewalkNode(bp, sxBase, syBase);
+      let joggerLoopIdx = null;
+      if (allowJoggers && role === "civ_jogger" && parkLoop && !parkJoggerPlaced) {
+        const li = Math.floor(rng.next() * parkLoop.length) % parkLoop.length;
+        const ln = swNodes[parkLoop[li]];
+        if (ln) {
+          sxBase = ln.x;
+          syBase = ln.y;
+          curNode = ln.id;
+          joggerLoopIdx = li;
+          parkJoggerPlaced = true;
+        }
+      }
+      const clear = ensureClearSpawn(bp, sxBase, syBase, radius, bp.lockedDoors);
       const sx = clear.x;
       const sy = clear.y;
-      const curNode = sp.nodeId != null ? sp.nodeId : nearestSidewalkNode(bp, sx, sy);
-      const nbrs = (adj[curNode] || []).filter((nid) => swNodes[nid] && !swNodes[nid].isPerimeterSidewalk);
-      const fallbackNbrs = nbrs.length ? nbrs : (adj[curNode] || []);
-      const tgtNode = fallbackNbrs.length ? fallbackNbrs[Math.floor(rng.next() * fallbackNbrs.length)] : curNode;
+      let tgtNode;
+      if (joggerLoopIdx != null && parkLoop) {
+        tgtNode = parkLoop[(joggerLoopIdx + 1) % parkLoop.length];
+      } else {
+        const nbrs = (adj[curNode] || []).filter((nid) => swNodes[nid] && !swNodes[nid].isPerimeterSidewalk);
+        const fallbackNbrs = nbrs.length ? nbrs : (adj[curNode] || []);
+        tgtNode = fallbackNbrs.length ? fallbackNbrs[Math.floor(rng.next() * fallbackNbrs.length)] : curNode;
+      }
       const tPos = swNodes[tgtNode] || { x: sx, y: sy };
-      const role = pickRole(i);
       out.push({
         id: `rciv_${i}`,
         isRoaming: true,
@@ -1612,6 +1633,7 @@
         activeStairId: null,
         stairProgress: 0,
         role,
+        joggerLoopIdx,
         variantIdx: Math.floor(rng.next() * 1000) + i,
         x: sx,
         y: sy,
@@ -1703,61 +1725,92 @@
     if (!bp || bp.isHideout) return "public";
     if ((floor || 0) >= 1) return "restricted";
     if (findVaultRoomAt(bp, x, y)) return "high_security";
-    const lots = bp.lots || [];
-    for (let i = 0; i < lots.length; i++) {
-      const lot = lots[i];
-      if (lot.type === "residential_home") {
-        const rr = lot.rect || lot.buildingRect;
-        if (rr && pointInRect(x, y, rr)) return "high_security";
-        const parts = lot.buildingParts || [];
-        for (let j = 0; j < parts.length; j++) {
-          if (parts[j] && pointInRect(x, y, parts[j])) return "high_security";
+    let zc = bp._zoneCache;
+    if (!zc) {
+      const resLots = [];
+      const lots = bp.lots || [];
+      for (let i = 0; i < lots.length; i++) {
+        const lot = lots[i];
+        if (lot.type === "residential_home") resLots.push(lot);
+      }
+      const restrictedRooms = [];
+      const rooms = bp.rooms || [];
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (!r) continue;
+        if (r.kind === "vault") restrictedRooms.push({ r, tier: "high_security" });
+        else if (r.kind === "extra_room" || r.kind === "backroom" || r.kind === "office" || r.kind === "storage" || r.kind === "staff") {
+          restrictedRooms.push({ r, tier: "restricted" });
         }
+      }
+      const clerkRoles = bp._clerkRolesSet || (bp._clerkRolesSet = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]));
+      const props = bp.props || [];
+      const civs = bp.civilians || [];
+      const deskZones = [];
+      for (let i = 0; i < props.length; i++) {
+        const pr = props[i];
+        if (pr.kind !== "desk" || pr.floor === 1 || pr.counterRole === "wing") continue;
+        const dcx = pr.x + pr.w * 0.5;
+        const dcy = pr.y + pr.h * 0.5;
+        const isH = pr.w >= pr.h;
+        let staffSide = 0;
+        for (let ci = 0; ci < civs.length; ci++) {
+          const c = civs[ci];
+          if (c.lotId !== pr.lotId || !clerkRoles.has(c.role)) continue;
+          const dCiv = Math.hypot(c.x - dcx, c.y - dcy);
+          if (dCiv <= Math.max(pr.w, pr.h) * 0.65 + 48) {
+            staffSide = isH ? (c.y <= dcy ? -1 : 1) : (c.x <= dcx ? -1 : 1);
+            break;
+          }
+        }
+        if (!staffSide) continue;
+        if (isH) {
+          deskZones.push({
+            minX: pr.x - 4,
+            maxX: pr.x + pr.w + 4,
+            minY: staffSide < 0 ? pr.y - 44 : pr.y + pr.h,
+            maxY: staffSide < 0 ? pr.y : pr.y + pr.h + 44,
+            strictMinY: staffSide > 0,
+            strictMaxY: staffSide < 0
+          });
+        } else {
+          deskZones.push({
+            minY: pr.y - 4,
+            maxY: pr.y + pr.h + 4,
+            minX: staffSide < 0 ? pr.x - 44 : pr.x + pr.w,
+            maxX: staffSide < 0 ? pr.x : pr.x + pr.w + 44,
+            strictMinX: staffSide > 0,
+            strictMaxX: staffSide < 0
+          });
+        }
+      }
+      zc = { resLots, restrictedRooms, deskZones };
+      bp._zoneCache = zc;
+    }
+    for (let i = 0; i < zc.resLots.length; i++) {
+      const lot = zc.resLots[i];
+      const rr = lot.rect || lot.buildingRect;
+      if (rr && pointInRect(x, y, rr)) return "high_security";
+      const parts = lot.buildingParts || [];
+      for (let j = 0; j < parts.length; j++) {
+        if (parts[j] && pointInRect(x, y, parts[j])) return "high_security";
       }
     }
     const sw = findContainingStairwell(bp, x, y, 2);
     if (sw && sw.kind === "fire_escape") return "restricted";
-    const rooms = bp.rooms || [];
-    for (let i = 0; i < rooms.length; i++) {
-      const r = rooms[i];
-      if (!r || !pointInRect(x, y, r)) continue;
-      if (r.kind === "vault") return "high_security";
-      if (r.kind === "extra_room" || r.kind === "backroom" || r.kind === "office" || r.kind === "storage" || r.kind === "staff") {
-        return "restricted";
-      }
+    for (let i = 0; i < zc.restrictedRooms.length; i++) {
+      const rr = zc.restrictedRooms[i];
+      if (pointInRect(x, y, rr.r)) return rr.tier;
     }
     // Staff side behind commercial 1F counters/desks
-    const clerkRoles = bp._clerkRolesSet || (bp._clerkRolesSet = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]));
-    const props = bp.props || [];
-    const civs = bp.civilians || [];
-    for (let i = 0; i < props.length; i++) {
-      const pr = props[i];
-      if (pr.kind !== "desk" || pr.floor === 1 || pr.counterRole === "wing") continue;
-      const dcx = pr.x + pr.w * 0.5;
-      const dcy = pr.y + pr.h * 0.5;
-      const isH = pr.w >= pr.h;
-      let staffSide = 0;
-      for (let ci = 0; ci < civs.length; ci++) {
-        const c = civs[ci];
-        if (c.lotId !== pr.lotId || !clerkRoles.has(c.role)) continue;
-        const dCiv = Math.hypot(c.x - dcx, c.y - dcy);
-        if (dCiv <= Math.max(pr.w, pr.h) * 0.65 + 48) {
-          staffSide = isH ? (c.y <= dcy ? -1 : 1) : (c.x <= dcx ? -1 : 1);
-          break;
-        }
-      }
-      if (!staffSide) continue;
-      if (isH) {
-        if (x >= pr.x - 4 && x <= pr.x + pr.w + 4) {
-          if (staffSide < 0 && y < pr.y && y >= pr.y - 44) return "restricted";
-          if (staffSide > 0 && y > pr.y + pr.h && y <= pr.y + pr.h + 44) return "restricted";
-        }
-      } else {
-        if (y >= pr.y - 4 && y <= pr.y + pr.h + 4) {
-          if (staffSide < 0 && x < pr.x && x >= pr.x - 44) return "restricted";
-          if (staffSide > 0 && x > pr.x + pr.w && x <= pr.x + pr.w + 44) return "restricted";
-        }
-      }
+    for (let i = 0; i < zc.deskZones.length; i++) {
+      const dz = zc.deskZones[i];
+      if (x < dz.minX || x > dz.maxX || y < dz.minY || y > dz.maxY) continue;
+      if (dz.strictMinY && y <= dz.minY) continue;
+      if (dz.strictMaxY && y >= dz.maxY) continue;
+      if (dz.strictMinX && x <= dz.minX) continue;
+      if (dz.strictMaxX && x >= dz.maxX) continue;
+      return "restricted";
     }
     return "public";
   }
@@ -2210,6 +2263,11 @@
       unlocked: false,
       openAnim: 0
     }));
+    const vendingMachines = (blueprint.vendingMachines || []).map((vm) => ({
+      ...vm,
+      floor: vm.floor || 0,
+      looted: false
+    }));
     const initialAtmosphere = createAtmosphereState(blueprint.seed, atmoRng);
     const roamingCivs = blueprint.isHideout ? [] : createRoamingCivilians(blueprint, initialAtmosphere, cops);
 
@@ -2231,6 +2289,7 @@
       loot,
       searchables,
       safes,
+      vendingMachines,
       deployedLoadout: initialKeyLoadout.slice(),
       cameras,
       securityPanels,
@@ -4895,6 +4954,24 @@
       }
     }
 
+    let bestVending = null;
+    let bestVendingScore = Infinity;
+    for (const vm of state.vendingMachines || []) {
+      if (vm.looted) continue;
+      if ((vm.floor || 0) !== (p.floor || 0)) continue;
+      const d = dist(p.x, p.y, vm.cx, vm.cy);
+      if (d > 52) continue;
+      const angDiff = Math.abs(normalizeAng(Math.atan2(vm.cy - p.y, vm.cx - p.x) - p.angle));
+      const maxCone = d < 26 ? 1.1 : 0.85;
+      if (angDiff > maxCone) continue;
+      if (d > 16 && !hasLineOfSight(p.x, p.y, vm.cx, vm.cy, solidWalls, [], state.lockedDoors)) continue;
+      const score = angDiff * 40 + d * 0.55;
+      if (score < bestVendingScore) {
+        bestVendingScore = score;
+        bestVending = vm;
+      }
+    }
+
     // Priority: Loot -> Safe -> closer of (Security Panel, Locked Back Door) -> Unsearched Cabinet -> Fence -> Extract -> Searched Cabinet
     const choosePanel = bestPanel && (!bestDoor || bestPanelD <= bestDoorD);
     const searchableLabel = (sr) => {
@@ -5222,6 +5299,45 @@
             }
             p.activeAction = null;
           }
+        }
+      } else {
+        p.activeAction = null;
+      }
+    } else if (bestVending) {
+      const curProg =
+        p.activeAction && p.activeAction.kind === "vending" && p.activeAction.targetId === bestVending.id
+          ? p.activeAction.progress
+          : 0;
+      state.targetedInteract = {
+        kind: "vending",
+        keyCap: "E",
+        title: "VENDING MACHINE",
+        subtitle: "HOLD TO PRY CASH",
+        accentColor: "#34d399",
+        progress: curProg
+      };
+      if (input.interact) {
+        const duration = 1.2 / (p.stats.lootSpeedMult || 1);
+        if (!p.activeAction || p.activeAction.kind !== "vending" || p.activeAction.targetId !== bestVending.id) {
+          p.activeAction = {
+            kind: "vending",
+            targetId: bestVending.id,
+            label: "Prying Vending Machine...",
+            progress: 0,
+            duration
+          };
+        } else {
+          p.activeAction.duration = duration;
+        }
+        p.activeAction.progress += dt / p.activeAction.duration;
+        state.targetedInteract.progress = Math.min(1, p.activeAction.progress);
+        if (p.activeAction.progress >= 1) {
+          bestVending.looted = true;
+          const cashAmt = bestVending.cashValue || 60;
+          p.cashCollected += cashAmt;
+          addPopup(state, bestVending.cx, bestVending.cy - 18, `+$${cashAmt}`, "#4ade80");
+          state.events.push({ type: "loot" });
+          p.activeAction = null;
         }
       } else {
         p.activeAction = null;
@@ -5635,7 +5751,7 @@
     if (p.aiming || p.gunCooldown > 0.05 || isPlayerLootExposed(p)) return true;
     const act = p.activeAction;
     if (act) {
-      if (act.kind === "loot" || act.kind === "unlock_safe" || act.kind === "lockpick" || act.kind === "panel") return true;
+      if (act.kind === "loot" || act.kind === "vending" || act.kind === "unlock_safe" || act.kind === "lockpick" || act.kind === "panel") return true;
       if (act.kind === "search") {
         const bp = state.blueprint;
         if (findVaultRoomAt(bp, p.x, p.y)) return true;
@@ -5674,6 +5790,20 @@
     const cur = civ.currentNode != null ? civ.currentNode : nearestSidewalkNode(bp, civ.x, civ.y);
     const rawNbrs = state.sidewalkAdj[cur] || [];
     if (!rawNbrs.length) return cur;
+    if (
+      fleeFromX == null &&
+      civ.role === "civ_jogger" &&
+      civ.joggerLoopIdx != null &&
+      Array.isArray(bp.parkJoggerLoop) &&
+      bp.parkJoggerLoop.length >= 4
+    ) {
+      const nextIdx = (civ.joggerLoopIdx + 1) % bp.parkJoggerLoop.length;
+      const nextId = bp.parkJoggerLoop[nextIdx];
+      if (swNodes[nextId]) {
+        civ.joggerLoopIdx = nextIdx;
+        return nextId;
+      }
+    }
     const nonPerim = rawNbrs.filter((nid) => swNodes[nid] && !swNodes[nid].isPerimeterSidewalk);
     const poolBase = nonPerim.length ? nonPerim : rawNbrs;
 
@@ -5942,7 +6072,7 @@
         civ.angle += angleDiff(civ.angle, Math.atan2(p.y - civ.y, p.x - civ.x)) * clamp(dt * 14, 0, 1);
         civ.stateTimer -= dt;
         if (civ.stateTimer <= 0) {
-          const stillSees = dToP <= effRange * 1.1 && hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+          const stillSees = dToP <= effRange * 1.1 && hasFloorAwareLOS(bp, civ.x, civ.y, civ.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors);
           if (stillSees) {
             civ.aiState = "calling";
             civ.calling = true;
@@ -5984,7 +6114,7 @@
         // LOS-break / smoke counterplay: cancel call immediately with zero Heat & zero dispatch!
         const hasLosNow =
           dToP <= effRange * 1.15 &&
-          hasLineOfSight(civ.x, civ.y, p.x, p.y, bp.walls, state.smokeClouds, state.lockedDoors);
+          hasFloorAwareLOS(bp, civ.x, civ.y, civ.floor || 0, p.x, p.y, p.floor || 0, bp.walls, state.smokeClouds, state.lockedDoors);
         if (!hasLosNow) {
           civ.aiState = "fleeing";
           civ.calling = false;
