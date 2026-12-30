@@ -548,6 +548,17 @@
     const fuelCanopies = [];
     const vendingMachines = [];
     const parkCanopies = [];
+    const elevators = [];
+    const towerExtras = {
+      stairwells: [],
+      fireEscapes: [],
+      upperWalls: [],
+      upperWindows: [],
+      upperRooms: [],
+      safes: [],
+      searchables: [],
+      securityPanels: []
+    };
     let heroParkMeta = null;
     let parkJoggerLoop = [];
 
@@ -1535,6 +1546,105 @@
         }
       }
 
+      // M4 Pass B: 2x2 ~6-story Hero Towers (small: 0, medium: 0, large: 1, xl: 1-2)
+      function pickHeroTower2x2(rngSource) {
+        const candidates = [];
+        let sumGx = 0, sumGy = 0, activeCnt = 0;
+        for (let gy = 0; gy < rows; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            if (isActive(gx, gy)) { sumGx += gx; sumGy += gy; activeCnt++; }
+          }
+        }
+        const cGx = activeCnt ? sumGx / activeCnt : (cols - 1) * 0.5;
+        const cGy = activeCnt ? sumGy / activeCnt : (rows - 1) * 0.5;
+        const maxR = Math.max(1, Math.hypot(cols * 0.5, rows * 0.5));
+        for (let gy0 = 0; gy0 + 1 < rows; gy0++) {
+          for (let gx0 = 0; gx0 + 1 < cols; gx0++) {
+            const cells = [
+              { gx: gx0, gy: gy0 },
+              { gx: gx0 + 1, gy: gy0 },
+              { gx: gx0, gy: gy0 + 1 },
+              { gx: gx0 + 1, gy: gy0 + 1 }
+            ];
+            if (cells.some((c) => occupied[c.gy][c.gx])) continue;
+            const centerNode = nodeIndex(gx0 + 1, gy0 + 1);
+            const edges = [
+              edgeKey(nodeIndex(gx0 + 1, gy0), centerNode),
+              edgeKey(centerNode, nodeIndex(gx0 + 1, gy0 + 2)),
+              edgeKey(nodeIndex(gx0, gy0 + 1), centerNode),
+              edgeKey(centerNode, nodeIndex(gx0 + 2, gy0 + 1))
+            ];
+            if (edges.some((e) => blockedEdges.has(e))) continue;
+            const nextBlocked = new Set(blockedEdges);
+            for (const e of edges) nextBlocked.add(e);
+            const nextSuppressed = new Set(suppressedRoadNodes);
+            nextSuppressed.add(centerNode);
+            if (!isRoadGraphConnected(nextBlocked, nextSuppressed)) continue;
+            const fpCx = gx0 + 0.5;
+            const fpCy = gy0 + 0.5;
+            const dNorm = Math.hypot(fpCx - cGx, fpCy - cGy) / maxR;
+            candidates.push({ gx: gx0, gy: gy0, cells, edges, centerNode, dNorm });
+          }
+        }
+        if (!candidates.length) return null;
+        candidates.sort((a, b) => a.dNorm - b.dNorm);
+        const topK = candidates.slice(0, Math.min(3, candidates.length));
+        return rngSource.pick(topK);
+      }
+
+      if (citySize === "large" || citySize === "xl") {
+        const heroTowerRng = createRng(`${seed}_herotower_${citySize}_${cityShape}`);
+        const towerTarget = citySize === "xl" ? 2 : 1;
+        const towerTypes = ["bank", "jewelry", "electronics"];
+        const usedTypes = new Set();
+        for (let ti = 0; ti < towerTarget; ti++) {
+          const chosenTower = pickHeroTower2x2(heroTowerRng);
+          if (!chosenTower) break;
+          for (const c of chosenTower.cells) occupied[c.gy][c.gx] = true;
+          for (const e of chosenTower.edges) blockedEdges.add(e);
+          suppressedRoadNodes.add(chosenTower.centerNode);
+          let tType = null;
+          if (
+            ti === 0 &&
+            trackedTargetParsed &&
+            trackedTargetParsed.tier === 4 &&
+            towerTypes.includes(trackedTargetParsed.type)
+          ) {
+            tType = trackedTargetParsed.type;
+          } else {
+            const avail = towerTypes.filter((tt) => !usedTypes.has(tt));
+            tType = heroTowerRng.pick(avail.length ? avail : towerTypes);
+          }
+          usedTypes.add(tType);
+          const fpTower = {
+            gx: chosenTower.gx,
+            gy: chosenTower.gy,
+            spanW: 2,
+            spanH: 2,
+            tileCount: 4,
+            clusterShape: "2x2_tower",
+            missingCorner: null,
+            gapMode: "tower",
+            cells: classifyClusterCells(chosenTower.cells),
+            fixedType: tType,
+            type: tType,
+            fixedTier: 4,
+            isHeroTower: true,
+            district: "downtown"
+          };
+          if (
+            trackedTargetParsed &&
+            trackedTargetParsed.tier === 4 &&
+            trackedTargetParsed.type === tType &&
+            !forcedTargetFp
+          ) {
+            fpTower.isTrackedTarget = true;
+            forcedTargetFp = fpTower;
+          }
+          footprints.push(fpTower);
+        }
+      }
+
       // Tier 3 3-tile L-clusters placed first using a dedicated deterministic RNG
       const lClusterRng = createRng(`${seed}_lcluster_${citySize}_${cityShape}`);
       const lClusterTarget = preset.lClusterTarget != null ? preset.lClusterTarget : 1;
@@ -1731,6 +1841,10 @@
       for (const fp of footprints) {
         if (fp.isHeroPark) {
           fp.district = "park";
+          continue;
+        }
+        if (fp.isHeroTower) {
+          fp.district = "downtown";
           continue;
         }
         const cells = fp.cells || [{ gx: fp.gx, gy: fp.gy }];
@@ -4392,6 +4506,459 @@
       });
     };
 
+    const buildHeroTower2x2 = (fp, lx, ly) => {
+      const lotId = `lot_tower_${fp.gx}_${fp.gy}`;
+      const pw = lotSize * 2 + roadW;
+      const ph = lotSize * 2 + roadW;
+      const tType = fp.fixedType || fp.type || "bank";
+      const archKey = `${tType}:t4`;
+      const arch = resolveArchetype(tType, 4);
+      const storyH = 112;
+      const curbY = (TUNING && TUNING.sidewalkCurbHeight) || 4.0;
+      const wallT = wt || 16;
+      const bw = 1088;
+      const bh = 1088;
+      const bx = lx + Math.round((pw - bw) * 0.5);
+      const by = ly + Math.round((ph - bh) * 0.5);
+      const br = { x: bx, y: by, w: bw, h: bh };
+      const towerRng = createRng(`${seed}_tower_${lotId}`);
+
+      zones.push({ kind: "sidewalk", x: lx, y: ly, w: pw, h: ph });
+      zones.push({ kind: "floor", x: bx, y: by, w: bw, h: bh, lotId, style: tType });
+
+      const coreW = 160;
+      const coreH = 276;
+      const coreX = bx + bw - 216;
+      const coreY = by + 110;
+      const shaftWallT = 10;
+      const innerX = coreX + shaftWallT;
+      const innerY = coreY + shaftWallT;
+      const innerW = coreW - shaftWallT * 2; // 140
+      const innerH = coreH - shaftWallT * 2; // 256
+      const landingD = 52;
+      const laneW = 66;
+      const divW = 8; // 66 + 8 + 66 = 140
+      const flightY = innerY + landingD;
+      const flightH = innerH - landingD * 2; // 152
+      const shaftRect = { x: coreX, y: coreY, w: coreW, h: coreH };
+      const northLandingRect = { x: innerX, y: innerY, w: innerW, h: landingD };
+      const southLandingRect = { x: innerX, y: innerY + innerH - landingD, w: innerW, h: landingD };
+      const northOpenWellRect = { x: innerX, y: innerY, w: innerW, h: innerH - landingD };
+      const southOpenWellRect = { x: innerX, y: innerY + landingD, w: innerW, h: innerH - landingD };
+
+      const elevW = 84;
+      const elevH = 84;
+      const elevX = coreX - elevW - 36;
+      const elevY = coreY;
+      const elevRect = { x: elevX, y: elevY, w: elevW, h: elevH };
+      const elevId = `elev_${lotId}`;
+      elevators.push({
+        id: elevId,
+        lotId,
+        x: elevX,
+        y: elevY,
+        w: elevW,
+        h: elevH,
+        cx: elevX + elevW * 0.5,
+        cy: elevY + elevH * 0.5,
+        doorSide: "S",
+        lobbyX: elevX + elevW * 0.5,
+        lobbyY: elevY + elevH + 34,
+        stops: [0, 1, 4],
+        stopYs: { 0: curbY, 1: curbY + storyH, 4: curbY + storyH * 4 }
+      });
+
+      // Dedicated Enclosed Switchback Stairwell Core (2 side-by-side lanes, continuous U-turn 1F -> 6F Roof)
+      for (let f = 0; f < 5; f++) {
+        const isWestLane = f % 2 === 0; // f=0,2,4 ascend N->S on West lane; f=1,3 ascend S->N on East lane
+        const dir = isWestLane ? "s" : "n";
+        const laneX = isWestLane ? innerX : (innerX + laneW + divW);
+        const fBaseY = curbY + f * storyH;
+        const fTopY = curbY + (f + 1) * storyH;
+        const lowL = isWestLane ? { ...northLandingRect } : { ...southLandingRect };
+        const highL = isWestLane ? { ...southLandingRect } : { ...northLandingRect };
+        const bApron = f === 0
+          ? { x: laneX, y: coreY - 36, w: laneW, h: 36 }
+          : (isWestLane
+            ? { x: innerX + laneW + divW, y: innerY, w: laneW, h: landingD }
+            : { x: innerX, y: innerY + innerH - landingD, w: laneW, h: landingD });
+        const tApron = (f === 0 || f === 4)
+          ? { x: laneX, y: coreY + coreH, w: laneW, h: 36 }
+          : (f === 3
+            ? { x: laneX, y: coreY - 36, w: laneW, h: 36 }
+            : (isWestLane
+              ? { x: innerX + laneW + divW, y: innerY + innerH - landingD, w: laneW, h: landingD }
+              : { x: innerX, y: innerY, w: laneW, h: landingD }));
+        towerExtras.stairwells.push({
+          id: `sw_${lotId}_f${f}`,
+          kind: "interior_stair",
+          lotId,
+          isHeroTowerCore: true,
+          lane: isWestLane ? "W" : "E",
+          fromFloor: f,
+          toFloor: f + 1,
+          dir,
+          x: laneX,
+          y: innerY,
+          w: laneW,
+          h: innerH,
+          fullFootprint: { x: coreX, y: coreY, w: coreW, h: coreH },
+          flight: { x: laneX, y: flightY, w: laneW, h: flightH },
+          lowLanding: lowL,
+          highLanding: highL,
+          bottomApron: bApron,
+          topApron: tApron,
+          baseY: fBaseY,
+          topY: fTopY,
+          groundColliders: [],
+          upperColliders: []
+        });
+      }
+
+      // Helper to emit 4-sided enclosed stairwell shaft walls + center divider + optional doorway lintel
+      const addShaftEnclosure = (arr, floorIdx, baseY, height, doorSide, doorA, doorB) => {
+        const doorH = Math.min(82, height - 10);
+        // West & East solid shaft walls
+        arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX, y: coreY, w: shaftWallT, h: coreH });
+        arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX + coreW - shaftWallT, y: coreY, w: shaftWallT, h: coreH });
+        // Center divider between West and East stair lanes (flight zone only, leaving landings open for U-turns)
+        arr.push({ kind: "interior", isShaftWall: true, lotId, floor: floorIdx, baseY, height: Math.min(height, 44), x: innerX + laneW, y: flightY, w: divW, h: flightH });
+        // North wall (with optional doorway; elevated lintels go to upperWalls so 1F nav grid stays 100% clear)
+        if (doorSide === "N") {
+          if (doorA > 0) arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX, y: coreY, w: doorA, h: shaftWallT });
+          if (coreW - doorB > 0) arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX + doorB, y: coreY, w: coreW - doorB, h: shaftWallT });
+          if (height > doorH) towerExtras.upperWalls.push({ kind: "building", isShaftWall: true, isLintel: true, lotId, floor: floorIdx, baseY: baseY + doorH, height: height - doorH, x: coreX + doorA, y: coreY, w: doorB - doorA, h: shaftWallT });
+        } else {
+          arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX, y: coreY, w: coreW, h: shaftWallT });
+        }
+        // South wall (with optional doorway)
+        if (doorSide === "S") {
+          if (doorA > 0) arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX, y: coreY + coreH - shaftWallT, w: doorA, h: shaftWallT });
+          if (coreW - doorB > 0) arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX + doorB, y: coreY + coreH - shaftWallT, w: coreW - doorB, h: shaftWallT });
+          if (height > doorH) towerExtras.upperWalls.push({ kind: "building", isShaftWall: true, isLintel: true, lotId, floor: floorIdx, baseY: baseY + doorH, height: height - doorH, x: coreX + doorA, y: coreY + coreH - shaftWallT, w: doorB - doorA, h: shaftWallT });
+        } else {
+          arr.push({ kind: "building", isShaftWall: true, lotId, floor: floorIdx, baseY, height, x: coreX, y: coreY + coreH - shaftWallT, w: coreW, h: shaftWallT });
+        }
+      };
+
+      // Helper to emit elevator surround walls (N, W, E + S header lintel) on playable elevator floors
+      const addElevatorSurround = (arr, floorIdx, baseY, height) => {
+        arr.push({ kind: "building", lotId, floor: floorIdx, baseY, height, x: elevX - 8, y: elevY - 8, w: elevW + 16, h: 8 });
+        arr.push({ kind: "building", lotId, floor: floorIdx, baseY, height, x: elevX - 8, y: elevY, w: 8, h: elevH });
+        arr.push({ kind: "building", lotId, floor: floorIdx, baseY, height, x: elevX + elevW, y: elevY, w: 8, h: elevH });
+        if (height > 88) {
+          towerExtras.upperWalls.push({ kind: "building", isLintel: true, lotId, floor: floorIdx, baseY: baseY + 88, height: height - 88, x: elevX, y: elevY + elevH - 6, w: elevW, h: 6 });
+        }
+      };
+
+      // Continuous Connected 5-Tier Exterior Fire Escape (aligned North/South shared landings, 1F -> 6F Roof)
+      const feD = 44;
+      const feX = bx - feD;
+      const feStartY = by + 320;
+      const feLandH = 48;
+      const feFlightH = 132;
+      const feTotalH = feLandH * 2 + feFlightH; // 228
+      const feLandingN = { x: feX, y: feStartY, w: feD, h: feLandH };
+      const feLandingS = { x: feX, y: feStartY + feLandH + feFlightH, w: feD, h: feLandH };
+      for (let f = 0; f < 5; f++) {
+        const dir = f % 2 === 0 ? "n" : "s";
+        const fBaseY = curbY + f * storyH;
+        const fTopY = curbY + (f + 1) * storyH;
+        const lowL = dir === "n" ? { ...feLandingS } : { ...feLandingN };
+        const highL = dir === "n" ? { ...feLandingN } : { ...feLandingS };
+        const bApron = f === 0
+          ? { x: feX - 28, y: feLandingS.y, w: 28, h: feLandH }
+          : { ...lowL };
+        const tApron = f === 0
+          ? { x: bx + wallT, y: feLandingN.y, w: 28, h: feLandH }
+          : f === 3
+          ? { x: bx + wallT, y: feLandingS.y, w: 28, h: feLandH }
+          : f === 4
+          ? { x: bx + wallT, y: feLandingN.y, w: 28, h: feLandH }
+          : { ...highL };
+        const feEntry = {
+          id: `fe_${lotId}_f${f}`,
+          kind: "fire_escape",
+          lotId,
+          isHeroTowerFe: true,
+          feTier: f,
+          feTotalTiers: 5,
+          hasDoorAtTop: f === 0 || f === 3 || f === 4,
+          fromFloor: f,
+          toFloor: f + 1,
+          side: "W",
+          dir,
+          x: feX,
+          y: feStartY,
+          w: feD,
+          h: feTotalH,
+          fullFootprint: { x: feX, y: feStartY, w: feD, h: feTotalH },
+          flight: { x: feX + 2, y: feStartY + feLandH, w: feD - 4, h: feFlightH },
+          lowLanding: lowL,
+          highLanding: highL,
+          bottomApron: bApron,
+          topApron: tApron,
+          baseY: fBaseY,
+          topY: fTopY,
+          groundColliders: f === 0 ? [{ role: "flank_l", x: feX - 2, y: feStartY, w: 4, h: feTotalH - feLandH }] : [],
+          upperColliders: []
+        };
+        towerExtras.fireEscapes.push(feEntry);
+        towerExtras.stairwells.push(feEntry);
+      }
+
+      const addWallSegs = (arr, x, y, len, isHoriz, floorIdx, baseY, height, gaps, isWindow = false) => {
+        const sorted = [...gaps].sort((a, b) => a.a - b.a);
+        let cursor = 0;
+        for (const g of sorted) {
+          const ga = Math.max(cursor, g.a);
+          const gb = Math.min(len, g.b);
+          if (ga > cursor + 2) {
+            arr.push(isHoriz
+              ? { kind: "building", lotId, floor: floorIdx, baseY, height, x: x + cursor, y, w: ga - cursor, h: wallT }
+              : { kind: "building", lotId, floor: floorIdx, baseY, height, x, y: y + cursor, w: wallT, h: ga - cursor }
+            );
+          }
+          if (g.kind === "window") {
+            if (isWindow) {
+              arr.push(isHoriz
+                ? { kind: "window", lotId, floor: floorIdx, baseY, height, x: x + ga, y: y + wallT * 0.25, w: gb - ga, h: wallT * 0.5, broken: false, side: g.side || "S" }
+                : { kind: "window", lotId, floor: floorIdx, baseY, height, x: x + wallT * 0.25, y: y + ga, w: wallT * 0.5, h: gb - ga, broken: false, side: g.side || "E" }
+              );
+            } else {
+              const winId = `uwin_${lotId}_f${floorIdx}_${g.side}_${Math.round(ga)}`;
+              const wr = isHoriz
+                ? { id: winId, lotId, floor: floorIdx, baseY, height: 50, sillH: 18, winH: 50, sillY: baseY + 18, x: x + ga, y: y + wallT * 0.25, w: gb - ga, h: wallT * 0.5, broken: false, side: g.side || "S" }
+                : { id: winId, lotId, floor: floorIdx, baseY, height: 50, sillH: 18, winH: 50, sillY: baseY + 18, x: x + wallT * 0.25, y: y + ga, w: wallT * 0.5, h: gb - ga, broken: false, side: g.side || "E" };
+              towerExtras.upperWindows.push(wr);
+              arr.push(isHoriz
+                ? { kind: "building", lotId, floor: floorIdx, baseY, height: 18, isWindowSill: true, upperWindowId: winId, side: g.side || "S", x: x + ga, y, w: gb - ga, h: wallT }
+                : { kind: "building", lotId, floor: floorIdx, baseY, height: 18, isWindowSill: true, upperWindowId: winId, side: g.side || "E", x, y: y + ga, w: wallT, h: gb - ga }
+              );
+              arr.push(isHoriz
+                ? { kind: "building", lotId, floor: floorIdx, baseY: baseY + 68, height: Math.max(12, height - 68), isLintel: true, side: g.side || "S", x: x + ga, y, w: gb - ga, h: wallT }
+                : { kind: "building", lotId, floor: floorIdx, baseY: baseY + 68, height: Math.max(12, height - 68), isLintel: true, side: g.side || "E", x, y: y + ga, w: wallT, h: gb - ga }
+              );
+            }
+          }
+          cursor = Math.max(cursor, gb);
+        }
+        if (cursor < len - 2) {
+          arr.push(isHoriz
+            ? { kind: "building", lotId, floor: floorIdx, baseY, height, x: x + cursor, y, w: len - cursor, h: wallT }
+            : { kind: "building", lotId, floor: floorIdx, baseY, height, x, y: y + cursor, w: wallT, h: len - cursor }
+          );
+        }
+      };
+
+      const southDoorMid = Math.round(bw * 0.5);
+      addWallSegs(walls, bx, by, bw, true, 0, curbY, storyH, [
+        { a: 180, b: 300, kind: "window", side: "N" },
+        { a: 460, b: 580, kind: "window", side: "N" }
+      ], true);
+      addWallSegs(walls, bx, by + bh - wallT, bw, true, 0, curbY, storyH, [
+        { a: 160, b: 320, kind: "window", side: "S" },
+        { a: southDoorMid - 44, b: southDoorMid + 44, kind: "door" },
+        { a: bw - 320, b: bw - 160, kind: "window", side: "S" }
+      ], true);
+      walls.push({ kind: "building", lotId, floor: 0, baseY: curbY, height: storyH, x: bx, y: by, w: wallT, h: bh });
+      addWallSegs(walls, bx + bw - wallT, by, bh, false, 0, curbY, storyH, [
+        { a: 460, b: 600, kind: "window", side: "E" },
+        { a: 740, b: 880, kind: "window", side: "E" }
+      ], true);
+
+      rooms.push({ id: `room_${lotId}_lobby`, kind: "lobby", floor: 0, lotId, x: bx + wallT, y: by + wallT, w: bw - wallT * 2, h: bh - wallT * 2 });
+      const doors = [{ x: bx + southDoorMid, y: by + bh, w: 88, side: "S", locked: false }];
+
+      addElevatorSurround(walls, 0, curbY, storyH);
+      addShaftEnclosure(walls, 0, curbY, storyH, "N", shaftWallT, shaftWallT + laneW);
+
+      const counterX = bx + 180, counterY = by + 320, counterW = 240, counterH = 34;
+      props.push({ kind: "desk", x: counterX, y: counterY, w: counterW, h: counterH, orientation: "h", style: "bank", hasRegister: true, lotId, floor: 0, baseY: curbY });
+      const clerkRole = tType === "bank" ? "teller" : tType === "jewelry" ? "jeweler" : "clerk";
+      civilians.push({ id: `civ_${lotId}_1`, lotId, role: clerkRole, x: counterX + counterW * 0.5, y: counterY - 26, angle: Math.PI * 0.5, floor: 0 });
+      props.push({ kind: "desk", x: counterX, y: counterY + 260, w: counterW, h: counterH, orientation: "h", style: "bank", hasRegister: false, lotId, floor: 0, baseY: curbY });
+      civilians.push({ id: `civ_${lotId}_2`, lotId, role: clerkRole, x: counterX + counterW * 0.5, y: counterY + 260 - 26, angle: Math.PI * 0.5, floor: 0 });
+
+      const towerLootPool = cfg.SAFE_BUILDING_LOOT_POOLS[tType] || ["gold_bar", "diamond_case", "server_blade"];
+      const addPopulatedDisplay = (dx, dy, dw, dh, floorIdx, baseY, lootTier = 3) => {
+        const unitId = `du_${lotId}_f${floorIdx}_${dx}_${dy}`;
+        props.push({ kind: "display_unit", id: unitId, x: dx, y: dy, w: dw, h: dh, lotId, floor: floorIdx, baseY, blocksMovement: true, glassCase: true });
+        lootSockets.push({
+          id: `ls_${lotId}_f${floorIdx}_${dx}_${dy}`,
+          lotId,
+          floor: floorIdx,
+          baseY,
+          x: dx + dw * 0.5,
+          y: dy + dh * 0.5,
+          tier: lootTier,
+          displayUnitId: unitId,
+          category: tType === "bank" ? "bullion" : tType === "jewelry" ? "jewelry" : "electronics",
+          itemId: towerRng.pick(towerLootPool)
+        });
+      };
+      addPopulatedDisplay(bx + 620, by + 540, 64, 34, 0, curbY, 3);
+      addPopulatedDisplay(bx + 620, by + 680, 64, 34, 0, curbY, 3);
+      addPopulatedDisplay(bx + 760, by + 540, 64, 34, 0, curbY, 3);
+      addPopulatedDisplay(bx + 760, by + 680, 64, 34, 0, curbY, 3);
+
+      props.push({ kind: "park_atm", x: bx + 84, y: by + bh - 120, w: 34, h: 28, lotId, floor: 0, baseY: curbY });
+      lootSockets.push({ id: `ls_${lotId}_atm`, lotId, floor: 0, baseY: curbY, x: bx + 101, y: by + bh - 106, tier: 2, itemId: "atm_cash", facing: 0 });
+      const srch1 = { kind: "filler_furniture", style: "filing_cabinet", x: bx + 100, y: by + 200, w: 26, h: 26, lotId, floor: 0, baseY: curbY, searchable: true, searchableId: `srch_${lotId}_1` };
+      props.push(srch1);
+      towerExtras.searchables.push({ id: srch1.searchableId, lotId, archetypeKey: archKey, tier: 4, propKind: srch1.kind, propStyle: srch1.style, x: srch1.x, y: srch1.y, w: srch1.w, h: srch1.h, cx: srch1.x + 13, cy: srch1.y + 13, wallSide: "W", orientation: "h", floor: 0, baseY: curbY, rollSeed: `${seed}_${srch1.searchableId}` });
+
+      towerExtras.securityPanels.push({ id: `sp_${lotId}`, lotId, floor: 0, baseY: curbY, x: bx + southDoorMid + 110, y: by + bh + 7, side: "S", size: 14, disabled: false });
+      cameras.push({ id: `cam_${lotId}_1`, lotId, floor: 0, mountY: curbY + storyH - 2, x: bx + 90, y: by + 90, angle: Math.PI * 0.25, range: 260, halfAngle: 0.42, style: "dome", phase: 0 });
+      cameras.push({ id: `cam_${lotId}_2`, lotId, floor: 0, mountY: curbY + storyH - 2, x: bx + bw - 90, y: by + bh - 90, angle: -Math.PI * 0.75, range: 260, halfAngle: 0.42, style: "dome", phase: 1.8 });
+
+      const f2BaseY = curbY + storyH;
+      addWallSegs(towerExtras.upperWalls, bx, by, bw, true, 1, f2BaseY, storyH, [{ a: 220, b: 360, kind: "window", side: "N" }], false);
+      addWallSegs(towerExtras.upperWalls, bx, by + bh - wallT, bw, true, 1, f2BaseY, storyH, [{ a: 220, b: 380, kind: "window", side: "S" }, { a: bw - 380, b: bw - 220, kind: "window", side: "S" }], false);
+      addWallSegs(towerExtras.upperWalls, bx, by, bh, false, 1, f2BaseY, storyH, [{ a: feStartY - by, b: feStartY - by + feLandH, kind: "door" }], false);
+      addWallSegs(towerExtras.upperWalls, bx + bw - wallT, by, bh, false, 1, f2BaseY, storyH, [{ a: 520, b: 680, kind: "window", side: "E" }], false);
+      addElevatorSurround(towerExtras.upperWalls, 1, f2BaseY, storyH);
+      addShaftEnclosure(towerExtras.upperWalls, 1, f2BaseY, storyH, "S", shaftWallT, shaftWallT + laneW);
+      towerExtras.upperRooms.push({ id: `room_${lotId}_2f`, kind: "office", floor: 1, lotId, x: bx + wallT, y: by + wallT, w: bw - wallT * 2, h: bh - wallT * 2 });
+      addPopulatedDisplay(bx + 260, by + 420, 64, 34, 1, f2BaseY, 3);
+      addPopulatedDisplay(bx + 420, by + 420, 64, 34, 1, f2BaseY, 3);
+      const srch2 = { kind: "filler_furniture", style: "filing_cabinet", x: bx + 160, y: by + 200, w: 26, h: 26, lotId, floor: 1, baseY: f2BaseY, searchable: true, searchableId: `srch_${lotId}_2` };
+      props.push(srch2);
+      towerExtras.searchables.push({ id: srch2.searchableId, lotId, archetypeKey: archKey, tier: 4, propKind: srch2.kind, propStyle: srch2.style, x: srch2.x, y: srch2.y, w: srch2.w, h: srch2.h, cx: srch2.x + 13, cy: srch2.y + 13, wallSide: "N", orientation: "h", floor: 1, baseY: f2BaseY, rollSeed: `${seed}_${srch2.searchableId}` });
+      const safe2fId = `safe_${lotId}_2f`;
+      props.push({ kind: "locked_safe", id: safe2fId, safeId: safe2fId, lotId, floor: 1, baseY: f2BaseY, blocksMovement: true, anchorKind: "upper_floor", x: bx + 140, y: by + bh - 140, w: 22, h: 22, wallSide: "S", archetypeKey: archKey, tier: 3 });
+      towerExtras.safes.push({ id: safe2fId, lotId, floor: 1, baseY: f2BaseY, archetypeKey: archKey, tier: 3, anchorKind: "upper_floor", inVault: false, x: bx + 140, y: by + bh - 140, w: 22, h: 22, cx: bx + 151, cy: by + bh - 129, wallSide: "S", unlocked: false, openAnim: 0, rollSeed: `${seed}_safe_${lotId}_2f` });
+
+      const sealedStories = [];
+      for (const sf of [2, 3]) {
+        const sBaseY = curbY + sf * storyH;
+        sealedStories.push({ floor: sf, baseY: sBaseY, height: storyH, rect: br });
+        // Solid 4-sided stairwell shaft enclosure on sealed 3F/4F (ZERO exits!)
+        addShaftEnclosure(towerExtras.upperWalls, sf, sBaseY, storyH, null, 0, 0);
+      }
+
+      const f5BaseY = curbY + storyH * 4;
+      addWallSegs(towerExtras.upperWalls, bx, by, bw, true, 4, f5BaseY, storyH, [{ a: 220, b: 420, kind: "window", side: "N" }], false);
+      addWallSegs(towerExtras.upperWalls, bx, by + bh - wallT, bw, true, 4, f5BaseY, storyH, [{ a: 200, b: 420, kind: "window", side: "S" }, { a: bw - 420, b: bw - 200, kind: "window", side: "S" }], false);
+      addWallSegs(towerExtras.upperWalls, bx, by, bh, false, 4, f5BaseY, storyH, [{ a: feLandingS.y - by, b: feLandingS.y - by + feLandH, kind: "door" }], false);
+      addWallSegs(towerExtras.upperWalls, bx + bw - wallT, by, bh, false, 4, f5BaseY, storyH, [{ a: 480, b: 700, kind: "window", side: "E" }], false);
+      addElevatorSurround(towerExtras.upperWalls, 4, f5BaseY, storyH);
+      addShaftEnclosure(towerExtras.upperWalls, 4, f5BaseY, storyH, "N", shaftWallT + laneW + divW, shaftWallT + innerW);
+      towerExtras.upperRooms.push({ id: `room_${lotId}_5f`, kind: "office", floor: 4, lotId, x: bx + wallT, y: by + wallT, w: bw - wallT * 2, h: bh - wallT * 2 });
+
+      const vx = bx + 120, vy = by + 120, vw = 340, vh = 280;
+      const vRoomId = `vault_${lotId}_5f`;
+      rooms.push({ id: vRoomId, kind: "vault", floor: 4, baseY: f5BaseY, lotId, x: vx, y: vy, w: vw, h: vh });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 4, baseY: f5BaseY, height: storyH, x: vx, y: vy, w: vw, h: wallT });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 4, baseY: f5BaseY, height: storyH, x: vx, y: vy, w: wallT, h: vh });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 4, baseY: f5BaseY, height: storyH, x: vx + vw - wallT, y: vy, w: wallT, h: vh });
+      const vDoorMid = vx + vw * 0.5;
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 4, baseY: f5BaseY, height: storyH, x: vx, y: vy + vh - wallT, w: vw * 0.5 - 36, h: wallT });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 4, baseY: f5BaseY, height: storyH, x: vDoorMid + 36, y: vy + vh - wallT, w: vw * 0.5 - 36, h: wallT });
+      lockedDoors.push({ id: `ld_${lotId}_5f_vault`, lotId, floor: 4, baseY: f5BaseY, roomId: vRoomId, x: vDoorMid - 36, y: vy + vh - wallT, w: 72, h: wallT, locked: true, isExterior: false, variant: "vault", label: "VAULT" });
+      const safe5fId = `safe_${lotId}_t4`;
+      props.push({
+        kind: "locked_safe",
+        id: safe5fId,
+        safeId: safe5fId,
+        lotId,
+        floor: 4,
+        baseY: f5BaseY,
+        blocksMovement: true,
+        anchorKind: "vault",
+        x: vx + vw * 0.5 - 11,
+        y: vy + 40,
+        w: 22,
+        h: 22,
+        wallSide: "N",
+        archetypeKey: archKey,
+        tier: 4
+      });
+      towerExtras.safes.push({
+        id: safe5fId,
+        lotId,
+        floor: 4,
+        baseY: f5BaseY,
+        archetypeKey: archKey,
+        tier: 4,
+        anchorKind: "vault",
+        inVault: true,
+        roomId: vRoomId,
+        x: vx + vw * 0.5 - 11,
+        y: vy + 40,
+        w: 22,
+        h: 22,
+        cx: vx + vw * 0.5,
+        cy: vy + 51,
+        wallSide: "N",
+        unlocked: false,
+        openAnim: 0,
+        rollSeed: `${seed}_safe_${lotId}_t4`
+      });
+      addPopulatedDisplay(bx + 540, by + 540, 64, 34, 4, f5BaseY, 3);
+      addPopulatedDisplay(bx + 680, by + 540, 64, 34, 4, f5BaseY, 3);
+      const srch5 = { kind: "filler_furniture", style: "filing_cabinet", x: bx + 840, y: by + 640, w: 26, h: 26, lotId, floor: 4, baseY: f5BaseY, searchable: true, searchableId: `srch_${lotId}_5` };
+      props.push(srch5);
+      towerExtras.searchables.push({ id: srch5.searchableId, lotId, archetypeKey: archKey, tier: 4, propKind: srch5.kind, propStyle: srch5.style, x: srch5.x, y: srch5.y, w: srch5.w, h: srch5.h, cx: srch5.x + 13, cy: srch5.y + 13, wallSide: "E", orientation: "h", floor: 4, baseY: f5BaseY, rollSeed: `${seed}_${srch5.searchableId}` });
+      cameras.push({ id: `cam_${lotId}_5f`, lotId, floor: 4, mountY: f5BaseY + storyH - 2, x: bx + 520, y: by + 440, angle: Math.PI, range: 280, halfAngle: 0.44, style: "dome", phase: 0.9 });
+
+      const roofBaseY = curbY + storyH * 5;
+      const bulkheadH = 96;
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx, y: by, w: bw, h: wallT });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx + bw - wallT, y: by, w: wallT, h: bh });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx, y: by, w: wallT, h: feStartY - by });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx, y: feStartY + feLandH, w: wallT, h: by + bh - (feStartY + feLandH) });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx, y: by + bh - wallT, w: bw * 0.35, h: wallT });
+      towerExtras.upperWalls.push({ kind: "building", lotId, floor: 5, baseY: roofBaseY, height: 34, x: bx + bw * 0.65, y: by + bh - wallT, w: bw * 0.35, h: wallT });
+      // Enclosed 6F Rooftop Stairwell Bulkhead (4 walls + open South doorway with lintel)
+      addShaftEnclosure(towerExtras.upperWalls, 5, roofBaseY, bulkheadH, "S", shaftWallT, shaftWallT + laneW);
+
+      lots.push({
+        id: lotId,
+        gx: fp.gx,
+        gy: fp.gy,
+        spanW: 2,
+        spanH: 2,
+        tileCount: 4,
+        gapMode: "tower",
+        type: tType,
+        tier: 4,
+        archetypeKey: archKey,
+        category: arch.category,
+        variant: "hero_tower",
+        isHeroTower: true,
+        district: "downtown",
+        stories: 6,
+        totalStories: 6,
+        storyHeight: storyH,
+        rect: { x: lx, y: ly, w: pw, h: ph },
+        sidewalkRects: [{ x: lx, y: ly, w: pw, h: ph }],
+        buildingRect: br,
+        buildingParts: [br],
+        hasUpperFloor: true,
+        upperFloorRect: br,
+        upperFloors: [
+          { floor: 1, baseY: f2BaseY, rect: br, sealed: false, stairCutout: northOpenWellRect },
+          { floor: 2, baseY: curbY + storyH * 2, rect: northLandingRect, sealed: true },
+          { floor: 3, baseY: curbY + storyH * 3, rect: southLandingRect, sealed: true },
+          { floor: 4, baseY: f5BaseY, rect: br, sealed: false, stairCutout: southOpenWellRect }
+        ],
+        sealedStories,
+        shaftRect,
+        roofStairCutout: northOpenWellRect,
+        roofBulkhead: { x: coreX, y: coreY, w: coreW, h: coreH, baseY: roofBaseY, height: bulkheadH },
+        elevatorRect: elevRect,
+        elevatorId: elevId,
+        hasFireEscape: true,
+        hasSecuritySystem: true,
+        doors,
+        isIndoor: true,
+        label: arch.towerTitle || `${tType.toUpperCase()} TOWER`,
+        towerTitle: arch.towerTitle || `${tType.toUpperCase()} TOWER`,
+        isTrackedTarget: Boolean(fp.isTrackedTarget)
+      });
+    };
+
     for (const fp of footprints) {
       const lx = borderOffset + roadW + fp.gx * (lotSize + roadW);
       const ly = borderOffset + roadW + fp.gy * (lotSize + roadW);
@@ -4401,6 +4968,10 @@
 
       if (fp.isHeroPark) {
         buildHeroPark2x2(fp, lx, ly);
+        continue;
+      }
+      if (fp.isHeroTower) {
+        buildHeroTower2x2(fp, lx, ly);
         continue;
       }
       if ((fp.tileCount || (fp.cells && fp.cells.length) || 1) === 3) {
@@ -6206,6 +6777,7 @@
       lot.hasSecuritySystem = Boolean(arch.defaultAlarmed || arch.hasSecurityPanel);
       if (!lot.district) {
         if (lot.isHeroPark) lot.district = "park";
+        else if (lot.isHeroTower) lot.district = "downtown";
         else {
           const fpMatch = footprints.find((fp) => fp.gx === lot.gx && fp.gy === lot.gy && fp.type === lot.type);
           if (citySize === "small") {
@@ -6241,6 +6813,7 @@
     const panelHalf = panelSize / 2;
 
     for (const lot of lots) {
+      if (lot.isHeroTower) continue;
       const arch = resolveArchetype(lot.type, lot.tier);
       if (!lot.isIndoor || !arch.hasSecurityPanel) continue;
       const rects = lot.buildingParts && lot.buildingParts.length
@@ -8225,11 +8798,13 @@
       }
     }
 
+    for (const tsp of towerExtras.securityPanels) securityPanels.push(tsp);
+
     // --- Priority 3: Tag Searchable Cabinets (distinct from display_units) ---
-    const searchables = [];
+    const searchables = [...towerExtras.searchables];
     for (let i = 0; i < props.length; i++) {
       const pr = props[i];
-      if (!pr || !pr.lotId) continue;
+      if (!pr || !pr.lotId || pr.searchable) continue;
       if (pr.kind === "display_unit") continue;
       const isEligible =
         (pr.kind === "filler_furniture" && pr.style === "filing_cabinet") ||
@@ -8265,7 +8840,7 @@
     }
 
     // --- Priority 3: Locked Safes (vault + public anchors, deterministic trackedTarget guarantee) ---
-    const safes = [];
+    const safes = [...towerExtras.safes];
     const safeRng = createRng(`${seed}_safes`);
     const safeChances = cfg.SAFE_SPAWN_CHANCES || {
       1: { vault: 0.35, public: 0.10 },
@@ -8380,6 +8955,7 @@
       arr.push(r);
     }
     for (const lot of lots) {
+      if (lot.isHeroTower) continue;
       if (!lot || !lot.isIndoor || !lot.archetypeKey) continue;
       if (cfg.isValidKeyArchetype && !cfg.isValidKeyArchetype(lot.archetypeKey)) continue;
       const tier = Math.max(1, Math.min(3, lot.tier || 1));
@@ -9496,6 +10072,7 @@
       if (getPropColliderRect) {
         for (let i = 0; i < props.length; i++) {
           const pr = props[i];
+          if ((pr.floor || 0) > 0) continue; // Upper-floor props collide in floor-gated moveEntityWithCollisions, never on 1F!
           const pcx = pr.w != null ? pr.x + pr.w * 0.5 : pr.x;
           const pcy = pr.h != null ? pr.y + pr.h * 0.5 : pr.y;
           let covered = false;
@@ -10223,11 +10800,11 @@
       fireEscape: { depth: 42, lowLen: 20, flightLen: 64, highLen: 46, doorW: 42, doorH: 78 },
       skylineTierRules: { 1: [[1, 0.85], [2, 0.15]], 2: [[2, 0.5], [3, 0.5]], 3: [[2, 0.2], [3, 0.4], [4, 0.4]] }
     };
-    const stairwells = [];
-    const fireEscapes = [];
-    const upperWalls = [];
-    const upperWindows = [];
-    const upperRooms = [];
+    const stairwells = [...towerExtras.stairwells];
+    const fireEscapes = [...towerExtras.fireEscapes];
+    const upperWalls = [...towerExtras.upperWalls];
+    const upperWindows = [...towerExtras.upperWindows];
+    const upperRooms = [...towerExtras.upperRooms];
     const skylineFillers = [];
     const curbBaseY = (TUNING && TUNING.sidewalkCurbHeight) || 4.0;
     const msWallT = wt || 16;
@@ -10488,6 +11065,7 @@
     const STAIR_BLOCK_WALL_KINDS = new Set(["building", "interior", "vault", "counter", "window", "pillar", "prop_collider"]);
 
     for (const lot of lots) {
+      if (lot.isHeroTower) continue;
       const arch = resolveArchetype(lot.type, lot.tier);
       const isMulti = (lot.tileCount || 1) >= 2 || (lot.spanW || 1) > 1 || (lot.spanH || 1) > 1;
       const tileCountForTier = lot.tileCount || (lot.footprintShape === "L" ? 3 : ((lot.spanW || 1) * (lot.spanH || 1))) || 1;
@@ -11266,6 +11844,7 @@
       parkCanopies,
       vendingMachines,
       parkJoggerLoop,
+      elevators,
       lootSockets,
       cameras: keptCameras,
       securityPanels,
@@ -11889,6 +12468,7 @@
       cruiserSpawns: [],
       stairwells: [],
       fireEscapes: [],
+      elevators: [],
       upperWalls: [],
       upperWindows: [],
       upperRooms: [],

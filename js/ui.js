@@ -863,11 +863,22 @@
       const head = document.createElement("div");
       head.className = "keys-header";
       const targetText = tracked ? `Target: ${cfg.formatKeyName(tracked).replace(/ Key$/, "")}` : "Target: None";
+      const curSizeEl = els.departCitySizeSelect || els.citySizeSelect;
+      const curSizeVal = curSizeEl ? curSizeEl.value : "medium";
+      const t4Warn = tracked && /:t4$/.test(tracked) && (curSizeVal === "small" || curSizeVal === "medium");
       head.innerHTML = `
         <div class="keys-title">KEYS &amp; TARGET · ${loadout.length} / ${maxSlots} Equipped</div>
         <div class="keys-target-badge${tracked ? " active" : ""}">${targetText}</div>
       `;
       wrap.appendChild(head);
+      if (t4Warn) {
+        const hint = document.createElement("div");
+        hint.className = "keys-empty";
+        hint.style.color = "#f5b942";
+        hint.style.padding = "6px 8px";
+        hint.textContent = "Hero Towers spawn on Large & XL cities";
+        wrap.appendChild(hint);
+      }
 
       const list = document.createElement("div");
       list.className = "keys-list";

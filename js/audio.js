@@ -480,6 +480,11 @@
       noiseBurst(0.10, 0.05, "bandpass", 1500);
       tone(460, 740, 0.09, "triangle", 0.07, 0);
       tone(740, 390, 0.11, "triangle", 0.06, 0.08);
+    },
+    elevatorDing() {
+      tone(1046.5, 1042, 0.65, "sine", 0.16, 0);
+      tone(2093, 2085, 0.48, "sine", 0.09, 0);
+      tone(3136, 3120, 0.28, "triangle", 0.05, 0);
     }
   };
 

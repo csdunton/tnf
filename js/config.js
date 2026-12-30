@@ -1410,7 +1410,8 @@
   const SAFE_SPAWN_CHANCES = {
     1: { vault: 0.35, public: 0.10 },
     2: { vault: 0.55, public: 0.20 },
-    3: { vault: 0.75, public: 0.30 }
+    3: { vault: 0.75, public: 0.30 },
+    4: { vault: 1.00, public: 0.40 }
   };
 
   const SEARCHABLE_CONFIG = {
@@ -1419,7 +1420,8 @@
     cashRangeByTier: {
       1: [15, 40],
       2: [25, 60],
-      3: [40, 80]
+      3: [40, 80],
+      4: [65, 130]
     },
     smallLootPool: [
       "phone_box",
@@ -1443,7 +1445,8 @@
   const SAFE_PAYLOAD_BY_TIER = {
     1: { cashRange: [500, 1100], itemCount: 1 },
     2: { cashRange: [900, 1550], itemCount: 1 },
-    3: { cashRange: [1350, 2000], itemCount: 1 }
+    3: { cashRange: [1350, 2000], itemCount: 1 },
+    4: { cashRange: [2200, 3500], itemCount: 1, bonusKeyChance: 0.10 }
   };
 
   const SAFE_BUILDING_LOOT_POOLS = {
@@ -1517,6 +1520,11 @@
       "bank:t3",
       "restaurant:t3",
       "liquor_store:t3"
+    ],
+    4: [
+      "bank:t4",
+      "jewelry:t4",
+      "electronics:t4"
     ]
   };
 
@@ -1524,7 +1532,7 @@
 
   function parseArchetypeKey(key) {
     if (typeof key !== "string") return null;
-    const m = /^([a-z_]+):t([1-3])$/.exec(key.trim());
+    const m = /^([a-z_]+):t([1-4])$/.exec(key.trim());
     if (!m) return null;
     const type = m[1];
     const tier = Number(m[2]);
@@ -1554,7 +1562,7 @@
   }
 
   function rollKeyDrop(rngObj, lotTier) {
-    const t = Math.max(1, Math.min(3, Math.floor(Number(lotTier) || 1)));
+    const t = Math.max(1, Math.min(4, Math.floor(Number(lotTier) || 1)));
     const next = typeof rngObj === "function" ? rngObj : () => rngObj.next();
     const r = next();
     let targetTier = t;
@@ -1562,8 +1570,10 @@
       targetTier = r < 0.82 ? 1 : 2;
     } else if (t === 2) {
       targetTier = r < 0.20 ? 1 : r < 0.80 ? 2 : 3;
+    } else if (t === 3) {
+      targetTier = r < 0.08 ? 1 : r < 0.36 ? 2 : r < 0.88 ? 3 : 4;
     } else {
-      targetTier = r < 0.10 ? 1 : r < 0.45 ? 2 : 3;
+      targetTier = r < 0.15 ? 2 : r < 0.55 ? 3 : 4;
     }
     const pool = KEY_POOL_BY_TIER[targetTier] || KEY_POOL_BY_TIER[1];
     const idx = Math.floor(next() * pool.length) % pool.length;
@@ -2369,6 +2379,9 @@
     restaurant: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 1 },
     gas_station: { ...COMMERCIAL_BASE_FLAGS, hasAwning: false, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true, hasUpperFloor: false, hasFireEscape: false, skylineFillerFloors: 0 },
     liquor_store: { ...COMMERCIAL_BASE_FLAGS, hasAwning: true, hasSign: true, hasSecurityPanel: true, hasCameras: true, defaultAlarmed: true, hasUpperFloor: true, hasFireEscape: true, skylineFillerFloors: 1 },
+    "bank:t4": { ...COMMERCIAL_BASE_FLAGS, hasUpperFloor: true, hasFireEscape: true, isHeroTower: true, stories: 6, storyHeight: 112, towerTitle: "CENTRAL RESERVE TOWER", skylineFillerFloors: 0 },
+    "jewelry:t4": { ...COMMERCIAL_BASE_FLAGS, hasUpperFloor: true, hasFireEscape: true, isHeroTower: true, stories: 6, storyHeight: 112, towerTitle: "DIAMOND EXCHANGE SPIRE", skylineFillerFloors: 0 },
+    "electronics:t4": { ...COMMERCIAL_BASE_FLAGS, hasUpperFloor: true, hasFireEscape: true, isHeroTower: true, stories: 6, storyHeight: 112, towerTitle: "APEX TECH TOWER", skylineFillerFloors: 0 },
     residential_home: {
       ...NON_COMMERCIAL_BASE_FLAGS,
       category: "residential",

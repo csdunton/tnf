@@ -1824,6 +1824,124 @@
       pNodeAdjDeg.set(a, (pNodeAdjDeg.get(a) || 0) + 1);
       pNodeAdjDeg.set(b, (pNodeAdjDeg.get(b) || 0) + 1);
     }
+    // M4 Pass B: Hero Tower invariants
+    const heroTowers = (cityBp.lots || []).filter((l) => l.isHeroTower === true);
+    const heroTowerCount = heroTowers.length;
+    const smallMediumHeroTowerCount = (cityBp.world && (cityBp.world.citySize === "small" || cityBp.world.citySize === "medium")) ? heroTowerCount : 0;
+    let heroTowerRoadStubViolations = 0;
+    let t4SafePresenceViolations = 0;
+    let sealedFloorLeakCount = 0;
+    let elevatorLinkViolations = 0;
+    let multiFloorLosLeakCount = 0;
+    // M4 Pass B.2: 6 hard Hero Tower structural invariants
+    let heroTowerFloatingLintelCount = 0;
+    let heroTower1fLobbyZoneViolations = 0;
+    let heroTower1fGhostColliderCount = 0;
+    let safeBodyElevationViolations = 0;
+    let heroTowerRoofCutoutMissingCount = 0;
+    let heroTowerFireEscapeGapCount = 0;
+    const curbHInv = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+    for (const ht of heroTowers) {
+      const r = ht.rect;
+      if (!r) continue;
+      for (const [a, b] of cityBp.patrolEdges || []) {
+        const na = pNodes[a], nb = pNodes[b];
+        if (!na || !nb || na.kind !== "road" || nb.kind !== "road") continue;
+        const mx = (na.x + nb.x) * 0.5, my = (na.y + nb.y) * 0.5;
+        if (mx > r.x + 10 && mx < r.x + r.w - 10 && my > r.y + 10 && my < r.y + r.h - 10) {
+          heroTowerRoadStubViolations++;
+        }
+      }
+      for (let ni = 0; ni < pNodes.length; ni++) {
+        const pn = pNodes[ni];
+        if (!pn || pn.kind !== "road") continue;
+        if (pn.x >= r.x - rw && pn.x <= r.x + r.w + rw && pn.y >= r.y - rw && pn.y <= r.y + r.h + rw) {
+          if ((pNodeAdjDeg.get(ni) || 0) < 2) heroTowerRoadStubViolations++;
+        }
+      }
+      const t4Safe = (cityBp.safes || []).find((s) => s.lotId === ht.id && s.tier === 4 && s.floor === 4);
+      if (!t4Safe) t4SafePresenceViolations++;
+      for (const it of cityBp.lootSockets || []) {
+        if (it.lotId === ht.id && (it.floor === 2 || it.floor === 3)) sealedFloorLeakCount++;
+      }
+      for (const sf of cityBp.safes || []) {
+        if (sf.lotId === ht.id && (sf.floor === 2 || sf.floor === 3)) sealedFloorLeakCount++;
+      }
+      for (const cv of cityBp.civilians || []) {
+        if (cv.lotId === ht.id && (cv.floor === 2 || cv.floor === 3)) sealedFloorLeakCount++;
+      }
+      const elev = (cityBp.elevators || []).find((el) => el.lotId === ht.id);
+      if (!elev || !Array.isArray(elev.stops) || !elev.stops.includes(0) || !elev.stops.includes(1) || !elev.stops.includes(4)) {
+        elevatorLinkViolations++;
+      }
+      if (ht.buildingRect && sim.hasFloorAwareLOS) {
+        const br = ht.buildingRect;
+        const cx = br.x + br.w * 0.5, cy = br.y + br.h * 0.5;
+        for (const [fA, fB] of [[0, 1], [0, 4], [1, 4], [4, 5]]) {
+          if (sim.hasFloorAwareLOS(cityBp, cx, cy, fA, cx, cy, fB, cityBp.walls, [], cityBp.lockedDoors)) {
+            multiFloorLosLeakCount++;
+          }
+        }
+      }
+      // 1. heroTowerFloatingLintelCount: every lockedDoor on an upper floor must have baseY === curbH + floor * storyH
+      const sh = ht.storyHeight || 112;
+      for (const ld of cityBp.lockedDoors || []) {
+        if (ld.lotId !== ht.id) continue;
+        const expY = curbHInv + (ld.floor || 0) * sh;
+        if (ld.baseY == null || Math.abs(ld.baseY - expY) > 0.5) heroTowerFloatingLintelCount++;
+      }
+      // 2. heroTower1fLobbyZoneViolations: public 1F lobby in front of counters & beneath 5F vault must be "public"
+      if (ht.buildingRect && sim.getZoneTierAt) {
+        const br = ht.buildingRect;
+        const samplePts = [
+          [br.x + 280, br.y + 390], // directly in front of north teller counter & beneath 5F vault!
+          [br.x + 280, br.y + 460], // mid-lobby
+          [br.x + 280, br.y + 650], // directly in front of south teller counter
+          [br.x + br.w * 0.5, br.y + br.h - 120] // south entrance lobby
+        ];
+        for (const [sx, sy] of samplePts) {
+          if (sim.getZoneTierAt(cityBp, sx, sy, 0) !== "public") heroTower1fLobbyZoneViolations++;
+        }
+      }
+      // 3. heroTower1fGhostColliderCount: zero upper-floor walls/prop_colliders in 1F bp.walls
+      const upperPropIds = new Set((cityBp.props || []).filter((pr) => pr.lotId === ht.id && (pr.floor || 0) > 0 && pr.id).map((pr) => pr.id));
+      for (const w of cityBp.walls || []) {
+        if (w.lotId !== ht.id) continue;
+        if ((w.floor || 0) > 0) heroTower1fGhostColliderCount++;
+        if (w.kind === "prop_collider" && w.propId && upperPropIds.has(w.propId)) heroTower1fGhostColliderCount++;
+      }
+      // 4. safeBodyElevationViolations: every Hero Tower safe must have a matching locked_safe prop at exact baseY
+      for (const sf of cityBp.safes || []) {
+        if (sf.lotId !== ht.id) continue;
+        const expY = curbHInv + (sf.floor || 0) * sh;
+        const bodyProp = (cityBp.props || []).find((pr) => pr.kind === "locked_safe" && (pr.id === sf.id || pr.safeId === sf.id));
+        if (!bodyProp || bodyProp.baseY == null || Math.abs(bodyProp.baseY - expY) > 0.5 || (bodyProp.floor || 0) !== (sf.floor || 0)) {
+          safeBodyElevationViolations++;
+        }
+      }
+      // 5. heroTowerRoofCutoutMissingCount: 6F roof must subtract stairwell opening + have enclosed bulkhead walls
+      const hasBulkheadWalls = (cityBp.upperWalls || []).filter((uw) => uw.lotId === ht.id && uw.floor === 5 && uw.isShaftWall).length >= 4;
+      if (!ht.roofStairCutout || !ht.roofBulkhead || !hasBulkheadWalls) {
+        heroTowerRoofCutoutMissingCount++;
+      }
+      // 6. heroTowerFireEscapeGapCount: consecutive fire escape flights must share exact landing elevation & contiguous footprint
+      const htFe = (cityBp.fireEscapes || []).filter((fe) => fe.lotId === ht.id).sort((a, b) => (a.fromFloor || 0) - (b.fromFloor || 0));
+      if (htFe.length !== 5) {
+        heroTowerFireEscapeGapCount++;
+      } else {
+        for (let fi = 0; fi < htFe.length - 1; fi++) {
+          const a = htFe[fi], b = htFe[fi + 1];
+          if (Math.abs((a.topY || 0) - (b.baseY || 0)) > 0.5) heroTowerFireEscapeGapCount++;
+          if (!a.highLanding || !b.lowLanding ||
+              Math.abs(a.highLanding.x - b.lowLanding.x) > 0.5 ||
+              Math.abs(a.highLanding.y - b.lowLanding.y) > 0.5 ||
+              Math.abs(a.highLanding.w - b.lowLanding.w) > 0.5 ||
+              Math.abs(a.highLanding.h - b.lowLanding.h) > 0.5) {
+            heroTowerFireEscapeGapCount++;
+          }
+        }
+      }
+    }
     for (const hp of heroParks) {
       const r = hp.rect;
       if (!r) continue;
@@ -2441,6 +2559,19 @@
       trackedTargetSpawned,
       heroParkCount,
       smallHeroParkCount,
+      heroTowerCount,
+      smallMediumHeroTowerCount,
+      heroTowerRoadStubViolations,
+      t4SafePresenceViolations,
+      sealedFloorLeakCount,
+      elevatorLinkViolations,
+      multiFloorLosLeakCount,
+      heroTowerFloatingLintelCount,
+      heroTower1fLobbyZoneViolations,
+      heroTower1fGhostColliderCount,
+      safeBodyElevationViolations,
+      heroTowerRoofCutoutMissingCount,
+      heroTowerFireEscapeGapCount,
       freeformEmptyBorderViolations,
       parkRoadStubViolations,
       parkClerkCount,
@@ -3061,6 +3192,18 @@
         if (!target) {
           target = { x: rc.x + 84, y: rc.y, lookX: rc.x, lookY: rc.y, pitch: -0.23, targetCiv: rc };
         }
+      }
+    } else if (key === "herotower") {
+      const ht = (bp.lots || []).find((l) => l.isHeroTower);
+      if (ht && ht.buildingRect) {
+        const br = ht.buildingRect;
+        const cx = br.x + br.w * 0.5;
+        target = { x: cx, y: br.y + br.h + 460, lookX: cx, lookY: br.y + br.h * 0.5, pitch: 0.36 };
+      }
+    } else if (key === "elevator") {
+      const el = (bp.elevators || [])[0];
+      if (el) {
+        target = { x: el.lobbyX, y: el.lobbyY + 60, lookX: el.cx, lookY: el.cy, pitch: 0.04, floor: 0 };
       }
     } else if (key === "park") {
       const heroPark = (bp.lots || []).find((l) => l.isHeroPark) || (bp.lots || []).find((l) => l.type === "park");

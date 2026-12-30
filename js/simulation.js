@@ -380,16 +380,42 @@
     return clamp(t, 0, 1);
   }
 
-  function findContainingStairwell(bp, x, y, pad = 0) {
+  function findContainingStairwell(bp, x, y, pad = 0, entityFloor = null, vx = 0, vy = 0) {
     const list = bp && bp.stairwells;
     if (!list || !list.length) return null;
+    const speed = Math.hypot(vx, vy);
+    let bestSw = null;
+    let bestScore = -Infinity;
     for (let i = 0; i < list.length; i++) {
       const sw = list[i];
       if (x >= sw.x - pad && x <= sw.x + sw.w + pad && y >= sw.y - pad && y <= sw.y + sw.h + pad) {
-        return sw;
+        if (entityFloor == null) return sw;
+        const f0 = sw.fromFloor || 0;
+        const f1 = sw.toFloor != null ? sw.toFloor : 1;
+        if (entityFloor !== f0 && entityFloor !== f1) continue;
+        const t = getStairwellProgress(sw, x, y);
+        let score = 0;
+        if (entityFloor === f0 && t <= 0.35) score += 10;
+        else if (entityFloor === f1 && t >= 0.65) score += 10;
+        else score -= 5;
+        if (speed > 1 && sw.lowLanding && sw.highLanding) {
+          const target = entityFloor === f0 ? sw.highLanding : sw.lowLanding;
+          const entry = entityFloor === f0 ? sw.lowLanding : sw.highLanding;
+          const tx = (target.x + target.w * 0.5) - (entry.x + entry.w * 0.5);
+          const ty = (target.y + target.h * 0.5) - (entry.y + entry.h * 0.5);
+          const tLen = Math.hypot(tx, ty) || 1;
+          const dot = (vx * tx + vy * ty) / (speed * tLen);
+          score += dot * 8;
+        }
+        // Slight preference for ascending flight when ambiguous
+        if (entityFloor === f0) score += 0.5;
+        if (score > bestScore) {
+          bestScore = score;
+          bestSw = sw;
+        }
       }
     }
-    return null;
+    return bestSw;
   }
 
   function isNearFloorTransition(bp, x, y, pad = 72) {
@@ -410,17 +436,49 @@
     return null;
   }
 
+  function findContainingFloorSlab(bp, x, y, floor, pad = 0) {
+    const lots = bp && bp.lots;
+    if (!lots || !lots.length || floor < 1) return null;
+    for (let i = 0; i < lots.length; i++) {
+      const l = lots[i];
+      if (!l || !l.hasUpperFloor) continue;
+      if (Array.isArray(l.upperFloors) && l.upperFloors.length) {
+        for (let fi = 0; fi < l.upperFloors.length; fi++) {
+          const uf = l.upperFloors[fi];
+          if (uf.floor !== floor || !uf.rect) continue;
+          const r = uf.rect;
+          if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
+            return { lot: l, slab: uf };
+          }
+        }
+      } else if (floor === 1 && l.upperFloorRect) {
+        const r = l.upperFloorRect;
+        if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) {
+          const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+          return { lot: l, slab: { floor: 1, baseY: curbH + (l.storyHeight || 92), rect: r, sealed: false } };
+        }
+      }
+    }
+    return null;
+  }
+
   function getEntityFloorElevation(bp, entity) {
     if (!bp || !entity) return null;
-    const sw = findContainingStairwell(bp, entity.x, entity.y, 4);
+    const ef = entity.floor || 0;
+    const sw = findContainingStairwell(bp, entity.x, entity.y, 4, ef);
     if (sw) {
       const t = getStairwellProgress(sw, entity.x, entity.y);
       return sw.baseY + (sw.topY - sw.baseY) * t;
     }
-    if ((entity.floor || 0) >= 1) {
-      const lot = findContainingUpperLot(bp, entity.x, entity.y, 4);
+    if (ef >= 1) {
       const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
-      if (lot) return curbH + (lot.storyHeight || 92);
+      const fs = findContainingFloorSlab(bp, entity.x, entity.y, ef, 4);
+      if (fs && fs.slab && fs.slab.baseY != null) return fs.slab.baseY;
+      const lot = findContainingUpperLot(bp, entity.x, entity.y, 4);
+      if (lot) {
+        if (lot.isHeroTower && ef === 5) return curbH + (lot.storyHeight || 112) * 5;
+        return curbH + (lot.storyHeight || 92) * (ef >= 4 ? ef : 1);
+      }
       return curbH + 92;
     }
     return null;
@@ -569,6 +627,24 @@
     const curbH = getSimCurbHeight(bp);
     for (const lot of bp.lots || []) {
       if (!lot || !lot.isIndoor || lot.type === "hideout_tent") continue;
+      if (lot.isHeroTower && lot.buildingRect) {
+        const br = lot.buildingRect;
+        const sh = lot.storyHeight || 112;
+        out.push({
+          x: br.x - 1,
+          y: br.y - 1,
+          w: br.w + 2,
+          h: br.h + 2,
+          topY: curbH + sh * 5,
+          pitched: false,
+          kind: "roof_tower",
+          floor: 5,
+          storyHeight: sh,
+          lotId: lot.id,
+          stairCutout: lot.roofStairCutout || null
+        });
+        continue;
+      }
       const baseWallH = getSimLotWallHeight(lot);
       const storyH = lot.storyHeight || baseWallH;
       const ur0 = lot.hasUpperFloor && lot.upperFloorRect;
@@ -651,19 +727,24 @@
     const groundY = getSimGroundHeightAt(bp, x, y);
     let bestY = groundY;
     let bestKind = groundY > 0.5 ? "curb" : "ground";
+    let bestFloor = 0;
     let storyH = 92;
     const pad = Math.max(0, (radius || 0) * 0.45);
     const footGrace = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.jumpFootGrace != null)
       ? window.TF.config.TUNING.jumpFootGrace
       : 6;
 
-    // Punch out interior stairwell openings so 2F upperFloorRect never creates an invisible floor
+    // Punch out interior stairwell openings matching the current floor so slab never creates an invisible floor
+    const ef = entityFloor || 0;
     let inInteriorStairCutout = false;
     if (bp && bp.stairwells && bp.stairwells.length) {
       for (let i = 0; i < bp.stairwells.length; i++) {
         const sw = bp.stairwells[i];
         if (sw.kind !== "interior_stair") continue;
-        const fp = sw.fullFootprint || sw;
+        const swTo = sw.toFloor != null ? sw.toFloor : 1;
+        const swFrom = sw.fromFloor || 0;
+        if (ef !== swTo && ef !== swFrom) continue;
+        const fp = sw.isHeroTowerCore ? (sw.flight || sw) : (sw.fullFootprint || sw);
         if (x >= fp.x && x <= fp.x + fp.w && y >= fp.y && y <= fp.y + fp.h) {
           inInteriorStairCutout = true;
           break;
@@ -682,7 +763,9 @@
     } else if (bp && bp.stairwells && bp.stairwells.length) {
       for (let i = 0; i < bp.stairwells.length; i++) {
         const sw = bp.stairwells[i];
-        if (sw.kind === "interior_stair") {
+        const swFrom = sw.fromFloor || 0;
+        const swTo = sw.toFloor != null ? sw.toFloor : 1;
+        if (sw.kind === "interior_stair" && (ef === swFrom || ef === swTo)) {
           const fp = sw.fullFootprint || sw;
           if (x >= fp.x && x <= fp.x + fp.w && y >= fp.y && y <= fp.y + fp.h) {
             const t = getStairwellProgress(sw, x, y);
@@ -698,6 +781,7 @@
           if (currentZ >= sw.topY - 16 && sw.topY > bestY) {
             bestY = sw.topY;
             bestKind = sw.kind === "fire_escape" ? "fire_escape_high" : "stair_high";
+            bestFloor = sw.toFloor != null ? sw.toFloor : 1;
             storyH = Math.max(60, (sw.topY - sw.baseY) || 92);
           }
         }
@@ -705,36 +789,63 @@
           if (currentZ >= sw.baseY - 12 && sw.baseY >= bestY) {
             bestY = sw.baseY;
             bestKind = sw.kind === "fire_escape" ? "fire_escape_low" : "stair_low";
+            bestFloor = sw.fromFloor || 0;
             storyH = Math.max(60, (sw.topY - sw.baseY) || 92);
           }
         }
       }
     }
 
-    // 2F slabs (accessible upperFloorRect, excluding interior stairwell cutouts)
+    // Playable upper floor slabs (2F + Hero Tower 3F/4F shaft landings + 5F Penthouse, excluding stairwell cutouts)
     if (!inInteriorStairCutout && bp && bp.lots && bp.lots.length) {
       for (let i = 0; i < bp.lots.length; i++) {
         const lot = bp.lots[i];
-        const ur = lot.hasUpperFloor && lot.upperFloorRect;
-        if (!ur) continue;
-        if (x >= ur.x && x <= ur.x + ur.w && y >= ur.y && y <= ur.y + ur.h) {
-          storyH = lot.storyHeight || 92;
-          const topY = curbH + storyH;
-          if (currentZ >= topY - 16 && topY > bestY) {
-            bestY = topY;
-            bestKind = "upper_floor";
+        if (!lot.hasUpperFloor) continue;
+        if (Array.isArray(lot.upperFloors) && lot.upperFloors.length) {
+          for (let fi = 0; fi < lot.upperFloors.length; fi++) {
+            const uf = lot.upperFloors[fi];
+            const r = uf.rect;
+            if (!r) continue;
+            const sc = uf.stairCutout;
+            if (sc && x >= sc.x && x <= sc.x + sc.w && y >= sc.y && y <= sc.y + sc.h) continue;
+            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+              storyH = lot.storyHeight || 112;
+              const topY = uf.baseY;
+              if (currentZ >= topY - 16 && topY > bestY) {
+                bestY = topY;
+                bestKind = "upper_floor";
+                bestFloor = uf.floor;
+              }
+            }
+          }
+        } else {
+          const ur = lot.upperFloorRect;
+          if (!ur) continue;
+          if (x >= ur.x && x <= ur.x + ur.w && y >= ur.y && y <= ur.y + ur.h) {
+            storyH = lot.storyHeight || 92;
+            const topY = curbH + storyH;
+            if (currentZ >= topY - 16 && topY > bestY) {
+              bestY = topY;
+              bestKind = "upper_floor";
+              bestFloor = 1;
+            }
           }
         }
       }
     }
 
-    // Walkable roof slabs (1F roofs, 2F roofs, and skyline-filler roof caps) with indoor snap guard
+    // Walkable roof slabs (1F roofs, 2F roofs, 6F Hero Tower roofs, and skyline-filler roof caps) with indoor snap guard
     const roofSlabs = getRoofSlabs(bp);
     if (roofSlabs.length) {
-      const inUpperNow = (entityFloor || 0) >= 1 && Boolean(findContainingUpperLot(bp, x, y, 0));
+      const inUpperNow = ef >= 1 && Boolean(findContainingUpperLot(bp, x, y, 0));
       for (let i = 0; i < roofSlabs.length; i++) {
         const rs = roofSlabs[i];
         if (rs.kind === "roof_1f" && inUpperNow) continue;
+        if (rs.kind === "roof_tower" && ef <= 5) {
+          const rsc = rs.stairCutout;
+          if (rsc && x >= rsc.x && x <= rsc.x + rsc.w && y >= rsc.y && y <= rsc.y + rsc.h) continue;
+          if (!rsc && inInteriorStairCutout) continue;
+        }
         if (x >= rs.x - pad && x <= rs.x + rs.w + pad && y >= rs.y - pad && y <= rs.y + rs.h + pad) {
           const rTopY = rs.pitched
             ? (rs.eaveY + rs.ridgeH * clamp(1 - Math.abs(y - (rs.y + rs.h * 0.5)) / Math.max(1, rs.h * 0.5), 0, 1))
@@ -793,12 +904,12 @@
       }
     }
 
-    // Standable Floor 1 (2F) props (desks, display units, filler furniture)
-    if (bp && bp.props && (entityFloor || 0) >= 1) {
+    // Standable Floor 1+ props matching entity's floor (desks, display units, filler furniture)
+    if (bp && bp.props && ef >= 1) {
       const allProps = bp.props;
       for (let i = 0; i < allProps.length; i++) {
         const pr = allProps[i];
-        if (pr.floor !== 1 || pr.blocksMovement === false) continue;
+        if ((pr.floor || 0) !== ef || pr.blocksMovement === false) continue;
         if (pr.w == null || pr.h == null) continue;
         const obs = getUpperPropHeightSpec(pr);
         if (!obs || !obs.standable) continue;
@@ -813,11 +924,12 @@
       }
     }
 
-    return { y: bestY, kind: bestKind, storyHeight: storyH };
+    return { y: bestY, kind: bestKind, storyHeight: storyH, floor: bestFloor };
   }
 
   function getRoofFloorIndex(support, bp) {
     if (!support) return null;
+    if (support.kind === "roof_tower") return 5;
     if (support.kind === "roof_1f") return 1;
     if (support.kind === "roof_2f") return 2;
     if (support.kind === "roof_filler") {
@@ -849,29 +961,18 @@
       const dx = d >= 1 ? (tgtX - obsX) / d : 0;
       const dy = d >= 1 ? (tgtY - obsY) / d : 0;
       const curbH = getSimCurbHeight(bp);
-      if (fA === 1) {
-        const wList = (bp && bp.upperWalls) ? bp.upperWalls : [];
+      const uwAll = (bp && bp.upperWalls) ? bp.upperWalls : [];
+      const wList = uwAll.filter((w) => (w.floor != null ? w.floor : 1) === fA);
+      if (wList.length > 0 || fA === 1) {
         if (!hasLineOfSight(obsX, obsY, tgtX, tgtY, wList, smokeClouds, dList, getUpperWinById(bp))) return false;
-        if (d >= 1 && bp && bp.skylineFillers && bp.skylineFillers.length) {
-          const checkY = curbH + 108;
-          for (let i = 0; i < bp.skylineFillers.length; i++) {
-            const sf = bp.skylineFillers[i];
-            if (sf.baseY <= checkY + 20 && sf.baseY + sf.height > checkY) {
-              if (rayRectIntersect(obsX, obsY, dx, dy, d, sf) !== null) return false;
-            }
-          }
-        }
-        return true;
-      }
-      // fA >= 2 (roof_2f / roof_filler): check smoke and tall skyline fillers intersecting this story
-      if (smokeClouds && smokeClouds.length && d >= 1) {
+      } else if (smokeClouds && smokeClouds.length && d >= 1) {
         for (let i = 0; i < smokeClouds.length; i++) {
           const s = smokeClouds[i];
           if (rayCircleIntersect(obsX, obsY, dx, dy, d, s.x, s.y, s.r * 0.9) !== null) return false;
         }
       }
       if (d >= 1 && bp && bp.skylineFillers && bp.skylineFillers.length) {
-        const checkY = curbH + fA * 92;
+        const checkY = curbH + fA * 108;
         for (let i = 0; i < bp.skylineFillers.length; i++) {
           const sf = bp.skylineFillers[i];
           if (sf.baseY <= checkY + 20 && sf.baseY + sf.height > checkY) {
@@ -881,17 +982,23 @@
       }
       return true;
     }
-    // Cross-floor LOS: NEVER bridge roofs (f >= 2); only bridge 0 <-> 1 through the SAME open stairwell/FE threshold
-    if (Math.abs(fA - fB) === 1 && Math.min(fA, fB) === 0 && dist(obsX, obsY, tgtX, tgtY) <= 150 && bp && bp.stairwells && bp.stairwells.length) {
+    // Cross-floor LOS: ONLY bridge adjacent floors |fA - fB| === 1 through the EXACT SAME stairwell/FE flight
+    if (Math.abs(fA - fB) === 1 && dist(obsX, obsY, tgtX, tgtY) <= 150 && bp && bp.stairwells && bp.stairwells.length) {
+      const fLo = Math.min(fA, fB);
+      const fHi = Math.max(fA, fB);
       for (let i = 0; i < bp.stairwells.length; i++) {
         const sw = bp.stairwells[i];
+        const swFrom = sw.fromFloor || 0;
+        const swTo = sw.toFloor != null ? sw.toFloor : 1;
+        if (swFrom !== fLo || swTo !== fHi) continue;
         const aIn = obsX >= sw.x - 8 && obsX <= sw.x + sw.w + 8 && obsY >= sw.y - 8 && obsY <= sw.y + sw.h + 8;
         const bIn = tgtX >= sw.x - 8 && tgtX <= sw.x + sw.w + 8 && tgtY >= sw.y - 8 && tgtY <= sw.y + sw.h + 8;
         const aNear = obsX >= sw.x - 36 && obsX <= sw.x + sw.w + 36 && obsY >= sw.y - 36 && obsY <= sw.y + sw.h + 36;
         const bNear = tgtX >= sw.x - 36 && tgtX <= sw.x + sw.w + 36 && tgtY >= sw.y - 36 && tgtY <= sw.y + sw.h + 36;
         if ((aIn && bNear) || (bIn && aNear)) {
-          const dList0 = (lockedDoors || []).filter((d) => (d.floor || 0) === 0);
-          return hasLineOfSight(obsX, obsY, tgtX, tgtY, walls, smokeClouds, dList0);
+          const dList = (lockedDoors || []).filter((d) => (d.floor || 0) === fLo);
+          const wFloor = fLo === 0 ? walls : ((bp && bp.upperWalls) ? bp.upperWalls.filter((w) => (w.floor != null ? w.floor : 1) === fLo) : []);
+          return hasLineOfSight(obsX, obsY, tgtX, tgtY, wFloor, smokeClouds, dList, fLo > 0 ? getUpperWinById(bp) : null);
         }
       }
     }
@@ -1723,8 +1830,17 @@
 
   function getZoneTierAt(bp, x, y, floor = 0) {
     if (!bp || bp.isHideout) return "public";
-    if ((floor || 0) >= 1) return "restricted";
-    if (findVaultRoomAt(bp, x, y)) return "high_security";
+    const ef = floor || 0;
+    if (ef >= 1) {
+      // Check floor-matching vault rooms (e.g., 5F Hero Tower master vault)
+      const rooms = bp.rooms || [];
+      for (let i = 0; i < rooms.length; i++) {
+        const r = rooms[i];
+        if (r && r.kind === "vault" && (r.floor || 0) === ef && pointInRect(x, y, r)) return "high_security";
+      }
+      return "restricted";
+    }
+    if (findVaultRoomAt(bp, x, y, 0)) return "high_security";
     let zc = bp._zoneCache;
     if (!zc) {
       const resLots = [];
@@ -1738,9 +1854,10 @@
       for (let i = 0; i < rooms.length; i++) {
         const r = rooms[i];
         if (!r) continue;
-        if (r.kind === "vault") restrictedRooms.push({ r, tier: "high_security" });
+        const rFloor = r.floor || 0;
+        if (r.kind === "vault") restrictedRooms.push({ r, floor: rFloor, tier: "high_security" });
         else if (r.kind === "extra_room" || r.kind === "backroom" || r.kind === "office" || r.kind === "storage" || r.kind === "staff") {
-          restrictedRooms.push({ r, tier: "restricted" });
+          restrictedRooms.push({ r, floor: rFloor, tier: "restricted" });
         }
       }
       const clerkRoles = bp._clerkRolesSet || (bp._clerkRolesSet = new Set(["teller", "clerk", "jeweler", "pawnbroker", "attendant", "barista_clerk", "attendant_clerk", "liquor_clerk"]));
@@ -1800,6 +1917,7 @@
     if (sw && sw.kind === "fire_escape") return "restricted";
     for (let i = 0; i < zc.restrictedRooms.length; i++) {
       const rr = zc.restrictedRooms[i];
+      if ((rr.floor || 0) !== 0) continue;
       if (pointInRect(x, y, rr.r)) return rr.tier;
     }
     // Staff side behind commercial 1F counters/desks
@@ -2007,7 +2125,8 @@
         facing: s.facing != null ? s.facing : null,
         floor: s.floor || 0,
         baseY: s.baseY != null ? s.baseY : null,
-        surfaceY: s.surfaceY != null ? s.surfaceY : null,
+        surfaceY: s.surfaceY != null ? s.surfaceY : (s.baseY != null && (s.floor || 0) >= 1 ? s.baseY + 26 : null),
+      baseY: s.baseY != null ? s.baseY : null,
         alarmed: s.alarmed != null ? Boolean(s.alarmed) : null
       };
     });
@@ -2268,6 +2387,16 @@
       floor: vm.floor || 0,
       looted: false
     }));
+    const elevators = (blueprint.elevators || []).map((el) => ({
+      ...el,
+      currentFloor: 0,
+      targetFloor: 0,
+      z: (el.stopYs && el.stopYs[0]) != null ? el.stopYs[0] : 4,
+      state: "idle", // "idle" | "closing" | "moving"
+      doorOpen: 1,
+      doorTimer: 0,
+      riderCopIds: []
+    }));
     const initialAtmosphere = createAtmosphereState(blueprint.seed, atmoRng);
     const roamingCivs = blueprint.isHideout ? [] : createRoamingCivilians(blueprint, initialAtmosphere, cops);
 
@@ -2290,6 +2419,8 @@
       searchables,
       safes,
       vendingMachines,
+      elevators,
+      lastElevatorDing: null,
       deployedLoadout: initialKeyLoadout.slice(),
       cameras,
       securityPanels,
@@ -2401,9 +2532,10 @@
     return Math.hypot(dx, dy);
   }
 
-  function findVaultRoomAt(bp, x, y) {
+  function findVaultRoomAt(bp, x, y, floor = 0) {
+    const ef = floor || 0;
     for (const room of bp.rooms || []) {
-      if (room.kind === "vault" && pointInRect(x, y, room)) return room;
+      if (room.kind === "vault" && (room.floor || 0) === ef && pointInRect(x, y, room)) return room;
     }
     return null;
   }
@@ -3430,6 +3562,7 @@
       const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
       for (let k = 0; k < wc.length; k++) {
         const w = walls[wc[k]];
+        if ((w.floor || 0) !== 0 || w.isLintel) continue;
         if (w.kind === "window" && w.broken) continue;
         resolveCircleRect(entity, w);
       }
@@ -3453,21 +3586,19 @@
       ? window.TF.config.TUNING.jumpFootGrace
       : 6;
     const wasIn2fInterior =
-      floor === 1 &&
+      floor >= 1 &&
+      floor <= 4 &&
       !entity.onRoof &&
-      (Boolean(activeSw) || Boolean(findContainingUpperLot(blueprint, prevX, prevY, 2)) || Boolean(findContainingStairwell(blueprint, prevX, prevY, 4)));
+      (Boolean(activeSw) || Boolean(findContainingFloorSlab(blueprint, prevX, prevY, floor, 2)) || Boolean(findContainingStairwell(blueprint, prevX, prevY, 4, floor)));
     if (wasIn2fInterior && blueprint.upperWalls && blueprint.upperWalls.length) {
-      // Constrain Floor 1 entities to union of upperFloorRect, connected stairwells/fire escapes,
-      // and broken 2F window apertures (for jumping/vaulting out or in).
-      const inUpper = Boolean(findContainingUpperLot(blueprint, entity.x, entity.y, 2));
-      const inStair = Boolean(findContainingStairwell(blueprint, entity.x, entity.y, 4));
-      const vaultWin = (entity.canUseStairs !== false && !entity.isRoaming)
+      // Constrain upper-floor entities to union of current floor slab, connected stairwells/fire escapes,
+      // and broken windows on this floor.
+      const inUpper = Boolean(findContainingFloorSlab(blueprint, entity.x, entity.y, floor, 2));
+      const inStair = Boolean(findContainingStairwell(blueprint, entity.x, entity.y, 4, floor));
+      const vaultWin = (entity.canUseStairs !== false && !entity.isRoaming && floor === 1)
         ? isPointInBrokenUpperWindowAperture(blueprint, entity.x, entity.y, r, entity.z)
         : null;
       if (!inUpper && !inStair && vaultWin) {
-        // Exited upper floor through a broken 2F window: drop off to Floor 0 while keeping elevation z for continuous fall damage
-        const cx = vaultWin.x + vaultWin.w * 0.5;
-        const cy = vaultWin.y + vaultWin.h * 0.5;
         const pastOut =
           (vaultWin.side === "N" && entity.y < vaultWin.y - 2) ||
           (vaultWin.side === "S" && entity.y > vaultWin.y + vaultWin.h + 2) ||
@@ -3480,11 +3611,10 @@
             entity.grounded = false;
             entity.fallStartY = entity.elevation;
           }
-          // Skip upperWall clamping for this frame so player clears the sill cleanly
         }
       } else if (!inUpper && !inStair && !vaultWin) {
-        const tryX = Boolean(findContainingUpperLot(blueprint, entity.x, prevY, 2)) || Boolean(findContainingStairwell(blueprint, entity.x, prevY, 4));
-        const tryY = Boolean(findContainingUpperLot(blueprint, prevX, entity.y, 2)) || Boolean(findContainingStairwell(blueprint, prevX, entity.y, 4));
+        const tryX = Boolean(findContainingFloorSlab(blueprint, entity.x, prevY, floor, 2)) || Boolean(findContainingStairwell(blueprint, entity.x, prevY, 4, floor));
+        const tryY = Boolean(findContainingFloorSlab(blueprint, prevX, entity.y, floor, 2)) || Boolean(findContainingStairwell(blueprint, prevX, entity.y, 4, floor));
         if (tryX && !tryY) entity.y = prevY;
         else if (tryY && !tryX) entity.x = prevX;
         else { entity.x = prevX; entity.y = prevY; }
@@ -3499,6 +3629,7 @@
         })());
         for (let k = 0; k < uwc.length; k++) {
           const w = uw[uwc[k]];
+          if ((w.floor != null ? w.floor : 1) !== floor) continue;
           if (w.isLintel || w.blocksMovement === false) continue;
           if (w.isWindowSill && w.upperWindowId) {
             const winRef = upperWinById.get(w.upperWindowId);
@@ -3508,16 +3639,16 @@
           }
           resolveCircleRect(entity, w);
         }
-        // Guardrail colliders along the non-exit edges of every interior stairwell cutout & fire-escape balcony
+        // Guardrail colliders along the non-exit edges of interior stairwell cutouts
         for (let si = 0; si < swList.length; si++) {
           const sw = swList[si];
+          const swTo = sw.toFloor != null ? sw.toFloor : 1;
+          if (swTo !== floor && (sw.fromFloor || 0) !== floor) continue;
           const uc = sw.upperColliders;
           if (!uc) continue;
           for (let ci = 0; ci < uc.length; ci++) resolveCircleRect(entity, uc[ci]);
         }
       } else {
-        // Inside active stairwell channel: collide against side flanks (+ high_end guardrail on fire escapes)
-        // Wall-side flank on fire escapes stops at highLanding so upperDoor re-entry is unobstructed.
         const gc = activeSw.groundColliders;
         if (gc) {
           for (let ci = 0; ci < gc.length; ci++) {
@@ -3525,23 +3656,29 @@
             if (role === "flank_l" || role === "flank_r" || role === "high_end") resolveCircleRect(entity, gc[ci]);
           }
         }
-        // Resolve Floor 1 exterior/door-jamb walls when crossing between fire-escape balcony and upperFloorRect
-        if (activeSw.kind === "fire_escape") {
+        if (activeSw.kind === "fire_escape" || activeSw.isHeroTowerCore) {
           const uw = blueprint.upperWalls;
           const uwc = queryRectCells(getRectGrid(uw), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
           for (let k = 0; k < uwc.length; k++) {
             const w = uw[uwc[k]];
+            const wf = w.floor != null ? w.floor : 1;
+            if (activeSw.isHeroTowerCore) {
+              if (!w.isShaftWall) continue;
+              if (wf !== floor && wf !== (activeSw.fromFloor || 0) && wf !== (activeSw.toFloor != null ? activeSw.toFloor : 1)) continue;
+            } else if (wf !== floor) {
+              continue;
+            }
             if (w.isLintel || w.blocksMovement === false) continue;
             resolveCircleRect(entity, w);
           }
         }
       }
-      // Solid Floor 1 props (desks, display units, safes) collide only on Floor 1+
+      // Solid props colliding only on the entity's current floor
       const allProps = blueprint.props;
       if (allProps && allProps.length) {
         for (let pi = 0; pi < allProps.length; pi++) {
           const pr = allProps[pi];
-          if (pr.floor !== 1 || pr.blocksMovement === false) continue;
+          if ((pr.floor || 0) !== floor || pr.blocksMovement === false) continue;
           if (pr.w == null || pr.h == null) continue;
           if (canPlayerJump) {
             const obs = getUpperPropHeightSpec(pr);
@@ -3565,6 +3702,7 @@
       const wc = queryRectCells(getRectGrid(walls), entity.x - m, entity.y - m, entity.x + m, entity.y + m);
       for (let k = 0; k < wc.length; k++) {
         const w = walls[wc[k]];
+        if ((w.floor || 0) !== 0 || w.isLintel) continue;
         if (w.kind === "window" && w.broken) continue;
         if (canPlayerJump) {
           const obs = getObstacleHeightSpec(w);
@@ -3587,6 +3725,7 @@
         // Solid flank & back/underside base colliders block wrong-side entry on Floor 0
         for (let si = 0; si < swList.length; si++) {
           const sw = swList[si];
+          if ((sw.fromFloor || 0) !== 0) continue;
           if ((entity.z || 0) >= (sw.topY || 96) + 4) continue;
           const gc = sw.groundColliders;
           if (!gc) continue;
@@ -3637,56 +3776,105 @@
       }
     }
 
-    // Directional mouth-entry & continuous stairwell progression (ZERO outer padding)
+    // Directional mouth-entry & continuous multi-floor stairwell progression (ZERO outer padding)
     if (swList.length) {
       if (activeSw) {
+        const f0 = activeSw.fromFloor || 0;
+        const f1 = activeSw.toFloor != null ? activeSw.toFloor : 1;
         const stillIn =
           entity.x >= activeSw.x - 4 && entity.x <= activeSw.x + activeSw.w + 4 &&
           entity.y >= activeSw.y - 4 && entity.y <= activeSw.y + activeSw.h + 4;
         if (stillIn) {
           const t = getStairwellProgress(activeSw, entity.x, entity.y);
-          if (Math.abs(t - (entity.stairProgress || 0)) <= 0.40) {
+          // Multi-tier fire escape handoff: when at top/bottom shared landing and moving onto the next/prev stacked flight, switch seamlessly
+          let handedOff = false;
+          if (activeSw.isHeroTowerFe && (Math.abs(vx) > 1 || Math.abs(vy) > 1)) {
+            const spd = Math.hypot(vx, vy) || 1;
+            if (t >= 0.95 && entity._stairEnteredFrom !== "high") {
+              const nextSw = swList.find((s) => s.isHeroTowerFe && s.lotId === activeSw.lotId && (s.fromFloor || 0) === f1);
+              if (nextSw && nextSw.lowLanding && nextSw.highLanding) {
+                const tx = (nextSw.highLanding.x + nextSw.highLanding.w * 0.5) - (nextSw.lowLanding.x + nextSw.lowLanding.w * 0.5);
+                const ty = (nextSw.highLanding.y + nextSw.highLanding.h * 0.5) - (nextSw.lowLanding.y + nextSw.lowLanding.h * 0.5);
+                const tLen = Math.hypot(tx, ty) || 1;
+                if ((vx * tx + vy * ty) / (spd * tLen) > 0.35) {
+                  entity.activeStairId = nextSw.id;
+                  const nt = getStairwellProgress(nextSw, entity.x, entity.y);
+                  entity.stairProgress = nt;
+                  entity._stairEnteredFrom = "low";
+                  entity.elevation = nextSw.baseY + (nextSw.topY - nextSw.baseY) * nt;
+                  entity.floor = f1;
+                  handedOff = true;
+                }
+              }
+            } else if (t <= 0.05 && f0 > 0 && entity._stairEnteredFrom !== "low") {
+              const prevSw = swList.find((s) => s.isHeroTowerFe && s.lotId === activeSw.lotId && (s.toFloor != null ? s.toFloor : 1) === f0);
+              if (prevSw && prevSw.lowLanding && prevSw.highLanding) {
+                const tx = (prevSw.lowLanding.x + prevSw.lowLanding.w * 0.5) - (prevSw.highLanding.x + prevSw.highLanding.w * 0.5);
+                const ty = (prevSw.lowLanding.y + prevSw.lowLanding.h * 0.5) - (prevSw.highLanding.y + prevSw.highLanding.h * 0.5);
+                const tLen = Math.hypot(tx, ty) || 1;
+                if ((vx * tx + vy * ty) / (spd * tLen) > 0.35) {
+                  entity.activeStairId = prevSw.id;
+                  const pt = getStairwellProgress(prevSw, entity.x, entity.y);
+                  entity.stairProgress = pt;
+                  entity._stairEnteredFrom = "high";
+                  entity.elevation = prevSw.baseY + (prevSw.topY - prevSw.baseY) * pt;
+                  entity.floor = f0;
+                  handedOff = true;
+                }
+              }
+            }
+          }
+          if (!handedOff && Math.abs(t - (entity.stairProgress || 0)) <= 0.40) {
             entity.stairProgress = t;
             entity.elevation = activeSw.baseY + (activeSw.topY - activeSw.baseY) * t;
-            entity.floor = t >= 0.5 ? 1 : 0;
+            entity.floor = t >= 0.5 ? f1 : f0;
           }
         } else {
           if ((entity.stairProgress || 0) >= 0.65) {
-            entity.floor = 1;
+            entity.floor = f1;
             entity.elevation = activeSw.topY;
           } else {
-            entity.floor = 0;
-            entity.elevation = null;
+            entity.floor = f0;
+            entity.elevation = f0 === 0 ? null : activeSw.baseY;
           }
           entity.activeStairId = null;
           entity.stairProgress = 0;
         }
       } else {
-        const sw = findContainingStairwell(blueprint, entity.x, entity.y, 0);
+        const efNow = entity.floor || 0;
+        const sw = findContainingStairwell(blueprint, entity.x, entity.y, 0, efNow, vx, vy);
         if (sw) {
+          const f0 = sw.fromFloor || 0;
+          const f1 = sw.toFloor != null ? sw.toFloor : 1;
           const t = getStairwellProgress(sw, entity.x, entity.y);
-          if ((entity.floor || 0) === 0 && t <= 0.25) {
+          if (efNow === f0 && t <= 0.28) {
             entity.activeStairId = sw.id;
             entity.stairProgress = t;
+            entity._stairEnteredFrom = "low";
             entity.elevation = sw.baseY + (sw.topY - sw.baseY) * t;
-          } else if ((entity.floor || 0) === 1 && t >= 0.75) {
+          } else if (efNow === f1 && t >= 0.72) {
             entity.activeStairId = sw.id;
             entity.stairProgress = t;
+            entity._stairEnteredFrom = "high";
             entity.elevation = sw.baseY + (sw.topY - sw.baseY) * t;
           }
-          // Otherwise reject wrong-side entry: keep current floor & elevation unchanged
-        } else if ((entity.floor || 0) >= 1) {
-          if (!entity.onRoof && entity.grounded !== false && (entity.floor || 0) === 1) {
-            const lot = findContainingUpperLot(blueprint, entity.x, entity.y, 4);
-            if (lot) {
-              const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
-              entity.elevation = curbH + (lot.storyHeight || 92);
-            } else {
-              entity.floor = 0;
-              entity.elevation = null;
+        } else if (efNow >= 1 && efNow <= 4) {
+          if (!entity.onRoof && entity.grounded !== false) {
+            const fs = findContainingFloorSlab(blueprint, entity.x, entity.y, efNow, 4);
+            if (fs && fs.slab) {
+              entity.elevation = fs.slab.baseY;
+            } else if (efNow === 1) {
+              const lot = findContainingUpperLot(blueprint, entity.x, entity.y, 4);
+              if (lot) {
+                const curbH = (window.TF.config && window.TF.config.TUNING && window.TF.config.TUNING.sidewalkCurbHeight) || 4.0;
+                entity.elevation = curbH + (lot.storyHeight || 92);
+              } else {
+                entity.floor = 0;
+                entity.elevation = null;
+              }
             }
           }
-        } else {
+        } else if (efNow === 0) {
           entity.elevation = null;
         }
       }
@@ -4032,6 +4220,7 @@
     if (pFloor >= 1 && bp.upperWindows && bp.upperWindows.length) {
       for (let i = 0; i < (bp.upperWalls || []).length; i++) {
         const w = bp.upperWalls[i];
+        if ((w.floor != null ? w.floor : 1) !== pFloor) continue;
         if (w.isLintel || w.isWindowSill || w.blocksBullets === false) continue;
         const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, w);
         if (t !== null && t < endDist) {
@@ -4042,7 +4231,7 @@
       }
       for (let i = 0; i < bp.upperWindows.length; i++) {
         const uw = bp.upperWindows[i];
-        if (uw.broken) continue;
+        if ((uw.floor != null ? uw.floor : 1) !== pFloor || uw.broken) continue;
         const t = rayRectIntersect(p.x, p.y, dx, dy, endDist, uw);
         if (t !== null && t < endDist) {
           endDist = t;
@@ -4076,9 +4265,9 @@
     const sameOrStairFloor = (ent) => {
       const ef = ent.floor || 0;
       if (ef === pFloor) return true;
-      if (Math.abs(ef - pFloor) === 1 && Math.min(ef, pFloor) === 0) {
-        const swA = findContainingStairwell(bp, p.x, p.y, 4);
-        const swB = findContainingStairwell(bp, ent.x, ent.y, 4);
+      if (Math.abs(ef - pFloor) === 1) {
+        const swA = findContainingStairwell(bp, p.x, p.y, 4, pFloor);
+        const swB = findContainingStairwell(bp, ent.x, ent.y, 4, ef);
         return Boolean(swA && swB && swA.id === swB.id);
       }
       return false;
@@ -4463,10 +4652,10 @@
         p.floor = roofF;
         p.onRoof = true;
       } else if (sup.kind === "upper_floor" || sup.kind === "stair_high" || sup.kind === "fire_escape_high") {
-        p.floor = 1;
+        p.floor = sup.floor != null ? sup.floor : 1;
         p.onRoof = false;
       } else if (sup.kind === "ground" || sup.kind === "curb" || sup.kind === "stair_low" || sup.kind === "fire_escape_low") {
-        p.floor = 0;
+        p.floor = sup.floor != null ? sup.floor : 0;
         p.onRoof = false;
       }
     };
@@ -4505,11 +4694,11 @@
         p.fallStartY = support.y;
         p.fallStoryHeight = support.storyHeight || 92;
         if (!activeSwAfter && support.kind === "stair") {
-          const landSw = findContainingStairwell(bp, p.x, p.y, 0);
+          const landSw = findContainingStairwell(bp, p.x, p.y, 0, p.floor || 0);
           if (landSw && landSw.kind === "interior_stair") {
             p.activeStairId = landSw.id;
             p.stairProgress = getStairwellProgress(landSw, p.x, p.y);
-            p.floor = p.stairProgress >= 0.5 ? 1 : 0;
+            p.floor = p.stairProgress >= 0.5 ? (landSw.toFloor != null ? landSw.toFloor : 1) : (landSw.fromFloor || 0);
             p.onRoof = false;
           }
         } else {
@@ -4922,7 +5111,7 @@
       const angDiff = Math.abs(normalizeAng(Math.atan2(sf.cy - p.y, sf.cx - p.x) - p.angle));
       const maxCone = d < 26 ? 1.1 : 0.85;
       if (angDiff > maxCone) continue;
-      if (d > 16 && !hasLineOfSight(p.x, p.y, sf.cx, sf.cy, solidWalls, [], state.lockedDoors)) continue;
+      if (d > 16 && !hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, sf.cx, sf.cy, sf.floor || 0, solidWalls, [], state.lockedDoors)) continue;
       const score = angDiff * 40 + d * 0.55;
       if (score < bestSafeScore) {
         bestSafeScore = score;
@@ -4941,7 +5130,7 @@
       const angDiff = Math.abs(normalizeAng(Math.atan2(sr.cy - p.y, sr.cx - p.x) - p.angle));
       const maxCone = d < 26 ? 1.1 : 0.85;
       if (angDiff > maxCone) continue;
-      if (d > 16 && !hasLineOfSight(p.x, p.y, sr.cx, sr.cy, solidWalls, [], state.lockedDoors)) continue;
+      if (d > 16 && !hasFloorAwareLOS(bp, p.x, p.y, p.floor || 0, sr.cx, sr.cy, sr.floor || 0, solidWalls, [], state.lockedDoors)) continue;
       const score = angDiff * 40 + d * 0.55;
       if (!sr.searched) {
         if (score < bestSearchableScore) {
@@ -5156,11 +5345,13 @@
             p.keysUsedThisRun = (p.keysUsedThisRun || 0) + 1;
             bestSafe.unlocked = true;
             const sfRng = window.TF.rng.createRng(bestSafe.rollSeed || bestSafe.id);
-            const tier = Math.max(1, Math.min(3, bestSafe.tier || 1));
+            const tier = Math.max(1, Math.min(4, bestSafe.tier || 1));
             const payCfg = (cfgP3.SAFE_PAYLOAD_BY_TIER && cfgP3.SAFE_PAYLOAD_BY_TIER[tier]) || { cashRange: [500, 1100], itemCount: 1 };
-            const cashAmt = Math.max(500, Math.min(2000, Math.round(sfRng.range(payCfg.cashRange[0], payCfg.cashRange[1]))));
+            const maxCashCap = tier >= 4 ? 3500 : 2000;
+            const cashAmt = Math.max(500, Math.min(maxCashCap, Math.round(sfRng.range(payCfg.cashRange[0], payCfg.cashRange[1]))));
             p.cashCollected += cashAmt;
-            const rawPool = (cfgP3.SAFE_BUILDING_LOOT_POOLS && cfgP3.SAFE_BUILDING_LOOT_POOLS[bestSafe.buildingType]) || [];
+            const bTypeSafe = bestSafe.buildingType || (bestSafe.archetypeKey ? bestSafe.archetypeKey.split(":")[0] : "");
+            const rawPool = (cfgP3.SAFE_BUILDING_LOOT_POOLS && cfgP3.SAFE_BUILDING_LOOT_POOLS[bTypeSafe]) || [];
             let validPool = rawPool.filter((id) => cfgP3.ITEMS[id] && (cfgP3.ITEMS[id].rarity || 0) >= 3);
             if (!validPool.length) {
               validPool = (cfgP3.SAFE_T3_GLOBAL_POOL && cfgP3.SAFE_T3_GLOBAL_POOL.length)
@@ -5182,7 +5373,9 @@
                 gainedNames.push(`+$${def.value}`);
               }
             }
-            const bonusChance = cfgP3.SAFE_BONUS_KEY_CHANCE != null ? cfgP3.SAFE_BONUS_KEY_CHANCE : 0.05;
+            const bonusChance = payCfg.bonusKeyChance != null
+              ? payCfg.bonusKeyChance
+              : (cfgP3.SAFE_BONUS_KEY_CHANCE != null ? cfgP3.SAFE_BONUS_KEY_CHANCE : 0.05);
             const bonusKey = sfRng.next() < bonusChance ? cfgP3.rollKeyDrop(sfRng, tier) : null;
             if (bonusKey) {
               if (!Array.isArray(p.runKeys)) p.runKeys = [];
@@ -6404,6 +6597,7 @@
     if (copFloor >= 1 && bp.upperWindows && bp.upperWindows.length) {
       for (let i = 0; i < (bp.upperWalls || []).length; i++) {
         const w = bp.upperWalls[i];
+        if ((w.floor != null ? w.floor : 1) !== copFloor) continue;
         if (w.isLintel || w.isWindowSill || w.blocksBullets === false) continue;
         const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, w);
         if (t !== null && t < endDist) {
@@ -6414,7 +6608,7 @@
       }
       for (let i = 0; i < bp.upperWindows.length; i++) {
         const uw = bp.upperWindows[i];
-        if (uw.broken) continue;
+        if ((uw.floor != null ? uw.floor : 1) !== copFloor || uw.broken) continue;
         const t = rayRectIntersect(cop.x, cop.y, sdx, sdy, endDist, uw);
         if (t !== null && t < endDist) {
           endDist = t;
@@ -6807,41 +7001,79 @@
         (cop.state === "investigate" || cop.state === "chase") &&
         Boolean(state.alarmedVaultRooms && state.alarmedVaultRooms.size > 0);
 
-      // Multi-story cop routing: steer through nearest stairwell / fire escape when chasing or investigating across floors
+      // Multi-story & Hero Tower cop routing: ride elevators or climb stairwells/fire escapes across floors 0..5
       const copDesiredFloor = cop.state === "chase" ? (p.floor || 0) : cop.state === "investigate" ? (cop.lastSeenFloor || 0) : (cop.floor || 0);
+      const copF = cop.floor || 0;
       if (
         (cop.state === "chase" || cop.state === "investigate") &&
-        bp.stairwells && bp.stairwells.length &&
-        copDesiredFloor <= 1 &&
-        (cop.floor || 0) !== copDesiredFloor
+        copF !== copDesiredFloor
       ) {
-        let bestSw = null;
-        let bestSwD = Infinity;
-        for (let si = 0; si < bp.stairwells.length; si++) {
-          const sw = bp.stairwells[si];
-          const scx = sw.x + sw.w * 0.5;
-          const scy = sw.y + sw.h * 0.5;
-          const d = dist(targetX, targetY, scx, scy) + dist(cop.x, cop.y, scx, scy) * 0.4;
-          if (d < bestSwD) {
-            bestSwD = d;
-            bestSw = sw;
+        let handledByElev = false;
+        const elevTargetStop = copDesiredFloor >= 4 ? 4 : copDesiredFloor >= 1 ? 1 : 0;
+        if (state.elevators && state.elevators.length && Math.abs(elevTargetStop - copF) >= 1) {
+          const elev = state.elevators.find((el) => Math.abs(cop.x - el.cx) < 620 && Math.abs(cop.y - el.cy) < 620);
+          if (elev && elev.stops.includes(copF) && elev.stops.includes(elevTargetStop) && Math.abs(copDesiredFloor - copF) >= 2) {
+            handledByElev = true;
+            const dLobby = dist(cop.x, cop.y, elev.lobbyX, elev.lobbyY);
+            const nearCab = dist(cop.x, cop.y, elev.cx, elev.cy) <= Math.max(elev.w, elev.h) + 46;
+            const inCab = Math.abs(cop.x - elev.cx) < elev.w * 0.45 && Math.abs(cop.y - elev.cy) < elev.h * 0.45;
+            if (inCab) {
+              targetX = elev.cx;
+              targetY = elev.cy;
+              speed = 0;
+              if (elev.state === "idle" && elev.currentFloor === copF) {
+                dispatchElevator(state, elev, elevTargetStop);
+              }
+            } else if (nearCab && elev.state === "idle" && elev.currentFloor === copF && elev.doorOpen > 0.7) {
+              targetX = elev.cx;
+              targetY = elev.cy;
+              speed = Math.max(speed, TUNING.copPatrolSpeed || 95);
+            } else {
+              targetX = elev.lobbyX;
+              targetY = elev.lobbyY;
+              if (dLobby < 56 && elev.state === "idle" && elev.currentFloor !== copF) {
+                dispatchElevator(state, elev, copF);
+              }
+            }
           }
         }
-        if (bestSw) {
-          const copF = cop.floor || 0;
-          const entry = copF === 0 ? bestSw.lowLanding : bestSw.highLanding;
-          const exit = copF === 0 ? bestSw.highLanding : bestSw.lowLanding;
-          const apron = copF === 0 ? bestSw.bottomApron : bestSw.topApron;
-          const inSw = cop.activeStairId === bestSw.id || findContainingStairwell(bp, cop.x, cop.y, 4) === bestSw;
-          if (inSw && exit) {
-            targetX = exit.x + exit.w * 0.5;
-            targetY = exit.y + exit.h * 0.5;
-          } else if (apron && dist(cop.x, cop.y, entry.x + entry.w * 0.5, entry.y + entry.h * 0.5) > 56) {
-            targetX = apron.x + apron.w * 0.5;
-            targetY = apron.y + apron.h * 0.5;
-          } else if (entry) {
-            targetX = entry.x + entry.w * 0.5;
-            targetY = entry.y + entry.h * 0.5;
+        if (!handledByElev && bp.stairwells && bp.stairwells.length) {
+          const goingUp = copDesiredFloor > copF;
+          let bestSw = null;
+          let bestSwD = Infinity;
+          for (let si = 0; si < bp.stairwells.length; si++) {
+            const sw = bp.stairwells[si];
+            const f0 = sw.fromFloor || 0;
+            const f1 = sw.toFloor != null ? sw.toFloor : 1;
+            const matches = goingUp ? (f0 === copF) : (f1 === copF);
+            if (!matches) continue;
+            const scx = sw.x + sw.w * 0.5;
+            const scy = sw.y + sw.h * 0.5;
+            const d = dist(targetX, targetY, scx, scy) + dist(cop.x, cop.y, scx, scy) * 0.4;
+            if (d < bestSwD) {
+              bestSwD = d;
+              bestSw = sw;
+            }
+          }
+          if (bestSw) {
+            const entry = goingUp ? bestSw.lowLanding : bestSw.highLanding;
+            const exit = goingUp ? bestSw.highLanding : bestSw.lowLanding;
+            const apron = goingUp ? bestSw.bottomApron : bestSw.topApron;
+            const entryX = (bestSw.isHeroTowerCore ? (bestSw.x + bestSw.w * 0.5) : (entry ? entry.x + entry.w * 0.5 : bestSw.x + bestSw.w * 0.5));
+            const entryY = entry ? (entry.y + entry.h * 0.5) : (bestSw.y + bestSw.h * 0.5);
+            const exitX = (bestSw.isHeroTowerCore ? (bestSw.x + bestSw.w * 0.5) : (exit ? exit.x + exit.w * 0.5 : bestSw.x + bestSw.w * 0.5));
+            const exitY = exit ? (exit.y + exit.h * 0.5) : (bestSw.y + bestSw.h * 0.5);
+            const inSw = cop.activeStairId === bestSw.id || findContainingStairwell(bp, cop.x, cop.y, 4, copF) === bestSw;
+            if (inSw && exit) {
+              targetX = exitX;
+              targetY = exitY;
+            } else if (apron && entry && dist(cop.x, cop.y, entryX, entryY) > 64) {
+              targetX = apron.x + apron.w * 0.5;
+              targetY = apron.y + apron.h * 0.5;
+            } else if (entry) {
+              targetX = entryX;
+              targetY = entryY;
+            }
           }
         }
       }
@@ -7934,6 +8166,124 @@
     }
   }
 
+  function dispatchElevator(state, elev, targetFloor) {
+    if (!elev || !Array.isArray(elev.stops) || !elev.stops.includes(targetFloor)) return false;
+    if (elev.state !== "idle") return false;
+    if (elev.currentFloor === targetFloor) {
+      elev.doorOpen = 1;
+      return false;
+    }
+    elev.targetFloor = targetFloor;
+    elev.state = "closing";
+    elev.doorTimer = 0.35;
+    return true;
+  }
+
+  function updateElevators(state, dt) {
+    const list = state.elevators;
+    if (!list || !list.length) return;
+    const p = state.players && state.players[0];
+    const audio = window.TF && window.TF.audio;
+    for (let i = 0; i < list.length; i++) {
+      const el = list[i];
+      if (el.state === "idle") {
+        el.doorOpen = Math.min(1, (el.doorOpen || 0) + dt * 3.0);
+        // Check player prompt if standing near lobby or inside cab
+        if (p && state.mode === "playing" && !state.targetedLoot && !state.targetedInteract) {
+          const inCab = Math.abs(p.x - el.cx) < el.w * 0.5 && Math.abs(p.y - el.cy) < el.h * 0.5 && (p.floor || 0) === el.currentFloor;
+          const atLobby = dist(p.x, p.y, el.lobbyX, el.lobbyY) <= 50 && el.stops.includes(p.floor || 0);
+          if (inCab) {
+            const nextStop = el.currentFloor === 0 ? 4 : el.currentFloor === 1 ? 4 : 0;
+            state.targetedInteract = {
+              kind: "elevator",
+              keyCap: "E",
+              title: `ELEVATOR (${el.currentFloor + 1}F)`,
+              subtitle: `RIDE TO ${nextStop + 1}F`,
+              accentColor: "#38bdf8",
+              progress: 0
+            };
+          } else if (atLobby && el.currentFloor !== (p.floor || 0)) {
+            state.targetedInteract = {
+              kind: "elevator_call",
+              keyCap: "E",
+              title: `CALL ELEVATOR`,
+              subtitle: `CURRENT: ${el.currentFloor + 1}F`,
+              accentColor: "#38bdf8",
+              progress: 0
+            };
+          }
+        }
+        continue;
+      }
+      if (el.state === "closing") {
+        el.doorTimer -= dt;
+        el.doorOpen = Math.max(0, el.doorTimer / 0.35);
+        if (el.doorTimer <= 0) {
+          el.doorOpen = 0;
+          el.state = "moving";
+        }
+        continue;
+      }
+      if (el.state === "moving") {
+        const destZ = (el.stopYs && el.stopYs[el.targetFloor] != null) ? el.stopYs[el.targetFloor] : (4 + el.targetFloor * 112);
+        const speed = 185;
+        const delta = destZ - el.z;
+        const step = Math.sign(delta) * Math.min(Math.abs(delta), speed * dt);
+        el.z += step;
+        // Carry player smoothly if inside cab
+        if (p && Math.abs(p.x - el.cx) < el.w * 0.5 && Math.abs(p.y - el.cy) < el.h * 0.5) {
+          p.z = el.z;
+          p.elevation = el.z;
+          p.grounded = true;
+          p.fallStartY = el.z;
+          p.floor = el.targetFloor;
+          p.ridingElevatorId = el.id;
+        }
+        // Carry cops smoothly if inside cab
+        for (let ci = 0; ci < (state.cops || []).length; ci++) {
+          const cop = state.cops[ci];
+          if (Math.abs(cop.x - el.cx) < el.w * 0.5 && Math.abs(cop.y - el.cy) < el.h * 0.5) {
+            cop.z = el.z;
+            cop.elevation = el.z;
+            cop.floor = el.targetFloor;
+          }
+        }
+        if (Math.abs(destZ - el.z) <= 0.5) {
+          el.z = destZ;
+          el.currentFloor = el.targetFloor;
+          el.state = "idle";
+          el.doorOpen = 0.05;
+          if (p && p.ridingElevatorId === el.id) {
+            p.z = destZ;
+            p.elevation = destZ;
+            p.fallStartY = destZ;
+            p.floor = el.currentFloor;
+            p.ridingElevatorId = null;
+          }
+          for (let ci = 0; ci < (state.cops || []).length; ci++) {
+            const cop = state.cops[ci];
+            if (Math.abs(cop.x - el.cx) < el.w * 0.5 && Math.abs(cop.y - el.cy) < el.h * 0.5) {
+              cop.z = destZ;
+              cop.elevation = destZ;
+              cop.floor = el.currentFloor;
+            }
+          }
+          if (audio && audio.elevatorDing) audio.elevatorDing();
+          emitNoise(state, el.cx, el.cy, 420, true, el.currentFloor);
+          state.lastElevatorDing = {
+            time: state.time,
+            floor: el.currentFloor,
+            x: el.cx,
+            y: el.cy,
+            radius: 420,
+            elevatorId: el.id
+          };
+          addPopup(state, el.cx, el.cy - 22, `DING! ${el.currentFloor + 1}F`, "#38bdf8");
+        }
+      }
+    }
+  }
+
   function stepSimulation(state, input, dt) {
     if (state.mode !== "playing") return;
     const { TUNING } = window.TF.config;
@@ -7945,6 +8295,25 @@
     const p = state.players[0];
     updatePlayer(state, p, input, stepDt);
     if (state.mode !== "playing") return;
+    if (state.elevators && state.elevators.length) {
+      if (input && input.interact && !p.activeAction) {
+        for (let ei = 0; ei < state.elevators.length; ei++) {
+          const el = state.elevators[ei];
+          if (el.state !== "idle") continue;
+          const inCab = Math.abs(p.x - el.cx) < el.w * 0.5 && Math.abs(p.y - el.cy) < el.h * 0.5 && (p.floor || 0) === el.currentFloor;
+          const atLobby = dist(p.x, p.y, el.lobbyX, el.lobbyY) <= 50 && el.stops.includes(p.floor || 0);
+          if (inCab) {
+            const nextStop = el.currentFloor === 0 ? 4 : el.currentFloor === 1 ? 4 : 0;
+            dispatchElevator(state, el, nextStop);
+            break;
+          } else if (atLobby && el.currentFloor !== (p.floor || 0)) {
+            dispatchElevator(state, el, p.floor || 0);
+            break;
+          }
+        }
+      }
+      updateElevators(state, stepDt);
+    }
 
     updateRoomVisibility(state, p, stepDt);
     state.playerZoneTier = getZoneTierAt(state.blueprint, p.x, p.y, p.floor || 0);
@@ -8104,6 +8473,8 @@
     getEffectiveConcealLimitForPlayer,
     isPlayerLootExposed,
     updateMinimapRecon,
-    updateClerkCheckIns
+    updateClerkCheckIns,
+    dispatchElevator,
+    updateElevators
   };
 })();
